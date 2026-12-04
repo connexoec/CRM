@@ -12,6 +12,10 @@ interface AuthState {
   isCeo: boolean;
   mode: 'demo' | 'supabase';
   can: (modulo: Modulo, accion: Accion) => boolean;
+  /** La cuenta entró con una clave temporal: debe elegir la suya antes de usar el Hub. */
+  mustChangePassword: boolean;
+  /** Cambia la contraseña de esta sesión (y quita la marca de clave temporal). */
+  changePassword: (nueva: string) => Promise<void>;
   signIn: (email: string, password: string) => Promise<{ error?: string }>;
   signOut: () => Promise<void>;
   /** Solo demo. */
@@ -24,6 +28,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [perms, setPerms] = useState<ModulePermission[]>([]);
+  const [mustChangePassword, setMustChange] = useState(false);
   const lastId = useRef<string | null>(null);
 
   const refresh = useCallback(async () => {
@@ -35,10 +40,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         queryClient.clear();
       }
       setProfile(p);
+      setMustChange(p ? await repo.debeCambiarClave() : false);
       setPerms(p && p.activo ? await repo.listPermissions() : []);
     } catch {
       setProfile(null);
       setPerms([]);
+      setMustChange(false);
     } finally {
       setLoading(false);
     }
@@ -57,13 +64,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isCeo: isCeo(profile),
       mode: repo.mode,
       can: (modulo, accion) => canDo(profile, perms, modulo, accion),
+      mustChangePassword,
+      changePassword: async (nueva) => {
+        await repo.cambiarMiClave(nueva);
+        setMustChange(false);
+        void refresh();
+      },
       signIn: (email, password) => repo.signIn(email, password),
       signOut: () => repo.signOut(),
       signInAs: async (userId) => {
         await repo.signInAs?.(userId);
       },
     }),
-    [loading, profile, perms],
+    [loading, profile, perms, mustChangePassword, refresh],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

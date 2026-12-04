@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react';
-import { Crown, RotateCcw } from 'lucide-react';
-import { Avatar, ConfirmModal, Select, Spinner, Switch } from '@/components/ui';
+import { Crown, KeyRound, RotateCcw, UserPlus } from 'lucide-react';
+import { Avatar, Button, ConfirmModal, Select, Spinner, Switch } from '@/components/ui';
 import { PageHeader } from '@/components/layout/PageHeader';
+import { ClaveTemporalModal, NuevoUsuarioModal } from '@/features/equipo/UsuarioModals';
 import { useAuth } from '@/hooks/useAuth';
-import { useAllPermissions, useProfiles, useSetActive, useSetPermission, useSetRole } from '@/hooks/useHub';
+import { useAllPermissions, useProfiles, useResetPassword, useSetActive, useSetPermission, useSetRole } from '@/hooks/useHub';
+import type { ClaveEmitida } from '@/lib/data/api';
 import { MODULO_LABEL, ROL_CORTO, ROL_LABEL } from '@/lib/labels';
 import { notify } from '@/store/uiStore';
 import { MODULOS, ROLES } from '@/types/domain';
@@ -26,7 +28,12 @@ export default function Permisos() {
   const setPerm = useSetPermission();
   const setRole = useSetRole();
   const setActive = useSetActive();
+  const resetClave = useResetPassword();
   const [pendiente, setPendiente] = useState<{ user: Profile; rol: Rol } | null>(null);
+  const [nuevoAbierto, setNuevoAbierto] = useState(false);
+  const [reseteando, setReseteando] = useState<Profile | null>(null);
+  /** Clave temporal recién emitida: solo vive aquí, en memoria, hasta que se cierre el aviso. */
+  const [emitida, setEmitida] = useState<{ datos: ClaveEmitida; motivo: 'alta' | 'restablecida' } | null>(null);
 
   const filas = useMemo(
     () =>
@@ -54,7 +61,12 @@ export default function Permisos() {
       <PageHeader
         eyebrow="Dirección General"
         title="Equipo y permisos"
-        description="Activa o apaga qué puede hacer cada persona en cada módulo. Los cambios se aplican al instante y la base de datos los hace cumplir."
+        description="Crea cuentas, activa o apaga qué puede hacer cada persona en cada módulo y restablece claves. Los cambios se aplican al instante y la base de datos los hace cumplir."
+        actions={
+          <Button onClick={() => setNuevoAbierto(true)}>
+            <UserPlus className="h-4 w-4" /> Nuevo usuario
+          </Button>
+        }
       />
 
       {/* Leyenda */}
@@ -92,12 +104,23 @@ export default function Permisos() {
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-3">
                       <Avatar name={u.nombre} size="md" />
-                      <div className="min-w-0 leading-tight">
+                      <div className="min-w-0 flex-1 leading-tight">
                         <p className="truncate text-[13.5px] font-medium text-ink-primary">
                           {u.nombre} {soyYo && <span className="text-ink-muted">(tú)</span>}
                         </p>
                         <p className="truncate text-[11.5px] text-ink-muted">{u.email}</p>
+                        {!u.activo && <p className="mt-0.5 text-[10.5px] font-medium text-warning">Pendiente de activar</p>}
                       </div>
+                      {!esCeo && !soyYo && (
+                        <button
+                          title="Restablecer clave (genera una clave temporal)"
+                          aria-label={`Restablecer clave de ${u.nombre}`}
+                          onClick={() => setReseteando(u)}
+                          className="shrink-0 rounded-md p-1.5 text-ink-muted transition-colors hover:bg-veil/[0.08] hover:text-ink-primary"
+                        >
+                          <KeyRound className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                     </div>
                   </td>
 
@@ -184,8 +207,43 @@ export default function Permisos() {
 
       <p className="mt-4 max-w-3xl text-xs leading-relaxed text-ink-muted">
         La visibilidad de cada evento del calendario (toda la empresa, por área o privado) no se configura aquí: la define quien lo crea, y Dirección General siempre
-        puede verlo. Las personas nuevas se dan de alta desde el panel de Supabase y quedan inactivas hasta que las actives y les asignes un rol.
+        puede verlo. Con «Nuevo usuario» creas la cuenta aquí mismo, con su rol y una clave temporal que la persona cambia al entrar. Si alguien olvida su
+        contraseña, usa la llave de su fila para generarle otra. Una cuenta que se registre por otra vía queda inactiva hasta que la actives.
       </p>
+
+      <NuevoUsuarioModal
+        open={nuevoAbierto}
+        onClose={() => setNuevoAbierto(false)}
+        onCreada={(datos) => {
+          setNuevoAbierto(false);
+          setEmitida({ datos, motivo: 'alta' });
+        }}
+      />
+      <ClaveTemporalModal emitida={emitida?.datos ?? null} motivo={emitida?.motivo ?? 'alta'} onClose={() => setEmitida(null)} />
+
+      <ConfirmModal
+        open={!!reseteando}
+        title="Restablecer clave"
+        message={
+          reseteando
+            ? `Se generará una clave temporal nueva para ${reseteando.nombre}. La actual dejará de funcionar y tendrá que elegir una propia al entrar. Verás la clave una sola vez.`
+            : ''
+        }
+        confirmLabel="Restablecer"
+        loading={resetClave.isPending}
+        onClose={() => setReseteando(null)}
+        onConfirm={async () => {
+          if (!reseteando) return;
+          try {
+            const datos = await resetClave.mutateAsync(reseteando.id);
+            resetClave.reset();
+            setReseteando(null);
+            setEmitida({ datos, motivo: 'restablecida' });
+          } catch {
+            /* el aviso de error ya lo muestra el hook */
+          }
+        }}
+      />
 
       <ConfirmModal
         open={!!pendiente}

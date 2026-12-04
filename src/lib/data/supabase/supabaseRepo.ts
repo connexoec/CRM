@@ -2,7 +2,7 @@ import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js';
 import { supabase } from '@/lib/supabase';
 import { normalizeFlags } from '@/lib/permissions';
 import { validarCliente, validarLead } from '@/lib/crm';
-import { HubError, type Repo } from '@/lib/data/api';
+import { HubError, type ClaveEmitida, type Repo } from '@/lib/data/api';
 import type {
   CalendarEvent,
   CalendarEventAccess,
@@ -107,6 +107,36 @@ async function uidOrThrow(): Promise<string> {
   return data.user.id;
 }
 
+/**
+ * Traduce el error de una Edge Function a un `HubError` legible. `functions.invoke` solo dice «non-2xx»:
+ * el motivo real viene en el cuerpo de la respuesta (`{ error }`), que aquí se lee.
+ */
+async function errorDeFuncion(error: { message: string; context?: unknown }, nombre: string, generico: string): Promise<HubError> {
+  const ctx = error.context as Response | undefined;
+  let mensaje = '';
+  try {
+    if (ctx && typeof ctx.json === 'function') {
+      if (ctx.status === 404) return new HubError(`Falta publicar la función «${nombre}» en Supabase.`);
+      const cuerpo = (await ctx.json()) as { error?: unknown } | null;
+      if (cuerpo?.error) mensaje = String(cuerpo.error);
+    }
+  } catch {
+    /* sin cuerpo legible: se usa el mensaje genérico */
+  }
+  if (mensaje) return new HubError(mensaje);
+  if (/failed to send|fetch/i.test(error.message)) return new HubError('No se pudo conectar con el servidor. Revisa tu conexión e intenta de nuevo.');
+  return new HubError(generico);
+}
+
+/** Llama a `admin-usuarios` (solo responde a un CEO activo; la llave de administración vive en el servidor). */
+async function adminUsuarios(body: Record<string, unknown>): Promise<ClaveEmitida> {
+  const { data, error } = await sb().functions.invoke('admin-usuarios', { body });
+  if (error) throw await errorDeFuncion(error, 'admin-usuarios', 'No se pudo completar la acción. Intenta de nuevo.');
+  const r = data as Partial<ClaveEmitida> | null;
+  if (!r?.id || !r.clave_temporal) throw new HubError('El servidor no devolvió la clave temporal. Revisa la lista del equipo antes de repetir.');
+  return { id: r.id, email: r.email ?? '', nombre: r.nombre ?? '', clave_temporal: r.clave_temporal };
+}
+
 /** PostgREST devuelve como máximo 1000 filas por consulta: se pide en páginas (las ventas pueden ser miles). */
 async function fetchAll<T>(tabla: string, columnas: string, orden: string): Promise<T[]> {
   const pagina = 1000;
@@ -165,6 +195,21 @@ export const supabaseRepo: Repo = {
   async signOut() {
     await sb().auth.signOut();
   },
+  async debeCambiarClave() {
+    const { data } = await sb().auth.getSession();
+    // Marca puesta por `admin-usuarios` al crear la cuenta o restablecer la clave. Es una guía de uso, no una barrera:
+    // quien la quite a mano solo se salta su propio aviso.
+    return data.session?.user.user_metadata?.cambiar_clave === true;
+  },
+  async cambiarMiClave(nueva) {
+    const { error } = await sb().auth.updateUser({ password: nueva, data: { cambiar_clave: false } });
+    if (error) {
+      const m = error.message.toLowerCase();
+      if (m.includes('different from the old')) throw new HubError('La contraseña nueva debe ser distinta de la actual.');
+      if (m.includes('weak') || m.includes('at least')) throw new HubError('La contraseña es muy débil. Usa más caracteres y mezcla letras y números.');
+      throw new HubError(error.message);
+    }
+  },
 
   // ── Equipo y permisos ─────────────────────────────────────────────────────
   async listProfiles() {
@@ -200,6 +245,12 @@ export const supabaseRepo: Repo = {
   async setProfileActive(userId, activo) {
     const { error } = await sb().from('profiles').update({ activo }).eq('id', userId);
     if (error) fail(error);
+  },
+  async crearUsuario(input) {
+    return adminUsuarios({ accion: 'crear', email: input.email.trim(), nombre: input.nombre, rol: input.rol, activo: input.activo });
+  },
+  async restablecerClave(userId) {
+    return adminUsuarios({ accion: 'restablecer', user_id: userId });
   },
 
   // ── Tareas ────────────────────────────────────────────────────────────────
@@ -692,17 +743,7 @@ export const supabaseRepo: Repo = {
   async runSync() {
     // La lectura de Sellers la hace una Edge Function (la llave de Sellers nunca llega al navegador).
     const { data, error } = await sb().functions.invoke('sellers-sync', { body: { origen: 'MANUAL' } });
-    if (error) {
-      let mensaje = error.message;
-      try {
-        const ctx = (error as { context?: Response }).context;
-        const cuerpo = ctx && typeof ctx.json === 'function' ? await ctx.json() : null;
-        if (cuerpo?.error) mensaje = String(cuerpo.error);
-      } catch {
-        /* se queda con el mensaje genérico */
-      }
-      throw new HubError(mensaje.includes('non-2xx') ? 'No se pudo sincronizar con Connexo Sellers. Revisa el historial del puente.' : mensaje);
-    }
+    if (error) throw await errorDeFuncion(error, 'sellers-sync', 'No se pudo sincronizar con Connexo Sellers. Revisa el historial del puente.');
     const run = (data as { run?: SyncRun } | null)?.run;
     if (!run) throw new HubError('La sincronización no devolvió resultado.');
     return run;

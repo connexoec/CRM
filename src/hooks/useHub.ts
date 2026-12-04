@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { repo } from '@/lib/data';
 import { notify } from '@/store/uiStore';
 import { normalizeFlags, SIN_PERMISOS } from '@/lib/permissions';
+import type { NuevoUsuario } from '@/lib/usuarios';
 import type {
   CampaignPatch,
   CanalPauta,
@@ -805,6 +806,26 @@ export function useSetActive() {
     mutationFn: ({ userId, activo }: { userId: string; activo: boolean }) => repo.setProfileActive(userId, activo),
     onError,
     onSettled: () => void qc.invalidateQueries({ queryKey: qk.profiles }),
+  });
+}
+
+/** Alta de una persona desde «Equipo y permisos». La clave temporal llega en el resultado y solo vive en el modal. */
+export function useCreateUser() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: NuevoUsuario) => repo.crearUsuario(input),
+    onError,
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: qk.profiles });
+      void qc.invalidateQueries({ queryKey: qk.perms });
+    },
+  });
+}
+
+export function useResetPassword() {
+  return useMutation({
+    mutationFn: (userId: string) => repo.restablecerClave(userId),
+    onError,
   });
 }
 

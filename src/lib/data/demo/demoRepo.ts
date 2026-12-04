@@ -1,4 +1,5 @@
 import { canDo, canEditEvent, canSeeEvent, flagsFor, isCeo, normalizeFlags } from '@/lib/permissions';
+import { claveTemporalDemo, limpiarNombre, validarNuevoUsuario } from '@/lib/usuarios';
 import {
   aceptaMetricas,
   ES_BORRADOR_O_RECHAZADA,
@@ -221,6 +222,15 @@ function avisarAsignacion(db: DemoDB, lead: Lead, por: string | null) {
   });
 }
 
+/** Equivalente de `aplicar_permisos_por_defecto`: borra los permisos de la persona y deja los de su rol. */
+function aplicarPermisosPorDefecto(db: DemoDB, userId: string, rol: Profile['rol_principal']) {
+  db.permissions = db.permissions.filter((x) => x.user_id !== userId);
+  for (const m of ['DISENO', 'REDES_SOCIALES', 'CALENDARIO', 'MARKETING', 'RRHH', 'VENTAS', 'SISTEMAS'] as Modulo[]) {
+    const f = flagsFor(rol, m);
+    if (f.puede_ver) db.permissions.push({ id: uid(), user_id: userId, modulo: m, ...f });
+  }
+}
+
 /** Token de una fuente de ingesta: se muestra una sola vez (en la base solo queda su huella). */
 function nuevoToken(): string {
   const b = new Uint8Array(32);
@@ -249,6 +259,12 @@ export const demoRepo: Repo = {
   async signOut() {
     localStorage.removeItem(SESSION_KEY);
     emit();
+  },
+  async debeCambiarClave() {
+    return false; // la demo no tiene contraseñas
+  },
+  async cambiarMiClave() {
+    throw new HubError('La demo no tiene contraseñas: se entra eligiendo un perfil.');
   },
   async demoUsers() {
     return load().profiles.filter((p) => p.activo);
@@ -295,11 +311,7 @@ export const demoRepo: Repo = {
     if (!target) throw new HubError('Usuario no encontrado.');
     target.rol_principal = rol;
     // Cambiar de rol reinicia los permisos a los valores por defecto del nuevo rol.
-    db.permissions = db.permissions.filter((x) => x.user_id !== userId);
-    for (const m of ['DISENO', 'REDES_SOCIALES', 'CALENDARIO', 'MARKETING', 'RRHH', 'VENTAS', 'SISTEMAS'] as Modulo[]) {
-      const f = flagsFor(rol, m);
-      if (f.puede_ver) db.permissions.push({ id: uid(), user_id: userId, modulo: m, ...f });
-    }
+    aplicarPermisosPorDefecto(db, userId, rol);
     persist();
   },
   async setProfileActive(userId, activo) {
@@ -309,6 +321,30 @@ export const demoRepo: Repo = {
     const target = load().profiles.find((x) => x.id === userId);
     if (target) target.activo = activo;
     persist();
+  },
+  async crearUsuario(input) {
+    if (!isCeo(me())) throw new HubError('Solo Dirección General puede crear usuarios o restablecer claves.');
+    const problema = validarNuevoUsuario(input);
+    if (problema) throw new HubError(problema);
+    const db = load();
+    const email = input.email.trim().toLowerCase();
+    if (db.profiles.some((x) => x.email.toLowerCase() === email)) throw new HubError('Ya existe una cuenta con ese correo.');
+    const nombre = limpiarNombre(input.nombre);
+    const id = uid();
+    db.profiles.push({ id, nombre, email, rol_principal: input.rol, activo: input.activo, creado_en: nowIso() });
+    aplicarPermisosPorDefecto(db, id, input.rol);
+    persist();
+    // En la demo no hay contraseñas reales: se «entra como» desde la pantalla de acceso. La clave se muestra para ver el flujo.
+    return { id, email, nombre, clave_temporal: claveTemporalDemo() };
+  },
+  async restablecerClave(userId) {
+    const p = me();
+    if (!isCeo(p)) throw new HubError('Solo Dirección General puede crear usuarios o restablecer claves.');
+    if (userId === p.id) throw new HubError('Tu propia clave se cambia desde «Cambiar clave» en el menú.');
+    const target = load().profiles.find((x) => x.id === userId);
+    if (!target) throw new HubError('Esa persona ya no existe.');
+    if (target.rol_principal === 'CEO') throw new HubError('La clave de otra persona de Dirección General no se restablece desde aquí.');
+    return { id: target.id, email: target.email, nombre: target.nombre, clave_temporal: claveTemporalDemo() };
   },
 
   // ── Tareas ────────────────────────────────────────────────────────────────

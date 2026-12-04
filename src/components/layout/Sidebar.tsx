@@ -1,6 +1,8 @@
+import { useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import { LogOut, X } from 'lucide-react';
 import { navGroups } from './nav';
+import { BotonCambiarClave, CambiarClaveModal } from './CambiarClave';
 import { useAuth } from '@/hooks/useAuth';
 import { useSinAtender } from '@/hooks/useSistemasLive';
 import { canAccess } from '@/lib/permissions';
@@ -9,7 +11,8 @@ import { initials } from '@/lib/format';
 import { useUIStore } from '@/store/uiStore';
 
 export function Sidebar() {
-  const { profile, perms, signOut } = useAuth();
+  const { profile, perms, signOut, mode } = useAuth();
+  const [cambiandoClave, setCambiandoClave] = useState(false);
   const sidebarOpen = useUIStore((s) => s.sidebarOpen);
   const setSidebarOpen = useUIStore((s) => s.setSidebarOpen);
 
@@ -108,6 +111,7 @@ export function Sidebar() {
               <p className="truncate text-[13px] font-medium text-ink-primary">{displayName}</p>
               {profile && <p className="eyebrow mt-0.5 !text-[9.5px] !tracking-[0.12em]">{ROL_LABEL[profile.rol_principal]}</p>}
             </div>
+            {mode === 'supabase' && <BotonCambiarClave onClick={() => setCambiandoClave(true)} />}
             <button
               onClick={() => void signOut()}
               className="rounded-md p-1.5 text-ink-muted transition-colors hover:bg-danger/10 hover:text-danger"
@@ -119,6 +123,8 @@ export function Sidebar() {
           </div>
         </div>
       </aside>
+
+      <CambiarClaveModal open={cambiandoClave} onClose={() => setCambiandoClave(false)} />
     </>
   );
 }

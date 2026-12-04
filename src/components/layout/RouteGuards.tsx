@@ -5,10 +5,11 @@ import { useAuth } from '@/hooks/useAuth';
 import { canAccess, type AccessRule } from '@/lib/permissions';
 import { Button, Spinner } from '@/components/ui';
 import { EmptyState } from './PageHeader';
+import { CambiarClaveGate } from './CambiarClave';
 
 /** Exige sesión. Sin ella → /login; cuenta inactiva → aviso. */
 export function ProtectedRoute({ children }: { children: ReactNode }) {
-  const { loading, profile, signOut } = useAuth();
+  const { loading, profile, signOut, mustChangePassword } = useAuth();
   const location = useLocation();
 
   if (loading) {
@@ -19,6 +20,8 @@ export function ProtectedRoute({ children }: { children: ReactNode }) {
     );
   }
   if (!profile) return <Navigate to="/login" replace state={{ from: location }} />;
+  // Primero la clave: la temporal la conoce quien creó la cuenta, y eso vale también para quien aún espera activación.
+  if (mustChangePassword) return <CambiarClaveGate />;
   if (!profile.activo) {
     return (
       <div className="grid min-h-screen place-items-center px-5">

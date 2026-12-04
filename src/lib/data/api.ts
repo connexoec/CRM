@@ -62,6 +62,15 @@ import type {
   UtmLinkPatch,
   WikiDoc,
 } from '@/types/domain';
+import type { NuevoUsuario } from '@/lib/usuarios';
+
+/** Lo que devuelve crear una cuenta o restablecer una clave: la clave temporal se muestra una sola vez y no se guarda en ningún sitio. */
+export interface ClaveEmitida {
+  id: string;
+  email: string;
+  nombre: string;
+  clave_temporal: string;
+}
 
 /**
  * Contrato único de acceso a datos. La interfaz no sabe si detrás hay Supabase o el
@@ -78,6 +87,10 @@ export interface Repo {
   onAuthChange(cb: () => void): () => void;
   signIn(email: string, password: string): Promise<{ error?: string }>;
   signOut(): Promise<void>;
+  /** ¿Esta cuenta entró con una clave temporal y debe elegir la suya antes de seguir? */
+  debeCambiarClave(): Promise<boolean>;
+  /** Cambia la contraseña de la sesión actual y quita la marca de «clave temporal». */
+  cambiarMiClave(nueva: string): Promise<void>;
 
   /** Solo demo: perfiles disponibles para «entrar como». */
   demoUsers?(): Promise<Profile[]>;
@@ -90,6 +103,10 @@ export interface Repo {
   setPermission(userId: string, modulo: Modulo, patch: Partial<Flags>): Promise<void>;
   setProfileRole(userId: string, rol: Rol): Promise<void>;
   setProfileActive(userId: string, activo: boolean): Promise<void>;
+  /** Solo CEO. Crea la cuenta con una clave temporal que se devuelve UNA vez (la persona debe cambiarla al entrar). */
+  crearUsuario(input: NuevoUsuario): Promise<ClaveEmitida>;
+  /** Solo CEO. Emite una clave temporal nueva para otra persona (que no sea Dirección General). */
+  restablecerClave(userId: string): Promise<ClaveEmitida>;
 
   // ── Tareas / Diseño ───────────────────────────────────────────────────────
   listTasks(area?: TaskArea): Promise<Task[]>;
