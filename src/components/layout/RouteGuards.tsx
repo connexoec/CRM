@@ -6,6 +6,7 @@ import { canAccess, type AccessRule } from '@/lib/permissions';
 import { Button, Spinner } from '@/components/ui';
 import { EmptyState } from './PageHeader';
 import { CambiarClaveGate } from './CambiarClave';
+import { OnboardingGate } from '@/features/jornada/Onboarding';
 
 /** Exige sesión. Sin ella → /login; cuenta inactiva → aviso. */
 export function ProtectedRoute({ children }: { children: ReactNode }) {
@@ -40,7 +41,8 @@ export function ProtectedRoute({ children }: { children: ReactNode }) {
       </div>
     );
   }
-  return <>{children}</>;
+  // Primer ingreso: aviso de privacidad y horario del mes (Dirección General no pasa por aquí).
+  return <OnboardingGate>{children}</OnboardingGate>;
 }
 
 /** Protege una pantalla con la misma regla que oculta su ítem de menú. */

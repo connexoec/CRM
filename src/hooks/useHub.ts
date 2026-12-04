@@ -30,6 +30,8 @@ import type {
   NewSysErrorReport,
   NewTask,
   NewUtmLink,
+  NewWorkSchedule,
+  OrigenEntrada,
   PostPatch,
   Rol,
   SysAppPatch,
@@ -75,6 +77,11 @@ export const qk = {
   syncRuns: ['crm-sync-runs'] as const,
   fuentes: ['crm-fuentes'] as const,
   outbox: ['crm-outbox'] as const,
+  onboarding: (userId: string) => ['onboarding', userId] as const,
+  aceptaciones: ['privacy-acceptances'] as const,
+  horarios: ['work-schedules'] as const,
+  sesiones: (desde: string, hasta: string) => ['work-sessions', desde, hasta] as const,
+  actividad: (desde: string, hasta: string) => ['work-activity', desde, hasta] as const,
 };
 
 // ── Lecturas ────────────────────────────────────────────────────────────────
@@ -147,6 +154,29 @@ export const useSysApps = (enabled = true) =>
   useQuery({ queryKey: qk.sysApps, queryFn: () => repo.listSysApps(), enabled });
 export const useSysErrors = (enabled = true) =>
   useQuery({ queryKey: qk.sysErrors, queryFn: () => repo.listSysErrors(), enabled, refetchInterval: enabled ? 60_000 : false });
+
+// Privacidad, horarios y jornadas. `sesiones` se pide por día local (YYYY-MM-DD) y `actividad` por instantes ISO.
+export const useOnboarding = (userId: string | undefined) =>
+  useQuery({ queryKey: qk.onboarding(userId ?? '-'), queryFn: () => repo.getOnboarding(), enabled: !!userId, staleTime: 5 * 60_000 });
+export const useAceptaciones = (enabled = true) =>
+  useQuery({ queryKey: qk.aceptaciones, queryFn: () => repo.listAceptaciones(), enabled });
+export const useHorarios = (enabled = true) =>
+  useQuery({ queryKey: qk.horarios, queryFn: () => repo.listHorarios(), enabled });
+/** `vivo`: se relee cada 30 s además de en cada aviso de tiempo real (respaldo si el canal se cae). */
+export const useSesiones = (desde: string, hasta: string, enabled = true, vivo = false) =>
+  useQuery({
+    queryKey: qk.sesiones(desde, hasta),
+    queryFn: () => repo.listSesiones(desde, hasta),
+    enabled,
+    refetchInterval: enabled && vivo ? 30_000 : false,
+  });
+export const useActividad = (desde: string, hasta: string, enabled = true, vivo = false) =>
+  useQuery({
+    queryKey: qk.actividad(desde, hasta),
+    queryFn: () => repo.listActividad(desde, hasta),
+    enabled,
+    refetchInterval: enabled && vivo ? 30_000 : false,
+  });
 
 // ── Tareas ──────────────────────────────────────────────────────────────────
 
@@ -836,5 +866,63 @@ export function useSaveWiki(area: string) {
       repo.saveWiki(id, patch),
     onError,
     onSuccess: () => void qc.invalidateQueries({ queryKey: qk.wiki(area) }),
+  });
+}
+
+// ── Privacidad, horarios y jornadas ─────────────────────────────────────────
+
+export function useAceptarPrivacidad() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (version: string) => repo.aceptarPrivacidad(version),
+    onError,
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['onboarding'] });
+      void qc.invalidateQueries({ queryKey: qk.aceptaciones });
+    },
+  });
+}
+
+export function useSaveHorario() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: NewWorkSchedule) => repo.guardarHorario(input),
+    onError,
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.horarios });
+      void qc.invalidateQueries({ queryKey: ['onboarding'] });
+    },
+  });
+}
+
+export function useConcederCambio() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ userId, periodo }: { userId: string; periodo: string }) => repo.concederCambioHorario(userId, periodo),
+    onError,
+    onSuccess: () => void qc.invalidateQueries({ queryKey: qk.horarios }),
+  });
+}
+
+const refrescarJornadas = (qc: ReturnType<typeof useQueryClient>) => {
+  void qc.invalidateQueries({ queryKey: ['work-sessions'] });
+  void qc.invalidateQueries({ queryKey: ['work-activity'] });
+};
+
+export function useAbrirJornada() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ zona, origen }: { zona: string; origen: OrigenEntrada }) => repo.abrirJornada(zona, origen),
+    onError,
+    onSettled: () => refrescarJornadas(qc),
+  });
+}
+
+export function useCerrarJornada() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (nota?: string) => repo.cerrarJornada(nota),
+    onError,
+    onSettled: () => refrescarJornadas(qc),
   });
 }

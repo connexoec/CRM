@@ -956,3 +956,102 @@ export interface OutboxItem {
   creado_en: string;
   enviado_en: string | null;
 }
+
+// ── Jornadas, horarios y privacidad del equipo ──────────────────────────────
+//
+// Cada persona (menos Dirección General) acepta el aviso de privacidad al primer ingreso, arma su horario del
+// mes y marca su jornada: la primera vez que abre el Hub cada día cuenta como entrada, y puede cerrar y volver
+// a abrir su jornada. Mientras la jornada está abierta, el Hub anota si la persona está ACTIVA (usando el Hub) o
+// INACTIVA (conectada pero sin usarlo). Dirección General lo ve todo en tiempo real.
+//   · `privacy_acceptances` quién aceptó qué versión del aviso, y cuándo.
+//   · `work_schedules`      el horario de una persona para un mes: patrón semanal + excepciones por fecha, en SU
+//                           zona horaria. Se arma una vez y admite un solo cambio por mes.
+//   · `work_sessions`       las jornadas (entrada y salida). Solo las escriben las funciones del servidor.
+//   · `work_activity`       tramos de actividad dentro de una jornada (ACTIVO / INACTIVO). Los huecos = sin señal.
+
+export interface PrivacyAcceptance {
+  id: string;
+  user_id: string;
+  /** Versión del aviso (`AAAA-MM-DD`, ver lib/privacidad.ts). */
+  version: string;
+  aceptada_en: string;
+}
+
+/** Día de la semana ISO: 1 = lunes … 7 = domingo. */
+export type DiaIso = 1 | 2 | 3 | 4 | 5 | 6 | 7;
+
+/** Lo que se trabaja un día: `inicio` y `fin` son «HH:MM» en la hora LOCAL de la persona y solo cuentan si `trabaja`. */
+export interface TramoHorario {
+  trabaja: boolean;
+  inicio: string;
+  fin: string;
+}
+
+/** Un día de la semana del patrón. */
+export interface PatronDia extends TramoHorario {
+  dia: DiaIso;
+}
+
+/** Una fecha concreta que se aparta del patrón (un día libre, o otras horas). */
+export interface ExcepcionDia extends TramoHorario {
+  /** `YYYY-MM-DD`. */
+  fecha: string;
+}
+
+/** Lo que define un horario (sin identidad): sirve para el editor y para calcular un día. */
+export interface HorarioBase {
+  zona_horaria: string;
+  patron: PatronDia[];
+  excepciones: ExcepcionDia[];
+  /** Primer día (`YYYY-MM-DD`) en que rige; antes de esa fecha el mes no tiene horario registrado. */
+  desde: string;
+}
+
+export interface WorkSchedule extends HorarioBase {
+  id: string;
+  user_id: string;
+  /** Primer día del mes: `YYYY-MM-01`. */
+  periodo: string;
+  /** Cambios ya usados este mes (0 o 1). Con 1 queda bloqueado hasta que Dirección General conceda otro. */
+  cambios: number;
+  creado_en: string;
+  actualizado_en: string;
+}
+
+export type NewWorkSchedule = Pick<WorkSchedule, 'periodo' | 'zona_horaria' | 'patron' | 'excepciones' | 'desde'>;
+
+export type OrigenEntrada = 'AUTO' | 'MANUAL';
+/** `MANUAL` la cerró la persona · `DIA` se cerró sola al cambiar de día · `SIN_SENAL` se cerró porque se perdió la conexión. */
+export type OrigenSalida = 'MANUAL' | 'DIA' | 'SIN_SENAL';
+
+export interface WorkSession {
+  id: string;
+  user_id: string;
+  /** Fecha local de la persona al entrar (`YYYY-MM-DD`). */
+  dia: string;
+  zona_horaria: string;
+  entrada: string;
+  entrada_origen: OrigenEntrada;
+  salida: string | null;
+  salida_origen: OrigenSalida | null;
+  nota_cierre: string | null;
+}
+
+export type EstadoActividad = 'ACTIVO' | 'INACTIVO';
+
+export interface WorkActivity {
+  id: string;
+  session_id: string;
+  user_id: string;
+  estado: EstadoActividad;
+  desde: string;
+  hasta: string;
+}
+
+/** Lo que el Hub necesita saber de una persona para decidir qué pantalla mostrarle al entrar. */
+export interface Onboarding {
+  /** Falso si la migración de jornadas aún no está aplicada: en ese caso no se bloquea a nadie. */
+  disponible: boolean;
+  versionesAceptadas: string[];
+  tieneHorario: boolean;
+}

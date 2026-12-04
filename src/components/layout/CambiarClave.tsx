@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { KeyRound, Lock, LogOut } from 'lucide-react';
 import { Button, Input, Modal } from '@/components/ui';
+import { MarcaConnexo } from './MarcaConnexo';
 import { useAuth } from '@/hooks/useAuth';
 import { notify } from '@/store/uiStore';
 import { CLAVE_MIN, validarClaveNueva } from '@/lib/usuarios';
@@ -82,12 +83,7 @@ export function CambiarClaveGate() {
     <div className="grid min-h-screen place-items-center px-5 py-12">
       <div className="w-full max-w-[420px]">
         <div className="mb-6 flex flex-col items-center text-center">
-          <img
-            src="/connexo-mark.png"
-            alt="Connexo"
-            className="h-12 w-auto select-none object-contain [filter:drop-shadow(0_0_20px_rgb(var(--c-accent)/0.45))]"
-            draggable={false}
-          />
+          <MarcaConnexo tamano="md" />
           <p className="mt-3 font-heading text-lg font-semibold tracking-[0.25em] text-ink-primary">CONNEXO</p>
         </div>
         <div className="glass-panel panel-ember rounded-lg p-6">

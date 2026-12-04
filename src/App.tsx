@@ -15,6 +15,8 @@ const RRHH = lazy(() => import('@/pages/RRHH'));
 const CRM = lazy(() => import('@/pages/CRM'));
 const Sistemas = lazy(() => import('@/pages/Sistemas'));
 const Permisos = lazy(() => import('@/pages/Permisos'));
+const MiJornada = lazy(() => import('@/pages/MiJornada'));
+const Jornadas = lazy(() => import('@/pages/Jornadas'));
 
 export default function App() {
   return (
@@ -66,6 +68,22 @@ export default function App() {
             element={
               <RequireAccess rule={{ modulo: 'RRHH' }}>
                 <RRHH />
+              </RequireAccess>
+            }
+          />
+          <Route
+            path="mi-jornada"
+            element={
+              <RequireAccess rule={{ noCeo: true }}>
+                <MiJornada />
+              </RequireAccess>
+            }
+          />
+          <Route
+            path="admin/jornadas"
+            element={
+              <RequireAccess rule={{ ceoOnly: true }}>
+                <Jornadas />
               </RequireAccess>
             }
           />

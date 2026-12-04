@@ -4,6 +4,7 @@ import { useUIStore } from '@/store/uiStore';
 import { useAuth } from '@/hooks/useAuth';
 import { allNavItems } from './nav';
 import { DemoSwitcher } from './DemoSwitcher';
+import { JornadaPill } from '@/features/jornada/JornadaPill';
 
 /** Etiqueta de la sección actual a partir del menú (la ruta más específica gana). */
 function useSectionLabel(): string {
@@ -43,6 +44,7 @@ export function Topbar() {
       </div>
 
       <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
+        <JornadaPill />
         {mode === 'demo' && <DemoSwitcher />}
         <button
           onClick={toggleTheme}

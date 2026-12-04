@@ -6,6 +6,7 @@ import { Topbar } from './Topbar';
 import { Spinner } from '@/components/ui';
 import { useAuth } from '@/hooks/useAuth';
 import { SistemasLive } from '@/features/sistemas/SistemasLive';
+import { JornadaLive } from '@/features/jornada/JornadaPill';
 
 /** Shell autenticado: sidebar fija + topbar + contenido. El fondo atmosférico vive en <body>. */
 export function AppLayout() {
@@ -15,6 +16,8 @@ export function AppLayout() {
     <div className="min-h-screen">
       {/* Escucha los errores que reportan las aplicaciones y avisa desde cualquier pantalla (solo con permiso en Sistemas). */}
       <SistemasLive />
+      {/* Abre la jornada al primer ingreso del día, manda los latidos de actividad y, a Dirección General, avisa entradas y salidas. */}
+      <JornadaLive />
       <Sidebar />
       <div className="flex min-h-screen flex-col lg:pl-60">
         <Topbar />

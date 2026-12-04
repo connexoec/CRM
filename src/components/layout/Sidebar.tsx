@@ -2,9 +2,12 @@ import { useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import { LogOut, X } from 'lucide-react';
 import { navGroups } from './nav';
+import { MarcaConnexo } from './MarcaConnexo';
 import { BotonCambiarClave, CambiarClaveModal } from './CambiarClave';
 import { useAuth } from '@/hooks/useAuth';
 import { useSinAtender } from '@/hooks/useSistemasLive';
+import { useMiJornada } from '@/hooks/useJornada';
+import { SalirModal } from '@/features/jornada/JornadaPill';
 import { canAccess } from '@/lib/permissions';
 import { ROL_LABEL } from '@/lib/labels';
 import { initials } from '@/lib/format';
@@ -13,6 +16,8 @@ import { useUIStore } from '@/store/uiStore';
 export function Sidebar() {
   const { profile, perms, signOut, mode } = useAuth();
   const [cambiandoClave, setCambiandoClave] = useState(false);
+  const [saliendo, setSaliendo] = useState(false);
+  const { abierta } = useMiJornada();
   const sidebarOpen = useUIStore((s) => s.sidebarOpen);
   const setSidebarOpen = useUIStore((s) => s.setSidebarOpen);
 
@@ -39,12 +44,7 @@ export function Sidebar() {
         {/* Marca */}
         <div className="relative flex h-16 items-center justify-between border-b border-line px-4">
           <div className="flex items-center gap-3">
-            <img
-              src="/connexo-mark.png"
-              alt=""
-              className="h-6 w-auto select-none object-contain [filter:drop-shadow(0_0_10px_rgb(var(--c-accent)/0.45))]"
-              draggable={false}
-            />
+            <MarcaConnexo tamano="sm" alt="" />
             <div className="leading-none">
               <p className="font-heading text-[16px] font-semibold tracking-[0.2em] text-ink-primary">CONNEXO</p>
               <p className="eyebrow mt-1.5 !text-[9px] !tracking-[0.22em]">Hub operativo</p>
@@ -113,7 +113,7 @@ export function Sidebar() {
             </div>
             {mode === 'supabase' && <BotonCambiarClave onClick={() => setCambiandoClave(true)} />}
             <button
-              onClick={() => void signOut()}
+              onClick={() => (abierta ? setSaliendo(true) : void signOut())}
               className="rounded-md p-1.5 text-ink-muted transition-colors hover:bg-danger/10 hover:text-danger"
               aria-label="Cerrar sesión"
               title="Cerrar sesión"
@@ -125,6 +125,7 @@ export function Sidebar() {
       </aside>
 
       <CambiarClaveModal open={cambiandoClave} onClose={() => setCambiandoClave(false)} />
+      <SalirModal open={saliendo} onClose={() => setSaliendo(false)} />
     </>
   );
 }

@@ -26,6 +26,8 @@ import { aplicarCambioActivo, aplicarCambioError, registrarOcurrencia, validarAc
 import { HubError, type Repo } from '@/lib/data/api';
 import { buildSeed, DEMO_VERSION, type DemoDB } from './seed';
 import { ensureSistemas, PLANTILLAS_ERROR } from './seedSistemas';
+import { avanzarDemo, ensureJornadas } from './seedJornadas';
+import { accionDeLatido, CIERRE_SIN_SENAL_MS, fechaLocal, periodoActualEn, sumarMeses, validarHorario, zonaValida } from '@/lib/jornada';
 import { CONCEPTOS_PAGO, MODOS_DISTRIBUCION, MODOS_PUENTE } from '@/types/domain';
 import type {
   Accion,
@@ -56,6 +58,7 @@ import type {
   Task,
   TaskArea,
   UtmLink,
+  WorkSession,
 } from '@/types/domain';
 
 /**
@@ -79,7 +82,8 @@ function load(): DemoDB {
       if (parsed.version === DEMO_VERSION) {
         cache = parsed;
         // Una base guardada antes de existir Sistemas recibe esa área sin reiniciar el resto de la demo.
-        if (ensureSistemas(cache)) persist();
+        const nuevo = [ensureSistemas(cache), ensureJornadas(cache)];
+        if (nuevo.some(Boolean)) persist();
         return cache;
       }
     }
@@ -104,12 +108,19 @@ const sysListeners = new Set<() => void>();
 function emitSistemas() {
   sysListeners.forEach((l) => l());
 }
+
+/** Quienes escuchan entradas, salidas y horarios nuevos (Realtime de las jornadas). */
+const jornadaListeners = new Set<() => void>();
+function emitJornadas() {
+  jornadaListeners.forEach((l) => l());
+}
 // Si otra pestaña escribe en la demo (p. ej. «simular error»), esta relee la base y avisa igual que Realtime.
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', (e) => {
     if (e.key !== DB_KEY) return;
     cache = null;
     emitSistemas();
+    emitJornadas();
   });
 }
 
@@ -236,6 +247,31 @@ function nuevoToken(): string {
   const b = new Uint8Array(32);
   crypto.getRandomValues(b);
   return 'cnx_' + [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
+}
+
+// ── Jornadas: apoyos ────────────────────────────────────────────────────────
+
+let ultimoTick = 0;
+let timerSim: ReturnType<typeof setInterval> | null = null;
+
+/** El «servidor» de la demo avanza el día del equipo de ejemplo (ver seedJornadas.ts). Devuelve si abrió o cerró alguna jornada. */
+function tickDemo(forzar = false): boolean {
+  const ahora = Date.now();
+  if (!forzar && ahora - ultimoTick < 8_000) return false;
+  ultimoTick = ahora;
+  const db = load();
+  const cambio = avanzarDemo(db, currentProfile()?.id ?? null, ahora);
+  persist();
+  return cambio;
+}
+
+const ultimaSenalDe = (db: DemoDB, s: WorkSession): number =>
+  Math.max(Date.parse(s.entrada), ...db.actividad.filter((a) => a.session_id === s.id).map((a) => Date.parse(a.hasta)));
+
+/** Cierra una jornada en el último momento con señal (lo que hace el servidor con una jornada olvidada). */
+function cerrarVencida(db: DemoDB, s: WorkSession, hoy: string) {
+  s.salida = new Date(ultimaSenalDe(db, s)).toISOString();
+  s.salida_origen = s.dia < hoy ? 'DIA' : 'SIN_SENAL';
 }
 
 export const demoRepo: Repo = {
@@ -1518,6 +1554,195 @@ export const demoRepo: Repo = {
       version: t.version,
       contexto: { simulado: true },
     });
+  },
+
+  // ── Privacidad, horarios y jornadas ───────────────────────────────────────
+  // Espejo de supabase/migrations/0007_hub_jornadas.sql: mismas reglas, mismos mensajes.
+  async getOnboarding() {
+    const p = me();
+    const db = load();
+    return {
+      disponible: true,
+      versionesAceptadas: db.aceptaciones.filter((a) => a.user_id === p.id).map((a) => a.version),
+      tieneHorario: db.horarios.some((h) => h.user_id === p.id),
+    };
+  },
+  async aceptarPrivacidad(version) {
+    const p = me();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(version)) throw new HubError('La versión del aviso no es válida.');
+    const db = load();
+    if (!db.aceptaciones.some((a) => a.user_id === p.id && a.version === version)) {
+      db.aceptaciones.push({ id: uid(), user_id: p.id, version, aceptada_en: nowIso() });
+      persist();
+    }
+  },
+  async listAceptaciones() {
+    const p = me();
+    return load().aceptaciones.filter((a) => isCeo(p) || a.user_id === p.id).map((a) => ({ ...a }));
+  },
+  async listHorarios() {
+    const p = me();
+    return load().horarios.filter((h) => isCeo(p) || h.user_id === p.id).map((h) => ({ ...h }));
+  },
+  async guardarHorario(input) {
+    const p = me();
+    const db = load();
+    const propio = db.horarios.find((h) => h.user_id === p.id && h.periodo === input.periodo);
+    const err = validarHorario({ ...input, desde: propio?.desde ?? input.desde }, input.periodo);
+    if (err) throw new HubError(err);
+    const actual = periodoActualEn(Date.now(), input.zona_horaria);
+    const ahora = nowIso();
+    if (!propio) {
+      if (input.periodo < actual || input.periodo > sumarMeses(actual, 1)) throw new HubError('Solo puedes armar el horario de este mes o el del siguiente.');
+      const h = { id: uid(), user_id: p.id, ...input, cambios: 0, creado_en: ahora, actualizado_en: ahora };
+      db.horarios.push(h);
+      persist();
+      emitJornadas();
+      return { ...h };
+    }
+    if (input.periodo < actual) throw new HubError('Los horarios de los meses que ya pasaron no se editan.');
+    if (propio.cambios >= 1) throw new HubError('Este horario ya usó su único cambio del mes. Si necesitas otro, pídeselo a Dirección General.');
+    // «desde» no se toca al editar.
+    Object.assign(propio, { zona_horaria: input.zona_horaria, patron: input.patron, excepciones: input.excepciones, cambios: propio.cambios + 1, actualizado_en: ahora });
+    persist();
+    emitJornadas();
+    return { ...propio };
+  },
+  async concederCambioHorario(userId, periodo) {
+    if (!isCeo(me())) throw new HubError('Solo Dirección General puede conceder un cambio de horario.');
+    const h = load().horarios.find((x) => x.user_id === userId && x.periodo === periodo);
+    if (!h) throw new HubError('Esa persona no tiene horario propio en ese mes.');
+    h.cambios = 0;
+    h.actualizado_en = nowIso();
+    persist();
+    emitJornadas();
+    return { ...h };
+  },
+  async listSesiones(desde, hasta) {
+    const p = me();
+    if (isCeo(p)) tickDemo();
+    return load()
+      .sesiones.filter((s) => (isCeo(p) || s.user_id === p.id) && s.dia >= desde && s.dia <= hasta)
+      .sort((a, b) => a.entrada.localeCompare(b.entrada))
+      .map((s) => ({ ...s }));
+  },
+  async listActividad(desde, hasta) {
+    const p = me();
+    if (isCeo(p)) tickDemo();
+    return load()
+      .actividad.filter((a) => (isCeo(p) || a.user_id === p.id) && a.hasta >= desde && a.desde <= hasta)
+      .sort((a, b) => a.desde.localeCompare(b.desde))
+      .map((a) => ({ ...a }));
+  },
+  async abrirJornada(zona, origen) {
+    const p = me();
+    if (!zonaValida(zona)) throw new HubError('Zona horaria no válida.');
+    const db = load();
+    const ahora = Date.now();
+    const hoy = fechaLocal(ahora, zona);
+    const abierta = db.sesiones.find((s) => s.user_id === p.id && !s.salida);
+    if (abierta) {
+      if (abierta.dia < hoy || ultimaSenalDe(db, abierta) < ahora - CIERRE_SIN_SENAL_MS) {
+        cerrarVencida(db, abierta, hoy);
+      } else {
+        return { ...abierta };
+      }
+    }
+    // Primer ingreso del día: no reabre lo que la propia persona cerró.
+    if (origen === 'AUTO' && db.sesiones.some((s) => s.user_id === p.id && s.dia === hoy && s.salida_origen === 'MANUAL')) {
+      persist();
+      return null;
+    }
+    const iso = new Date(ahora).toISOString();
+    const s: WorkSession = { id: uid(), user_id: p.id, dia: hoy, zona_horaria: zona, entrada: iso, entrada_origen: origen, salida: null, salida_origen: null, nota_cierre: null };
+    db.sesiones.push(s);
+    db.actividad.push({ id: uid(), session_id: s.id, user_id: p.id, estado: 'ACTIVO', desde: iso, hasta: iso });
+    persist();
+    emitJornadas();
+    return { ...s };
+  },
+  async cerrarJornada(nota) {
+    const p = me();
+    const db = load();
+    const s = db.sesiones.find((x) => x.user_id === p.id && !x.salida);
+    if (!s) return null;
+    const iso = nowIso();
+    const ultimo = db.actividad.filter((a) => a.session_id === s.id).sort((a, b) => b.desde.localeCompare(a.desde))[0];
+    if (ultimo && ultimo.hasta < iso) ultimo.hasta = iso;
+    s.salida = iso;
+    s.salida_origen = 'MANUAL';
+    s.nota_cierre = limpio(nota)?.slice(0, 300) ?? null;
+    persist();
+    emitJornadas();
+    return { ...s };
+  },
+  async latido(estado) {
+    const p = me();
+    const db = load();
+    const ahora = Date.now();
+    const s = db.sesiones.find((x) => x.user_id === p.id && !x.salida);
+    if (!s) return 'SIN_JORNADA';
+    const ultimo = db.actividad.filter((a) => a.session_id === s.id).sort((a, b) => b.desde.localeCompare(a.desde))[0] ?? null;
+    const senal = ultimo ? Date.parse(ultimo.hasta) : Date.parse(s.entrada);
+    if (s.dia < fechaLocal(ahora, s.zona_horaria)) {
+      s.salida = new Date(senal).toISOString();
+      s.salida_origen = 'DIA';
+      persist();
+      emitJornadas();
+      return 'CERRADA_DIA';
+    }
+    if (senal < ahora - CIERRE_SIN_SENAL_MS) {
+      s.salida = new Date(senal).toISOString();
+      s.salida_origen = 'SIN_SENAL';
+      persist();
+      emitJornadas();
+      return 'CERRADA_SIN_SENAL';
+    }
+    const iso = new Date(ahora).toISOString();
+    const nuevo = () => db.actividad.push({ id: uid(), session_id: s.id, user_id: p.id, estado, desde: iso, hasta: iso });
+    switch (accionDeLatido(ultimo, estado, ahora)) {
+      case 'NUEVO':
+        nuevo();
+        break;
+      case 'NUEVO_CERRANDO':
+        ultimo!.hasta = iso;
+        nuevo();
+        break;
+      case 'EXTENDER':
+        ultimo!.hasta = iso;
+        break;
+      case 'OMITIR':
+        return 'OK';
+    }
+    persist();
+    return 'OK';
+  },
+  subscribeJornadas(cb) {
+    jornadaListeners.add(cb);
+    // Mientras alguien escucha, el equipo de ejemplo «trabaja»: entra, sale y cambia de activo a inactivo con el reloj real.
+    if (!timerSim) {
+      timerSim = setInterval(() => {
+        if (tickDemo(true)) emitJornadas();
+      }, 20_000);
+    }
+    return () => {
+      jornadaListeners.delete(cb);
+      if (jornadaListeners.size === 0 && timerSim) {
+        clearInterval(timerSim);
+        timerSim = null;
+      }
+    };
+  },
+  async demoPrimerIngreso() {
+    const p = me();
+    const db = load();
+    const mias = new Set(db.sesiones.filter((s) => s.user_id === p.id).map((s) => s.id));
+    db.aceptaciones = db.aceptaciones.filter((a) => a.user_id !== p.id);
+    db.horarios = db.horarios.filter((h) => h.user_id !== p.id);
+    db.sesiones = db.sesiones.filter((s) => s.user_id !== p.id);
+    db.actividad = db.actividad.filter((a) => !mias.has(a.session_id));
+    persist();
+    emitJornadas();
   },
 
   // ── Wiki ──────────────────────────────────────────────────────────────────

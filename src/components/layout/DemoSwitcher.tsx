@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Check, ChevronDown, RotateCcw, Eye } from 'lucide-react';
+import { Check, ChevronDown, RotateCcw, Eye, UserRoundPlus } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
+import { registraJornada } from '@/lib/jornada';
 import { repo } from '@/lib/data';
 import { useAuth } from '@/hooks/useAuth';
 import { ROL_LABEL } from '@/lib/labels';
@@ -15,6 +17,7 @@ export function DemoSwitcher() {
   const { profile, signInAs } = useAuth();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const qc = useQueryClient();
   const { data: users = [] } = useQuery({ queryKey: ['demo-users'], queryFn: () => repo.demoUsers?.() ?? [] });
 
   useEffect(() => {
@@ -73,6 +76,20 @@ export function DemoSwitcher() {
             );
           })}
           <div className="mt-1 border-t border-line pt-1">
+            {registraJornada(profile) && (
+              <button
+                onClick={async () => {
+                  await repo.demoPrimerIngreso?.();
+                  setOpen(false);
+                  await qc.invalidateQueries();
+                  notify('Primer ingreso reiniciado: acepta la privacidad y arma tu horario.', 'success');
+                }}
+                className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-[12.5px] text-ink-secondary transition-colors hover:bg-veil/[0.06] hover:text-ink-primary"
+              >
+                <UserRoundPlus className="h-3.5 w-3.5" />
+                Ver mi primer ingreso (privacidad y horario)
+              </button>
+            )}
             <button
               onClick={async () => {
                 await repo.resetDemo?.();

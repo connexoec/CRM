@@ -44,6 +44,14 @@ import type {
   NewPost,
   NewTask,
   NewUtmLink,
+  NewWorkSchedule,
+  Onboarding,
+  EstadoActividad,
+  OrigenEntrada,
+  PrivacyAcceptance,
+  WorkActivity,
+  WorkSchedule,
+  WorkSession,
   Profile,
   Rol,
   SocialPost,
@@ -236,6 +244,42 @@ export interface Repo {
   subscribeSistemas(cb: () => void): () => void;
   /** Solo demo: hace llegar un error de ejemplo, como si lo hubiera reportado una aplicación. */
   simulateSysError?(): Promise<SysError>;
+
+  // ── Privacidad, horarios y jornadas ───────────────────────────────────────
+  // Cada persona (menos Dirección General) acepta el aviso de privacidad, arma su horario del mes y marca su jornada.
+  // Una persona solo ve lo suyo; Dirección General ve todo. Las reglas las impone la base (migración 0007).
+  /** Qué falta por hacer a quien acaba de entrar (aviso, horario). Si la migración no está aplicada, `disponible` es falso. */
+  getOnboarding(): Promise<Onboarding>;
+  /** Registra que la persona aceptó esa versión del aviso. */
+  aceptarPrivacidad(version: string): Promise<void>;
+  /** Solo Dirección General ve las de todos; el resto, las suyas. */
+  listAceptaciones(): Promise<PrivacyAcceptance[]>;
+  /** Horarios de la persona (Dirección General: los de todos). */
+  listHorarios(): Promise<WorkSchedule[]>;
+  /**
+   * Arma el horario de un mes o lo cambia. Si ya existía, gasta el único cambio del mes; con el cambio gastado, la
+   * base lo rechaza. Solo el mes en curso o el siguiente.
+   */
+  guardarHorario(input: NewWorkSchedule): Promise<WorkSchedule>;
+  /** Solo Dirección General: devuelve a esa persona el cambio de ese mes. */
+  concederCambioHorario(userId: string, periodo: string): Promise<WorkSchedule>;
+  /** Jornadas cuyo día local cae entre las dos fechas (`YYYY-MM-DD`, inclusive). Una persona ve las suyas; Dirección General, todas. */
+  listSesiones(desde: string, hasta: string): Promise<WorkSession[]>;
+  /** Tramos de actividad que se solapan con [desde, hasta] (instantes ISO). */
+  listActividad(desde: string, hasta: string): Promise<WorkActivity[]>;
+  /**
+   * Abre la jornada de quien llama. `AUTO` es el primer ingreso del día (no reabre lo que la propia persona cerró);
+   * `MANUAL` es el botón «Abrir jornada». Devuelve `null` si no había nada que abrir.
+   */
+  abrirJornada(zona: string, origen: OrigenEntrada): Promise<WorkSession | null>;
+  /** Cierra la jornada abierta. Devuelve `null` si ya estaba cerrada. */
+  cerrarJornada(nota?: string): Promise<WorkSession | null>;
+  /** «Sigo aquí»: se manda cada minuto con la jornada abierta. Dice qué hacer si el servidor cerró una jornada vencida. */
+  latido(estado: EstadoActividad): Promise<'OK' | 'SIN_JORNADA' | 'CERRADA_DIA' | 'CERRADA_SIN_SENAL'>;
+  /** Avisa cuando cambia una jornada o un horario (entradas, salidas, horarios nuevos). Sin datos: quien escucha vuelve a leer. */
+  subscribeJornadas(cb: () => void): () => void;
+  /** Solo demo: borra el aviso aceptado y el horario de la persona actual para ver el primer ingreso otra vez. */
+  demoPrimerIngreso?(): Promise<void>;
 
   // ── Wiki ──────────────────────────────────────────────────────────────────
   listWiki(area: string): Promise<WikiDoc[]>;

@@ -6,6 +6,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { repo } from '@/lib/data';
 import { ROL_LABEL } from '@/lib/labels';
 import { Avatar, Button, Input } from '@/components/ui';
+import { MarcaConnexo } from '@/components/layout/MarcaConnexo';
 
 const PILLARS = [
   { icon: Palette, title: 'Diseño', text: 'Requerimientos visuales en un tablero: del brief a la pieza aprobada, con su wiki de marca.' },
@@ -60,12 +61,7 @@ export default function Login() {
         </div>
 
         <div className="relative flex flex-col items-center text-center">
-          <img
-            src="/connexo-mark.png"
-            alt="Connexo"
-            className="h-32 w-auto select-none object-contain [filter:drop-shadow(0_0_36px_rgb(var(--c-accent)/0.4))]"
-            draggable={false}
-          />
+          <MarcaConnexo tamano="lg" />
           <h2 className="mt-10 max-w-md text-balance font-heading text-[34px] font-semibold leading-tight text-ink-primary">
             Un solo lugar para operar Connexo.
           </h2>
@@ -92,12 +88,7 @@ export default function Login() {
           <div className="w-full max-w-[400px]">
             {/* Marca compacta (móvil) */}
             <div className="mb-8 flex flex-col items-center text-center lg:hidden">
-              <img
-                src="/connexo-mark.png"
-                alt="Connexo"
-                className="h-14 w-auto select-none object-contain [filter:drop-shadow(0_0_20px_rgb(var(--c-accent)/0.45))]"
-                draggable={false}
-              />
+              <MarcaConnexo tamano="md" />
               <p className="mt-3 font-heading text-xl font-semibold tracking-[0.25em] text-ink-primary">CONNEXO</p>
               <p className="eyebrow mt-2">Hub operativo</p>
             </div>

@@ -3,8 +3,11 @@ import type {
   CategoriaSistemas,
   Criticidad,
   Entorno,
+  EstadoActividad,
   EstadoActivo,
   EstadoError,
+  OrigenEntrada,
+  OrigenSalida,
   NivelError,
   TipoActivo,
   CandidatoEstado,
@@ -445,4 +448,20 @@ export const ESTADO_ERROR_LABEL: Record<EstadoError, string> = {
   RECONOCIDO: 'En atención',
   RESUELTO: 'Resuelto',
   IGNORADO: 'Ignorado',
+};
+
+export const ESTADO_ACTIVIDAD_LABEL: Record<EstadoActividad, string> = {
+  ACTIVO: 'Activo',
+  INACTIVO: 'Inactivo',
+};
+
+export const ORIGEN_ENTRADA_LABEL: Record<OrigenEntrada, string> = {
+  AUTO: 'Al entrar al Hub',
+  MANUAL: 'La abrió a mano',
+};
+
+export const ORIGEN_SALIDA_LABEL: Record<OrigenSalida, string> = {
+  MANUAL: 'La cerró a mano',
+  DIA: 'Se cerró al cambiar de día',
+  SIN_SENAL: 'Se cerró sola: se perdió la señal',
 };

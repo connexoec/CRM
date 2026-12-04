@@ -98,6 +98,8 @@ export interface AccessRule {
   modulo?: Modulo;
   /** Solo Dirección General. */
   ceoOnly?: boolean;
+  /** Todas las cuentas activas menos Dirección General (lo que es personal del equipo, como «Mi jornada»). */
+  noCeo?: boolean;
 }
 
 export function canAccess(
@@ -107,6 +109,7 @@ export function canAccess(
 ): boolean {
   if (!profile || !profile.activo) return false;
   if (rule.ceoOnly) return isCeo(profile);
+  if (rule.noCeo && isCeo(profile)) return false;
   if (rule.modulo) return canDo(profile, perms, rule.modulo, 'ver');
   return true;
 }

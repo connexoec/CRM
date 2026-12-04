@@ -22,6 +22,7 @@ import type {
   NewEvent,
   OutboxItem,
   Pago,
+  PrivacyAcceptance,
   Profile,
   Sede,
   SocialPost,
@@ -34,6 +35,9 @@ import type {
   Vendedor,
   Venta,
   WikiDoc,
+  WorkActivity,
+  WorkSchedule,
+  WorkSession,
 } from '@/types/domain';
 
 /**
@@ -76,7 +80,17 @@ const RESTRICCIONES: [RegExp, string][] = [
   [/crm_config_sla_contacto_horas_check/, 'El plazo de primer contacto debe estar entre 1 y 168 horas.'],
   [/crm_config_dedupe_dias_check/, 'Los días de duplicados deben estar entre 1 y 365.'],
   [/crm_vendedores_nota_check/, 'La nota es demasiado larga (máximo 1000 caracteres).'],
+  [/uq_work_schedules_mes/, 'Ya existe un horario tuyo para ese mes. Recarga la página para verlo.'],
+  [/uq_work_sessions_abierta/, 'Ya tienes una jornada abierta.'],
+  [/privacy_acceptances_version_check/, 'La versión del aviso no es válida.'],
 ];
+
+/** La migración 0007 (jornadas) todavía no se aplicó: la tabla o la función no existen para PostgREST. */
+const esFaltaMigracion = (e: { code?: string; message: string }) =>
+  e.code === 'PGRST205' || e.code === 'PGRST202' || e.code === '42P01' || e.code === '42883' || /could not find the (table|function)/i.test(e.message);
+
+/** Las funciones que devuelven una fila entregan un objeto con todo en `null` cuando el resultado es `null`. */
+const filaONull = <T extends { id?: string | null }>(data: T | null): T | null => (data && data.id ? data : null);
 
 /** Columnas de una fuente de ingesta: NUNCA se pide la huella del token. */
 const COLUMNAS_FUENTE = 'id,nombre,tipo,utm_campaign,utm_source,token_prefijo,activa,total_recibidos,ultimo_uso,creado_en';
@@ -149,6 +163,23 @@ async function fetchAll<T>(tabla: string, columnas: string, orden: string): Prom
         .order(orden, { ascending: false })
         .order('id', { ascending: true })
         .range(desde, desde + pagina - 1) as unknown as PromiseLike<{ data: T[] | null; error: PostgrestError | null }>,
+    );
+    out.push(...filas);
+    if (filas.length < pagina) break;
+  }
+  return out;
+}
+
+/** Como `fetchAll`, pero con filtros (las jornadas crecen cada día: se piden por rango y en páginas). */
+async function fetchRango<T>(tabla: string, orden: string, filtros: (q: any) => any): Promise<T[]> { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const pagina = 1000;
+  const out: T[] = [];
+  for (let desde = 0; ; desde += pagina) {
+    const filas = await must<T[]>(
+      filtros(sb().from(tabla).select('*'))
+        .order(orden, { ascending: true })
+        .order('id', { ascending: true })
+        .range(desde, desde + pagina - 1) as PromiseLike<{ data: T[] | null; error: PostgrestError | null }>,
     );
     out.push(...filas);
     if (filas.length < pagina) break;
@@ -861,6 +892,105 @@ export const supabaseRepo: Repo = {
       .channel(`sistemas-${crypto.randomUUID()}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'sys_errors' }, () => cb())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'sys_apps' }, () => cb())
+      .subscribe();
+    return () => {
+      void client.removeChannel(canal);
+    };
+  },
+
+  // ── Privacidad, horarios y jornadas (migración 0007) ──────────────────────
+  async getOnboarding() {
+    const client = sb();
+    const uid = await uidOrThrow();
+    const acept = await client.from('privacy_acceptances').select('version').eq('user_id', uid);
+    // Sin la migración no se bloquea a nadie: la app sigue como antes hasta que se aplique.
+    if (acept.error) {
+      if (esFaltaMigracion(acept.error)) return { disponible: false, versionesAceptadas: [], tieneHorario: true };
+      fail(acept.error);
+    }
+    const hor = await client.from('work_schedules').select('id').eq('user_id', uid).limit(1);
+    if (hor.error) {
+      if (esFaltaMigracion(hor.error)) return { disponible: false, versionesAceptadas: [], tieneHorario: true };
+      fail(hor.error);
+    }
+    return {
+      disponible: true,
+      versionesAceptadas: (acept.data ?? []).map((a) => String((a as { version: string }).version)),
+      tieneHorario: (hor.data ?? []).length > 0,
+    };
+  },
+  async aceptarPrivacidad(version) {
+    const { error } = await sb().rpc('privacidad_aceptar', { p_version: version });
+    if (error) fail(error);
+  },
+  async listAceptaciones() {
+    return must<PrivacyAcceptance[]>(sb().from('privacy_acceptances').select('*').order('aceptada_en', { ascending: false }));
+  },
+  async listHorarios() {
+    // Pocos por persona y mes: los últimos 14 meses bastan para la herencia y el historial.
+    const d = new Date();
+    d.setUTCMonth(d.getUTCMonth() - 14, 1);
+    const desde = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-01`;
+    return fetchRango<WorkSchedule>('work_schedules', 'periodo', (q) => q.gte('periodo', desde));
+  },
+  async guardarHorario(input) {
+    const client = sb();
+    const user_id = await uidOrThrow();
+    const previo = await must<{ id: string } | null>(
+      client.from('work_schedules').select('id').eq('user_id', user_id).eq('periodo', input.periodo).maybeSingle(),
+    );
+    if (previo) {
+      // Las reglas (un solo cambio, mes que ya pasó, validez) las impone el trigger de la base.
+      return must<WorkSchedule>(
+        client
+          .from('work_schedules')
+          .update({ zona_horaria: input.zona_horaria, patron: input.patron, excepciones: input.excepciones })
+          .eq('id', previo.id)
+          .select()
+          .single(),
+      );
+    }
+    return must<WorkSchedule>(
+      client
+        .from('work_schedules')
+        .insert({ user_id, periodo: input.periodo, zona_horaria: input.zona_horaria, patron: input.patron, excepciones: input.excepciones, desde: input.desde })
+        .select()
+        .single(),
+    );
+  },
+  async concederCambioHorario(userId, periodo) {
+    const { data, error } = await sb().rpc('horario_conceder_cambio', { p_user: userId, p_periodo: periodo });
+    if (error) fail(error);
+    return data as WorkSchedule;
+  },
+  async listSesiones(desde, hasta) {
+    return fetchRango<WorkSession>('work_sessions', 'entrada', (q) => q.gte('dia', desde).lte('dia', hasta));
+  },
+  async listActividad(desde, hasta) {
+    // Un tramo cuenta si se solapa con el rango.
+    return fetchRango<WorkActivity>('work_activity', 'desde', (q) => q.gte('hasta', desde).lte('desde', hasta));
+  },
+  async abrirJornada(zona, origen) {
+    const { data, error } = await sb().rpc('jornada_abrir', { p_zona: zona, p_origen: origen });
+    if (error) fail(error);
+    return filaONull(data as WorkSession | null);
+  },
+  async cerrarJornada(nota) {
+    const { data, error } = await sb().rpc('jornada_cerrar', { p_nota: nota ?? null });
+    if (error) fail(error);
+    return filaONull(data as WorkSession | null);
+  },
+  async latido(estado) {
+    const { data, error } = await sb().rpc('jornada_latido', { p_estado: estado });
+    if (error) fail(error);
+    return data as 'OK' | 'SIN_JORNADA' | 'CERRADA_DIA' | 'CERRADA_SIN_SENAL';
+  },
+  subscribeJornadas(cb) {
+    const client = sb();
+    const canal = client
+      .channel(`jornadas-${crypto.randomUUID()}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'work_sessions' }, () => cb())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'work_schedules' }, () => cb())
       .subscribe();
     return () => {
       void client.removeChannel(canal);

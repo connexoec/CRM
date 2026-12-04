@@ -4,6 +4,7 @@ import { buildMarketingSeed } from './seedMarketing';
 import { buildCrmSeed, type CrmSeed } from './seedCrm';
 import { buildRrhhSeed } from './seedRrhh';
 import { ensureSistemas } from './seedSistemas';
+import { ensureJornadas } from './seedJornadas';
 import { WIKI_RRHH_INDICADORES, WIKI_RRHH_PIPELINE, WIKI_RRHH_RUC } from './seedWikiRrhh';
 import { WIKI_MKT_APROBACION, WIKI_MKT_METRICAS, WIKI_MKT_UTM } from './seedWikiMarketing';
 import { WIKI_VENTAS_LEADS, WIKI_VENTAS_PUENTE, WIKI_VENTAS_REPARTO } from './seedWikiVentas';
@@ -17,6 +18,10 @@ import type {
   ChannelBudget,
   ChecklistItem,
   MarketingMetric,
+  PrivacyAcceptance,
+  WorkActivity,
+  WorkSchedule,
+  WorkSession,
   ModulePermission,
   Profile,
   SocialPost,
@@ -67,6 +72,11 @@ export interface DemoDB {
   // Sistemas (las tareas, eventos y guías de Sistemas viven en tasks / events / wiki)
   sysApps: SysApp[];
   sysErrors: SysError[];
+  // Privacidad, horarios y jornadas (los agrega `ensureJornadas`; ver seedJornadas.ts)
+  aceptaciones: PrivacyAcceptance[];
+  horarios: WorkSchedule[];
+  sesiones: WorkSession[];
+  actividad: WorkActivity[];
 }
 
 /** Súbelo cuando cambie la forma o el contenido de la semilla: fuerza a re-sembrar la demo. */
@@ -575,5 +585,6 @@ export function buildSeed(): DemoDB {
     ...crm,
   } as DemoDB;
   ensureSistemas(db);
+  ensureJornadas(db);
   return db;
 }

@@ -1,5 +1,6 @@
 import type { LucideIcon } from 'lucide-react';
 import {
+  CalendarClock,
   CalendarDays,
   Handshake,
   LayoutDashboard,
@@ -8,6 +9,7 @@ import {
   Server,
   Share2,
   ShieldCheck,
+  Timer,
   Users,
 } from 'lucide-react';
 import type { AccessRule } from '@/lib/permissions';
@@ -40,12 +42,14 @@ export const navGroups: NavGroup[] = [
       { to: '/rrhh', label: 'RR. HH.', icon: Users, modulo: 'RRHH' },
       { to: '/sistemas', label: 'Sistemas', icon: Server, modulo: 'SISTEMAS' },
       { to: '/calendario', label: 'Calendario', icon: CalendarDays, modulo: 'CALENDARIO' },
+      { to: '/mi-jornada', label: 'Mi jornada', icon: Timer, noCeo: true },
     ],
   },
   {
     label: 'Administración',
     items: [
       { to: '/crm', label: 'CRM de ventas', icon: Handshake, modulo: 'VENTAS' },
+      { to: '/admin/jornadas', label: 'Horarios y jornadas', icon: CalendarClock, ceoOnly: true },
       { to: '/admin/permisos', label: 'Equipo y permisos', icon: ShieldCheck, ceoOnly: true },
     ],
   },
