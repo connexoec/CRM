@@ -1,0 +1,239 @@
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Share2, Trash2 } from 'lucide-react';
+import { Button, ConfirmModal, Input, Modal, Select, Textarea } from '@/components/ui';
+import { useAuth } from '@/hooks/useAuth';
+import { useCreatePost, useDeletePost, useProfiles, useUpdatePost } from '@/hooks/useHub';
+import { addDays, toDateTimeInput } from '@/lib/format';
+import { ESTADO_POST_LABEL, FORMATOS_PIEZA, RED_LABEL, ROL_CORTO } from '@/lib/labels';
+import { notify } from '@/store/uiStore';
+import { ESTADOS_POST, REDES_SOCIALES } from '@/types/domain';
+import type { PostEstado, RedSocial, SocialPost } from '@/types/domain';
+
+export const PILARES = ['Producto', 'Educación', 'Prueba social', 'Comunidad', 'Causa'];
+
+interface FormValues {
+  red_social: RedSocial;
+  titulo: string;
+  formato: string;
+  pilar_contenido: string;
+  copy: string;
+  fecha: string; // datetime-local
+  estado: PostEstado;
+  responsable_id: string;
+}
+
+function defaults(meId: string): FormValues {
+  const d = addDays(new Date(), 1);
+  d.setHours(12, 0, 0, 0);
+  return {
+    red_social: 'INSTAGRAM',
+    titulo: '',
+    formato: 'Post',
+    pilar_contenido: '',
+    copy: '',
+    fecha: toDateTimeInput(d),
+    estado: 'IDEA',
+    responsable_id: meId,
+  };
+}
+
+function fromPost(p: SocialPost): FormValues {
+  return {
+    red_social: p.red_social,
+    titulo: p.titulo,
+    formato: p.formato ?? '',
+    pilar_contenido: p.pilar_contenido ?? '',
+    copy: p.copy,
+    fecha: toDateTimeInput(p.fecha_publicacion),
+    estado: p.estado,
+    responsable_id: p.responsable_id,
+  };
+}
+
+interface PostFormModalProps {
+  open: boolean;
+  post: SocialPost | null; // null = nueva publicación
+  onClose: () => void;
+}
+
+export function PostFormModal({ open, post, onClose }: PostFormModalProps) {
+  const { profile, can } = useAuth();
+  const { data: profiles = [] } = useProfiles();
+  const create = useCreatePost();
+  const update = useUpdatePost();
+  const remove = useDeletePost();
+
+  const [v, setV] = useState<FormValues>(() => defaults(profile?.id ?? ''));
+  const [error, setError] = useState<string>();
+  const [confirmDel, setConfirmDel] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setV(post ? fromPost(post) : defaults(profile?.id ?? ''));
+    setError(undefined);
+    // se inicializa solo al abrir
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, post?.id]);
+
+  const editing = !!post;
+  const readOnly = editing ? !can('REDES_SOCIALES', 'editar') : !can('REDES_SOCIALES', 'crear');
+  const set = (patch: Partial<FormValues>) => setV((x) => ({ ...x, ...patch }));
+  const dis = readOnly ? { disabled: true } : {};
+  // «Esperando diseño» solo tiene sentido con una solicitud enlazada.
+  const estados = ESTADOS_POST.filter((e) => e !== 'ESPERANDO_DISENO' || post?.task_id_relacionada);
+
+  async function submit() {
+    if (!v.titulo.trim()) return setError('Escribe un título para la publicación.');
+    if (!v.copy.trim()) return setError('Falta el copy o el guion.');
+    if (!v.fecha) return setError('Elige fecha y hora de publicación.');
+    const payload = {
+      red_social: v.red_social,
+      titulo: v.titulo,
+      formato: v.formato.trim() || null,
+      pilar_contenido: v.pilar_contenido.trim() || null,
+      copy: v.copy,
+      fecha_publicacion: new Date(v.fecha).toISOString(),
+      estado: v.estado,
+      responsable_id: v.responsable_id || profile?.id,
+    };
+    try {
+      if (post) await update.mutateAsync({ id: post.id, patch: payload });
+      else await create.mutateAsync(payload);
+      notify(post ? 'Publicación actualizada.' : 'Publicación creada.', 'success');
+      onClose();
+    } catch {
+      /* el aviso lo muestra la mutación */
+    }
+  }
+
+  return (
+    <>
+      <Modal
+        open={open}
+        onClose={onClose}
+        title={editing ? 'Publicación' : 'Nueva publicación'}
+        size="lg"
+        footer={
+          <>
+            {editing && can('REDES_SOCIALES', 'eliminar') && (
+              <Button variant="danger" size="sm" className="mr-auto" onClick={() => setConfirmDel(true)}>
+                <Trash2 className="h-3.5 w-3.5" /> Eliminar
+              </Button>
+            )}
+            <Button variant="ghost" onClick={onClose}>
+              {readOnly ? 'Cerrar' : 'Cancelar'}
+            </Button>
+            {!readOnly && (
+              <Button loading={create.isPending || update.isPending} onClick={() => void submit()}>
+                {editing ? 'Guardar cambios' : 'Crear publicación'}
+              </Button>
+            )}
+          </>
+        }
+      >
+        <div className="space-y-4">
+          {post?.task_id_relacionada && (
+            <div className="flex items-center gap-2.5 rounded-md border border-info/25 bg-info/[0.07] px-3.5 py-2.5 text-[12.5px] text-ink-secondary">
+              <Share2 className="h-3.5 w-3.5 shrink-0 text-info" />
+              <span className="flex-1">Esta publicación tiene una pieza solicitada a Diseño.</span>
+              {can('DISENO', 'ver') && (
+                <Link to={`/diseno?tarea=${post.task_id_relacionada}`} className="text-xs font-medium text-info hover:underline">
+                  Abrir requerimiento
+                </Link>
+              )}
+            </div>
+          )}
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Select id="red" label="Red social" value={v.red_social} onChange={(e) => set({ red_social: e.target.value as RedSocial })} {...dis}>
+              {REDES_SOCIALES.map((r) => (
+                <option key={r} value={r}>
+                  {RED_LABEL[r]}
+                </option>
+              ))}
+            </Select>
+            <Input id="fecha" type="datetime-local" label="Fecha y hora" value={v.fecha} onChange={(e) => set({ fecha: e.target.value })} {...dis} />
+          </div>
+
+          <Input
+            id="titulo"
+            label="Título interno"
+            value={v.titulo}
+            onChange={(e) => {
+              set({ titulo: e.target.value });
+              setError(undefined);
+            }}
+            placeholder="Ej. Seis negocios, un solo enlace"
+            error={error && !v.titulo.trim() ? error : undefined}
+            {...dis}
+          />
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Input id="formato" label="Formato" list="formatos-post" value={v.formato} onChange={(e) => set({ formato: e.target.value })} placeholder="Carrusel, Reel, Story…" {...dis} />
+            <Input id="pilar" label="Pilar de contenido" list="pilares" value={v.pilar_contenido} onChange={(e) => set({ pilar_contenido: e.target.value })} placeholder="Producto, Educación…" {...dis} />
+          </div>
+          <datalist id="formatos-post">
+            {FORMATOS_PIEZA.map((f) => (
+              <option key={f.formato} value={f.formato} />
+            ))}
+          </datalist>
+          <datalist id="pilares">
+            {PILARES.map((p) => (
+              <option key={p} value={p} />
+            ))}
+          </datalist>
+
+          <Textarea
+            id="copy"
+            label="Copy / guion"
+            value={v.copy}
+            onChange={(e) => {
+              set({ copy: e.target.value });
+              setError(undefined);
+            }}
+            rows={6}
+            placeholder="Texto de la publicación o guion técnico de grabación"
+            error={error && v.titulo.trim() && !v.copy.trim() ? error : undefined}
+            {...dis}
+          />
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Select id="estado" label="Estado" value={v.estado} onChange={(e) => set({ estado: e.target.value as PostEstado })} {...dis}>
+              {estados.map((s) => (
+                <option key={s} value={s}>
+                  {ESTADO_POST_LABEL[s]}
+                </option>
+              ))}
+            </Select>
+            <Select id="resp" label="Responsable" value={v.responsable_id} onChange={(e) => set({ responsable_id: e.target.value })} {...dis}>
+              {profiles
+                .filter((p) => p.activo)
+                .map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.nombre} · {ROL_CORTO[p.rol_principal]}
+                  </option>
+                ))}
+            </Select>
+          </div>
+
+          {error && v.titulo.trim() && v.copy.trim() && <p className="text-xs text-danger">{error}</p>}
+        </div>
+      </Modal>
+
+      <ConfirmModal
+        open={confirmDel}
+        title="Eliminar publicación"
+        message={`«${post?.titulo ?? ''}» se eliminará de la parrilla. Si tenía una solicitud en Diseño, esa tarea se conserva sin enlace.`}
+        loading={remove.isPending}
+        onClose={() => setConfirmDel(false)}
+        onConfirm={async () => {
+          if (!post) return;
+          await remove.mutateAsync(post.id);
+          setConfirmDel(false);
+          onClose();
+        }}
+      />
+    </>
+  );
+}

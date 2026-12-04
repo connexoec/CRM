@@ -1,0 +1,1506 @@
+import { canDo, canEditEvent, canSeeEvent, flagsFor, isCeo, normalizeFlags } from '@/lib/permissions';
+import {
+  aceptaMetricas,
+  ES_BORRADOR_O_RECHAZADA,
+  esDecision,
+  llaveUtm,
+  puedeCambiarPresupuesto,
+  transicionesPermitidas,
+  validarCampana,
+  validarMetrica,
+  validarUtm,
+} from '@/lib/marketing';
+import {
+  evaluarCambioEtapa,
+  hechosDe,
+  RE_CODIGO_UTM,
+  validarCandidato,
+  validarItem,
+  validarSalida,
+} from '@/lib/rrhh';
+import { aplicarCambioLead, claveCliente, crearLead, elegirVendedor, validarCliente, type ContextoLead, type EventoNuevo } from '@/lib/crm';
+import { aplicarSync, type EstadoCrm } from '@/lib/crmSync';
+import { avanzarSellers, leerSellers } from './sellersFuente';
+import { aplicarCambioActivo, aplicarCambioError, registrarOcurrencia, validarActivo, validarReporte } from '@/lib/sistemas';
+import { HubError, type Repo } from '@/lib/data/api';
+import { buildSeed, DEMO_VERSION, type DemoDB } from './seed';
+import { ensureSistemas, PLANTILLAS_ERROR } from './seedSistemas';
+import { CONCEPTOS_PAGO, MODOS_DISTRIBUCION, MODOS_PUENTE } from '@/types/domain';
+import type {
+  Accion,
+  CalendarEvent,
+  Campaign,
+  Candidate,
+  CandidateEvent,
+  ChannelBudget,
+  ChecklistItem,
+  Cliente,
+  ConceptoPago,
+  IngestSource,
+  Lead,
+  LeadEvent,
+  MarketingMetric,
+  ModoAsignacion,
+  Modulo,
+  NewEvent,
+  NewLead,
+  NewPost,
+  NewTask,
+  OutboxItem,
+  Profile,
+  SocialPost,
+  SyncRun,
+  SysApp,
+  SysError,
+  Task,
+  TaskArea,
+  UtmLink,
+} from '@/types/domain';
+
+/**
+ * Backend de demostración: toda la base vive en localStorage. Emula las políticas RLS
+ * con las mismas funciones que usa la interfaz, de modo que cambiar de usuario muestra
+ * exactamente qué vería y qué podría hacer cada rol.
+ */
+
+const DB_KEY = 'connexo-hub:demo:db';
+const SESSION_KEY = 'connexo-hub:demo:session';
+const listeners = new Set<() => void>();
+
+let cache: DemoDB | null = null;
+
+function load(): DemoDB {
+  if (cache) return cache;
+  try {
+    const raw = localStorage.getItem(DB_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as DemoDB;
+      if (parsed.version === DEMO_VERSION) {
+        cache = parsed;
+        // Una base guardada antes de existir Sistemas recibe esa área sin reiniciar el resto de la demo.
+        if (ensureSistemas(cache)) persist();
+        return cache;
+      }
+    }
+  } catch {
+    /* datos corruptos: se re-siembra */
+  }
+  cache = buildSeed();
+  persist();
+  return cache;
+}
+
+function persist() {
+  if (cache) localStorage.setItem(DB_KEY, JSON.stringify(cache));
+}
+
+function emit() {
+  listeners.forEach((l) => l());
+}
+
+/** Quienes escuchan los cambios de Sistemas (el equivalente demo de Supabase Realtime). */
+const sysListeners = new Set<() => void>();
+function emitSistemas() {
+  sysListeners.forEach((l) => l());
+}
+// Si otra pestaña escribe en la demo (p. ej. «simular error»), esta relee la base y avisa igual que Realtime.
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (e) => {
+    if (e.key !== DB_KEY) return;
+    cache = null;
+    emitSistemas();
+  });
+}
+
+const uid = () => crypto.randomUUID();
+const nowIso = () => new Date().toISOString();
+/** Texto opcional: vacío = nulo (como la normalización de los triggers de Postgres). */
+const limpio = (v: string | null | undefined) => (v?.trim() ? v.trim() : null);
+
+/** Espejo de `uq_sys_apps_nombre`: no puede haber dos aplicaciones con el mismo nombre en el mismo entorno. */
+const nombreRepetido = (apps: SysApp[], nombre: string, entorno: SysApp['entorno'], exceptoId?: string) =>
+  apps.some((a) => a.id !== exceptoId && a.entorno === entorno && a.nombre.trim().toLowerCase() === nombre.trim().toLowerCase());
+
+function currentProfile(): Profile | null {
+  const id = localStorage.getItem(SESSION_KEY);
+  if (!id) return null;
+  const p = load().profiles.find((x) => x.id === id);
+  return p && p.activo ? p : null;
+}
+
+function me(): Profile {
+  const p = currentProfile();
+  if (!p) throw new HubError('Tu sesión expiró. Vuelve a entrar.');
+  return p;
+}
+
+/** Equivalente a una política RLS: exige permiso de módulo o lanza. */
+function guard(modulo: Modulo, accion: Accion, mensaje?: string): Profile {
+  const p = me();
+  if (!canDo(p, load().permissions, modulo, accion)) {
+    throw new HubError(mensaje ?? 'No tienes permiso para hacer esto.');
+  }
+  return p;
+}
+
+function moduloDeArea(area: TaskArea): Modulo {
+  return area; // los códigos de área y de módulo coinciden
+}
+
+/**
+ * Trigger de coherencia (en Postgres: `trg_tasks_sync_social_post`):
+ * al aprobar la pieza, la publicación enlazada pasa de «Esperando diseño» a «Programado»;
+ * si la pieza vuelve a Ajustes/Revisión, la publicación regresa a «Esperando diseño».
+ */
+function syncPostWithTask(db: DemoDB, task: Task) {
+  const post = db.posts.find((p) => p.task_id_relacionada === task.id);
+  if (!post) return;
+  if (task.estado === 'APROBADO' && post.estado === 'ESPERANDO_DISENO') post.estado = 'PROGRAMADO';
+  else if (task.estado !== 'APROBADO' && post.estado === 'PROGRAMADO') post.estado = 'ESPERANDO_DISENO';
+}
+
+function writeAccess(db: DemoDB, eventId: string, input: NewEvent) {
+  db.access = db.access.filter((a) => a.event_id !== eventId);
+  if (input.visibilidad === 'GLOBAL') return;
+  for (const t of input.acceso ?? []) {
+    db.access.push({
+      id: uid(),
+      event_id: eventId,
+      user_id: 'user_id' in t ? t.user_id : null,
+      rol_permitido: 'rol_permitido' in t ? t.rol_permitido : null,
+      nivel_acceso: t.nivel_acceso,
+    });
+  }
+}
+
+/**
+ * Registra una ocurrencia de error (lo que en Postgres hace `sys__registrar`, que llaman `sys_reportar_error` y
+ * `sys_reportar_manual`): crea el error o suma una ocurrencia, reabre si estaba resuelto y marca la aplicación.
+ */
+function registrar(input: Parameters<typeof registrarOcurrencia>[1]): SysError {
+  const db = load();
+  const app = db.sysApps.find((a) => a.id === input.app_id);
+  if (!app || app.archivada) throw new HubError('Esa aplicación no existe o está archivada.');
+  const ahora = new Date();
+  const r = registrarOcurrencia(db.sysErrors, input, ahora, uid);
+  if (r.creado) db.sysErrors.push(r.error);
+  else Object.assign(db.sysErrors.find((e) => e.id === r.error.id)!, r.error);
+  app.ultimo_reporte = ahora.toISOString();
+  persist();
+  emitSistemas();
+  return { ...r.error };
+}
+
+// ── CRM de ventas: apoyos ───────────────────────────────────────────────────
+
+function ctxLead(db: DemoDB, modo?: ModoAsignacion): ContextoLead {
+  return { vendedores: db.vendedores, candidatos: db.candidates, ventas: db.ventas, leads: db.leads, ahora: new Date(), modo };
+}
+
+/** La bitácora de un lead la escribe el sistema (en Postgres, el trigger `trg_crm_leads_log`). */
+function volcarEventos(db: DemoDB, leadId: string, eventos: EventoNuevo[], por: string | null, en: string) {
+  for (const e of eventos) db.leadEvents.push({ id: uid(), lead_id: leadId, por, creado_en: en, ...e });
+}
+
+/** Con el puente en «Lectura y avisos», asignar un lead deja en la cola el aviso al vendedor (una vez por lead y vendedor). */
+function avisarAsignacion(db: DemoDB, lead: Lead, por: string | null) {
+  if (db.crmConfig.modo_puente !== 'BIDIRECCIONAL' || !lead.vendedor_id || lead.estado !== 'EN_CURSO') return;
+  const clave = `lead:${lead.id}:${lead.vendedor_id}`;
+  if (db.outbox.some((o) => o.clave === clave)) return;
+  db.outbox.push({
+    id: uid(),
+    tipo: 'NOTIFICAR_VENDEDOR',
+    clave,
+    payload: { lead_id: lead.id, vendedor_id: lead.vendedor_id, nombre: lead.nombre, telefono: lead.telefono, plan_interes: lead.plan_interes, mensaje: lead.mensaje },
+    estado: 'PENDIENTE',
+    intentos: 0,
+    error: null,
+    creado_por: por,
+    creado_en: nowIso(),
+    enviado_en: null,
+  });
+}
+
+/** Token de una fuente de ingesta: se muestra una sola vez (en la base solo queda su huella). */
+function nuevoToken(): string {
+  const b = new Uint8Array(32);
+  crypto.getRandomValues(b);
+  return 'cnx_' + [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
+}
+
+export const demoRepo: Repo = {
+  mode: 'demo',
+
+  // ── Sesión ────────────────────────────────────────────────────────────────
+  async getSession() {
+    return currentProfile();
+  },
+  onAuthChange(cb) {
+    listeners.add(cb);
+    return () => listeners.delete(cb);
+  },
+  async signIn(email) {
+    const p = load().profiles.find((x) => x.email.toLowerCase() === email.trim().toLowerCase() && x.activo);
+    if (!p) return { error: 'Usuario no encontrado.' };
+    localStorage.setItem(SESSION_KEY, p.id);
+    emit();
+    return {};
+  },
+  async signOut() {
+    localStorage.removeItem(SESSION_KEY);
+    emit();
+  },
+  async demoUsers() {
+    return load().profiles.filter((p) => p.activo);
+  },
+  async signInAs(userId) {
+    localStorage.setItem(SESSION_KEY, userId);
+    emit();
+  },
+  async resetDemo() {
+    const session = localStorage.getItem(SESSION_KEY);
+    cache = buildSeed();
+    persist();
+    if (session) localStorage.setItem(SESSION_KEY, session);
+    emit();
+  },
+
+  // ── Equipo y permisos ─────────────────────────────────────────────────────
+  async listProfiles() {
+    me();
+    return [...load().profiles].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+  },
+  async listPermissions() {
+    const p = me();
+    const db = load();
+    // RLS: el CEO ve toda la matriz; el resto, solo sus propias filas.
+    return isCeo(p) ? db.permissions : db.permissions.filter((x) => x.user_id === p.id);
+  },
+  async setPermission(userId, modulo, patch) {
+    const p = me();
+    if (!isCeo(p)) throw new HubError('Solo Dirección General puede cambiar permisos.');
+    const db = load();
+    let row = db.permissions.find((x) => x.user_id === userId && x.modulo === modulo);
+    if (!row) {
+      row = { id: uid(), user_id: userId, modulo, puede_ver: false, puede_crear: false, puede_editar: false, puede_eliminar: false };
+      db.permissions.push(row);
+    }
+    Object.assign(row, normalizeFlags(row, patch));
+    persist();
+  },
+  async setProfileRole(userId, rol) {
+    if (!isCeo(me())) throw new HubError('Solo Dirección General puede cambiar roles.');
+    const db = load();
+    const target = db.profiles.find((x) => x.id === userId);
+    if (!target) throw new HubError('Usuario no encontrado.');
+    target.rol_principal = rol;
+    // Cambiar de rol reinicia los permisos a los valores por defecto del nuevo rol.
+    db.permissions = db.permissions.filter((x) => x.user_id !== userId);
+    for (const m of ['DISENO', 'REDES_SOCIALES', 'CALENDARIO', 'MARKETING', 'RRHH', 'VENTAS', 'SISTEMAS'] as Modulo[]) {
+      const f = flagsFor(rol, m);
+      if (f.puede_ver) db.permissions.push({ id: uid(), user_id: userId, modulo: m, ...f });
+    }
+    persist();
+  },
+  async setProfileActive(userId, activo) {
+    const p = me();
+    if (!isCeo(p)) throw new HubError('Solo Dirección General puede activar o desactivar usuarios.');
+    if (userId === p.id && !activo) throw new HubError('No puedes desactivar tu propia cuenta.');
+    const target = load().profiles.find((x) => x.id === userId);
+    if (target) target.activo = activo;
+    persist();
+  },
+
+  // ── Tareas ────────────────────────────────────────────────────────────────
+  async listTasks(area) {
+    const p = me();
+    const db = load();
+    return db.tasks
+      .filter((t) => (!area || t.area === area) && canDo(p, db.permissions, moduloDeArea(t.area), 'ver'))
+      .map((t) => ({ ...t }));
+  },
+  async createTask(input) {
+    const p = guard(moduloDeArea(input.area), 'crear');
+    const t: Task = {
+      id: uid(),
+      area: input.area,
+      titulo: input.titulo.trim(),
+      descripcion: input.descripcion ?? null,
+      estado: input.estado ?? 'PENDIENTE',
+      prioridad: input.prioridad ?? 'MEDIA',
+      creado_por: p.id,
+      asignado_a: input.asignado_a ?? null,
+      fecha_inicio: input.fecha_inicio ?? null,
+      fecha_limite: input.fecha_limite ?? null,
+      etiquetas: input.etiquetas ?? [],
+      metadata_json: input.metadata_json ?? {},
+      creado_en: nowIso(),
+      actualizado_en: nowIso(),
+    };
+    load().tasks.unshift(t);
+    persist();
+    return { ...t };
+  },
+  async updateTask(id, patch) {
+    const db = load();
+    const t = db.tasks.find((x) => x.id === id);
+    if (!t) throw new HubError('La tarea ya no existe.');
+    guard(moduloDeArea(t.area), 'editar', 'No tienes permiso para editar este tablero.');
+    Object.assign(t, patch, { actualizado_en: nowIso() });
+    syncPostWithTask(db, t);
+    persist();
+    return { ...t };
+  },
+  async deleteTask(id) {
+    const db = load();
+    const t = db.tasks.find((x) => x.id === id);
+    if (!t) return;
+    guard(moduloDeArea(t.area), 'eliminar', 'No tienes permiso para eliminar requerimientos.');
+    db.tasks = db.tasks.filter((x) => x.id !== id);
+    db.comments = db.comments.filter((c) => c.task_id !== id);
+    for (const e of db.sysErrors) if (e.task_id === id) e.task_id = null; // ON DELETE SET NULL
+    for (const post of db.posts) {
+      if (post.task_id_relacionada === id) {
+        post.task_id_relacionada = null; // ON DELETE SET NULL
+        if (post.estado === 'ESPERANDO_DISENO') post.estado = 'GUION';
+      }
+    }
+    persist();
+  },
+  async listComments(taskId) {
+    const db = load();
+    const t = db.tasks.find((x) => x.id === taskId);
+    if (!t) return [];
+    guard(moduloDeArea(t.area), 'ver');
+    return db.comments.filter((c) => c.task_id === taskId).sort((a, b) => a.creado_en.localeCompare(b.creado_en));
+  },
+  async addComment(taskId, contenido) {
+    const db = load();
+    const t = db.tasks.find((x) => x.id === taskId);
+    if (!t) throw new HubError('La tarea ya no existe.');
+    const p = guard(moduloDeArea(t.area), 'ver');
+    const c = { id: uid(), task_id: taskId, user_id: p.id, contenido: contenido.trim(), creado_en: nowIso() };
+    db.comments.push(c);
+    persist();
+    return c;
+  },
+
+  // ── Redes sociales ────────────────────────────────────────────────────────
+  async listPosts() {
+    guard('REDES_SOCIALES', 'ver');
+    return load().posts.map((p) => ({ ...p }));
+  },
+  async createPost(input: NewPost) {
+    const p = guard('REDES_SOCIALES', 'crear');
+    const post: SocialPost = {
+      id: uid(),
+      task_id_relacionada: null,
+      red_social: input.red_social,
+      titulo: input.titulo.trim(),
+      formato: input.formato ?? null,
+      pilar_contenido: input.pilar_contenido ?? null,
+      copy: input.copy,
+      fecha_publicacion: input.fecha_publicacion,
+      estado: input.estado ?? 'IDEA',
+      responsable_id: input.responsable_id ?? p.id,
+      creado_en: nowIso(),
+    };
+    load().posts.unshift(post);
+    persist();
+    return { ...post };
+  },
+  async updatePost(id, patch) {
+    guard('REDES_SOCIALES', 'editar');
+    const post = load().posts.find((x) => x.id === id);
+    if (!post) throw new HubError('La publicación ya no existe.');
+    Object.assign(post, patch);
+    persist();
+    return { ...post };
+  },
+  async deletePost(id) {
+    guard('REDES_SOCIALES', 'eliminar', 'No tienes permiso para eliminar publicaciones.');
+    const db = load();
+    db.posts = db.posts.filter((x) => x.id !== id);
+    persist();
+  },
+  async requestDesign(postId, input: NewTask) {
+    guard('REDES_SOCIALES', 'editar');
+    const db = load();
+    const post = db.posts.find((x) => x.id === postId);
+    if (!post) throw new HubError('La publicación ya no existe.');
+    if (post.task_id_relacionada) throw new HubError('Esta publicación ya tiene una solicitud en Diseño.');
+    const task = await demoRepo.createTask({
+      ...input,
+      area: 'DISENO',
+      metadata_json: { ...input.metadata_json, social_post_id: post.id },
+    });
+    post.task_id_relacionada = task.id;
+    post.estado = 'ESPERANDO_DISENO';
+    persist();
+    return { task, post: { ...post } };
+  },
+
+  // ── Calendario ────────────────────────────────────────────────────────────
+  async listEvents() {
+    const p = me();
+    const db = load();
+    return db.events.filter((e) => canSeeEvent(p, e, db.access)).map((e) => ({ ...e }));
+  },
+  async listEventAccess() {
+    const p = me();
+    const db = load();
+    const visibles = new Set(db.events.filter((e) => canSeeEvent(p, e, db.access)).map((e) => e.id));
+    return db.access.filter((a) => visibles.has(a.event_id)).map((a) => ({ ...a }));
+  },
+  async createEvent(input) {
+    const p = guard('CALENDARIO', 'crear');
+    const db = load();
+    const ev: CalendarEvent = {
+      id: uid(),
+      titulo: input.titulo.trim(),
+      descripcion: input.descripcion ?? null,
+      tipo_evento: input.tipo_evento,
+      fecha_inicio: input.fecha_inicio,
+      fecha_fin: input.fecha_fin,
+      creado_por: p.id,
+      visibilidad: input.visibilidad,
+      creado_en: nowIso(),
+    };
+    db.events.push(ev);
+    writeAccess(db, ev.id, input);
+    persist();
+    return { ...ev };
+  },
+  async updateEvent(id, input) {
+    const p = me();
+    const db = load();
+    const ev = db.events.find((x) => x.id === id);
+    if (!ev) throw new HubError('El evento ya no existe.');
+    if (!canEditEvent(p, ev, db.access)) throw new HubError('No puedes editar este evento.');
+    Object.assign(ev, {
+      titulo: input.titulo.trim(),
+      descripcion: input.descripcion ?? null,
+      tipo_evento: input.tipo_evento,
+      fecha_inicio: input.fecha_inicio,
+      fecha_fin: input.fecha_fin,
+      visibilidad: input.visibilidad,
+    });
+    writeAccess(db, ev.id, input);
+    persist();
+    return { ...ev };
+  },
+  async deleteEvent(id) {
+    const p = me();
+    const db = load();
+    const ev = db.events.find((x) => x.id === id);
+    if (!ev) return;
+    if (!isCeo(p) && ev.creado_por !== p.id) throw new HubError('Solo el creador o Dirección General pueden eliminarlo.');
+    db.events = db.events.filter((x) => x.id !== id);
+    db.access = db.access.filter((a) => a.event_id !== id);
+    persist();
+  },
+
+  // ── Marketing (Fase 2) ────────────────────────────────────────────────────
+  async listCampaigns() {
+    guard('MARKETING', 'ver');
+    return load().campaigns.map((c) => ({ ...c }));
+  },
+  async createCampaign(input) {
+    const p = guard('MARKETING', 'crear');
+    const db = load();
+    const err = validarCampana(input);
+    if (err) throw new HubError(err);
+    if (db.campaigns.some((c) => c.utm_campaign === input.utm_campaign)) {
+      throw new HubError('Ya existe una campaña con ese código UTM. Cámbialo para que la atribución no se mezcle.');
+    }
+    const c: Campaign = {
+      id: uid(),
+      nombre: input.nombre.trim(),
+      descripcion: input.descripcion?.trim() || null,
+      canal: input.canal,
+      objetivo: input.objetivo,
+      estado: 'BORRADOR', // toda campaña nace en borrador, la cree quien la cree
+      presupuesto: input.presupuesto,
+      fecha_inicio: input.fecha_inicio,
+      fecha_fin: input.fecha_fin,
+      utm_campaign: input.utm_campaign,
+      creado_por: p.id,
+      decidido_por: null,
+      decidido_en: null,
+      nota_decision: null,
+      creado_en: nowIso(),
+      actualizado_en: nowIso(),
+    };
+    db.campaigns.unshift(c);
+    persist();
+    return { ...c };
+  },
+  async updateCampaign(id, patch) {
+    const p = guard('MARKETING', 'editar');
+    const db = load();
+    const c = db.campaigns.find((x) => x.id === id);
+    if (!c) throw new HubError('La campaña ya no existe.');
+    const ceo = isCeo(p);
+
+    // Mismas reglas que el trigger trg_campaigns_guard de Postgres.
+    if (c.estado === 'FINALIZADA') throw new HubError('Una campaña finalizada no se puede modificar.');
+    const next = { ...c, ...patch };
+    const estructural = patch.canal !== undefined || patch.objetivo !== undefined || patch.utm_campaign !== undefined;
+    const cambiaEstructura =
+      (patch.canal !== undefined && patch.canal !== c.canal) ||
+      (patch.objetivo !== undefined && patch.objetivo !== c.objetivo) ||
+      (patch.utm_campaign !== undefined && patch.utm_campaign !== c.utm_campaign);
+    if (estructural && cambiaEstructura && !ES_BORRADOR_O_RECHAZADA(c.estado)) {
+      throw new HubError('El canal, el objetivo y el código UTM solo se pueden cambiar en borrador o rechazada.');
+    }
+    if (patch.presupuesto !== undefined && patch.presupuesto !== c.presupuesto && !puedeCambiarPresupuesto(c.estado, ceo)) {
+      throw new HubError('El presupuesto de una campaña ya enviada solo lo cambia Dirección General. Devuélvela a borrador para modificarlo.');
+    }
+    const err = validarCampana(next);
+    if (err) throw new HubError(err);
+    if (patch.utm_campaign && db.campaigns.some((x) => x.id !== id && x.utm_campaign === patch.utm_campaign)) {
+      throw new HubError('Ya existe una campaña con ese código UTM.');
+    }
+
+    if (patch.estado && patch.estado !== c.estado) {
+      const permitidas = transicionesPermitidas(c.estado, { esCeo: ceo, puedeEditar: true });
+      if (!permitidas.includes(patch.estado)) {
+        throw new HubError(
+          esDecision(patch.estado)
+            ? 'Solo Dirección General puede aprobar o rechazar presupuestos.'
+            : 'Ese cambio de estado no está permitido desde el estado actual.',
+        );
+      }
+      if (patch.estado === 'RECHAZADA' && !patch.nota_decision?.trim()) {
+        throw new HubError('Explica el motivo del rechazo para que Marketing pueda corregirlo.');
+      }
+      if (esDecision(patch.estado)) {
+        c.decidido_por = p.id;
+        c.decidido_en = nowIso();
+        c.nota_decision = patch.nota_decision?.trim() || null;
+      } else if (patch.estado === 'PENDIENTE_APROBACION') {
+        c.decidido_por = null;
+        c.decidido_en = null;
+        c.nota_decision = null;
+      }
+    }
+
+    const { estado, nota_decision: _nota, ...resto } = patch;
+    void _nota;
+    Object.assign(c, resto);
+    if (estado) c.estado = estado;
+    c.actualizado_en = nowIso();
+    persist();
+    return { ...c };
+  },
+  async deleteCampaign(id) {
+    guard('MARKETING', 'eliminar', 'No tienes permiso para eliminar campañas.');
+    const db = load();
+    const c = db.campaigns.find((x) => x.id === id);
+    if (!c) return;
+    if (!ES_BORRADOR_O_RECHAZADA(c.estado)) {
+      throw new HubError('Solo se pueden eliminar campañas en borrador o rechazadas: el gasto registrado no se borra.');
+    }
+    db.campaigns = db.campaigns.filter((x) => x.id !== id);
+    for (const u of db.utm) if (u.campaign_id === id) u.campaign_id = null; // ON DELETE SET NULL
+    persist();
+  },
+  async listMetrics() {
+    guard('MARKETING', 'ver');
+    return load().metrics.map((m) => ({ ...m }));
+  },
+  async saveMetric(input) {
+    const db = load();
+    const existente = db.metrics.find((m) => m.campaign_id === input.campaign_id && m.fecha === input.fecha);
+    const p = guard('MARKETING', existente ? 'editar' : 'crear');
+    const c = db.campaigns.find((x) => x.id === input.campaign_id);
+    if (!c) throw new HubError('La campaña ya no existe.');
+    if (!aceptaMetricas(c.estado)) {
+      throw new HubError('Solo se registran resultados en campañas activas, pausadas o finalizadas (primero debe aprobarse y lanzarse).');
+    }
+    const err = validarMetrica(input);
+    if (err) throw new HubError(err);
+    if (existente) {
+      Object.assign(existente, input);
+      persist();
+      return { ...existente };
+    }
+    const m: MarketingMetric = { id: uid(), ...input, creado_por: p.id, creado_en: nowIso() };
+    db.metrics.push(m);
+    persist();
+    return { ...m };
+  },
+  async deleteMetric(id) {
+    guard('MARKETING', 'eliminar', 'No tienes permiso para eliminar registros de resultados.');
+    const db = load();
+    db.metrics = db.metrics.filter((m) => m.id !== id);
+    persist();
+  },
+  async listBudgets() {
+    guard('MARKETING', 'ver');
+    return load().budgets.map((b) => ({ ...b }));
+  },
+  async setBudget(canal, periodo, monto) {
+    const p = me();
+    if (!isCeo(p)) throw new HubError('Solo Dirección General asigna los presupuestos por canal.');
+    if (!/^\d{4}-\d{2}-01$/.test(periodo)) throw new HubError('El periodo debe ser el primer día del mes.');
+    if (!Number.isFinite(monto) || monto < 0) throw new HubError('El presupuesto no puede ser negativo.');
+    const db = load();
+    let b = db.budgets.find((x) => x.canal === canal && x.periodo === periodo);
+    if (b) {
+      b.monto = monto;
+      b.actualizado_por = p.id;
+      b.actualizado_en = nowIso();
+    } else {
+      b = { id: uid(), canal, periodo, monto, actualizado_por: p.id, actualizado_en: nowIso() } satisfies ChannelBudget;
+      db.budgets.push(b);
+    }
+    persist();
+    return { ...b };
+  },
+  async listUtmLinks() {
+    guard('MARKETING', 'ver');
+    return load().utm.map((u) => ({ ...u }));
+  },
+  async createUtmLink(input) {
+    const p = guard('MARKETING', 'crear');
+    const db = load();
+    const err = validarUtm(input);
+    if (err) throw new HubError(err);
+    if (input.campaign_id) {
+      const c = db.campaigns.find((x) => x.id === input.campaign_id);
+      if (!c) throw new HubError('La campaña ya no existe.');
+      if (c.utm_campaign !== input.utm_campaign) {
+        throw new HubError('El código de campaña del enlace debe coincidir con el de la campaña elegida.');
+      }
+    }
+    if (db.utm.some((u) => llaveUtm(u) === llaveUtm(input))) {
+      throw new HubError('Ya existe un enlace idéntico (mismo destino y mismos parámetros).');
+    }
+    const u: UtmLink = {
+      id: uid(),
+      ...input,
+      nombre: input.nombre.trim(),
+      utm_content: input.utm_content || null,
+      utm_term: input.utm_term || null,
+      clics: 0,
+      leads: 0,
+      conversiones: 0,
+      creado_por: p.id,
+      creado_en: nowIso(),
+    };
+    db.utm.unshift(u);
+    persist();
+    return { ...u };
+  },
+  async updateUtmLink(id, patch) {
+    guard('MARKETING', 'editar');
+    const u = load().utm.find((x) => x.id === id);
+    if (!u) throw new HubError('El enlace ya no existe.');
+    for (const k of ['clics', 'leads', 'conversiones'] as const) {
+      const v = patch[k];
+      if (v !== undefined && (!Number.isInteger(v) || v < 0)) throw new HubError('Los contadores deben ser números enteros, cero o más.');
+    }
+    Object.assign(u, patch);
+    persist();
+    return { ...u };
+  },
+  async deleteUtmLink(id) {
+    guard('MARKETING', 'eliminar', 'No tienes permiso para eliminar enlaces.');
+    const db = load();
+    db.utm = db.utm.filter((u) => u.id !== id);
+    persist();
+  },
+
+  // ── RR.HH. (Fase 3) ───────────────────────────────────────────────────────
+  async listCandidates() {
+    guard('RRHH', 'ver');
+    return load().candidates.map((c) => ({ ...c }));
+  },
+  async createCandidate(input) {
+    const p = guard('RRHH', 'crear');
+    const err = validarCandidato(input);
+    if (err) throw new HubError(err);
+    const db = load();
+    const ahora = nowIso();
+    const c: Candidate = {
+      id: uid(),
+      nombre: input.nombre.trim(),
+      telefono: limpio(input.telefono),
+      email: limpio(input.email),
+      ciudad: limpio(input.ciudad),
+      ruc: limpio(input.ruc),
+      origen: input.origen,
+      utm_campaign: input.origen === 'CAMPANA' ? limpio(input.utm_campaign) : null,
+      lider: limpio(input.lider),
+      responsable_id: input.responsable_id ?? null,
+      // Todo candidato nace como postulante en curso (trigger trg_candidates_guard).
+      etapa: 'POSTULANTE',
+      estado: 'EN_CURSO',
+      motivo_salida: null,
+      detalle_salida: null,
+      etapa_desde: ahora,
+      activado_en: null,
+      salida_en: null,
+      creado_por: p.id,
+      creado_en: ahora,
+      actualizado_en: ahora,
+    };
+    db.candidates.unshift(c);
+    db.candEvents.push({ id: uid(), candidate_id: c.id, tipo: 'ETAPA', etapa: 'POSTULANTE', estado: 'EN_CURSO', motivo: null, contenido: null, por: p.id, creado_en: ahora });
+    persist();
+    return { ...c };
+  },
+  async updateCandidate(id, patch) {
+    const p = guard('RRHH', 'editar');
+    const db = load();
+    const c = db.candidates.find((x) => x.id === id);
+    if (!c) throw new HubError('El candidato ya no existe.');
+
+    const { etapa, estado, motivo_salida, detalle_salida, ...datos } = patch;
+    const reabre = c.estado !== 'EN_CURSO' && estado === 'EN_CURSO';
+
+    // Mismas reglas que el trigger trg_candidates_guard de Postgres.
+    if (c.estado !== 'EN_CURSO' && !reabre) {
+      throw new HubError('Un candidato descartado o dado de baja no se edita: reábrelo primero.');
+    }
+    if (reabre && etapa !== undefined && etapa !== c.etapa) {
+      throw new HubError('Para reabrir a un candidato no cambies su etapa a la vez.');
+    }
+
+    const next: Candidate = {
+      ...c,
+      ...datos,
+      nombre: datos.nombre !== undefined ? datos.nombre.trim() : c.nombre,
+      telefono: datos.telefono !== undefined ? limpio(datos.telefono) : c.telefono,
+      email: datos.email !== undefined ? limpio(datos.email) : c.email,
+      ciudad: datos.ciudad !== undefined ? limpio(datos.ciudad) : c.ciudad,
+      ruc: datos.ruc !== undefined ? limpio(datos.ruc) : c.ruc,
+      lider: datos.lider !== undefined ? limpio(datos.lider) : c.lider,
+      utm_campaign: limpio(datos.utm_campaign !== undefined ? datos.utm_campaign : c.utm_campaign),
+    };
+    if (next.origen !== 'CAMPANA') next.utm_campaign = null;
+    const errDatos = validarCandidato(next);
+    if (errDatos) throw new HubError(errDatos);
+
+    const ahora = nowIso();
+    const cierra = estado !== undefined && estado !== 'EN_CURSO' && c.estado === 'EN_CURSO';
+    const mueve = etapa !== undefined && etapa !== c.etapa;
+    let evento: Omit<CandidateEvent, 'id' | 'candidate_id' | 'por' | 'tipo'> | null = null;
+
+    if (reabre) {
+      next.estado = 'EN_CURSO';
+      next.motivo_salida = null;
+      next.detalle_salida = null;
+      next.salida_en = null;
+      next.etapa_desde = ahora;
+      evento = { etapa: next.etapa, estado: 'EN_CURSO', motivo: null, contenido: null, creado_en: ahora };
+    } else if (cierra) {
+      if (mueve) throw new HubError('No cambies la etapa al registrar la salida.');
+      const e = validarSalida(c, estado, motivo_salida, detalle_salida);
+      if (e) throw new HubError(e);
+      next.estado = estado;
+      next.motivo_salida = motivo_salida ?? null;
+      next.detalle_salida = limpio(detalle_salida);
+      next.salida_en = ahora;
+      evento = { etapa: next.etapa, estado, motivo: next.motivo_salida, contenido: next.detalle_salida, creado_en: ahora };
+    } else {
+      next.motivo_salida = null;
+      next.detalle_salida = null;
+      next.salida_en = null;
+      if (mueve) {
+        const cambio = evaluarCambioEtapa({ ...c, ruc: next.ruc }, etapa, db.checklist, hechosDe(c.id, db.checks));
+        if (!cambio.ok) throw new HubError(cambio.error ?? 'No se puede mover al candidato de etapa.');
+        next.etapa = etapa;
+        next.etapa_desde = ahora;
+        if (etapa === 'ACTIVO') next.activado_en = c.activado_en ?? ahora;
+        evento = { etapa, estado: 'EN_CURSO', motivo: null, contenido: null, creado_en: ahora };
+      }
+    }
+
+    next.actualizado_en = ahora;
+    Object.assign(c, next);
+    if (evento) db.candEvents.push({ id: uid(), candidate_id: c.id, tipo: 'ETAPA', por: p.id, ...evento });
+    persist();
+    return { ...c };
+  },
+  async deleteCandidate(id) {
+    guard('RRHH', 'eliminar', 'No tienes permiso para eliminar candidatos.');
+    const db = load();
+    db.candidates = db.candidates.filter((c) => c.id !== id);
+    db.checks = db.checks.filter((k) => k.candidate_id !== id); // ON DELETE CASCADE
+    db.candEvents = db.candEvents.filter((e) => e.candidate_id !== id);
+    persist();
+  },
+  async listChecklistItems() {
+    guard('RRHH', 'ver');
+    return load().checklist.map((i) => ({ ...i }));
+  },
+  async createChecklistItem(input) {
+    const p = guard('RRHH', 'crear');
+    const err = validarItem(input);
+    if (err) throw new HubError(err);
+    const it: ChecklistItem = {
+      id: uid(),
+      ...input,
+      titulo: input.titulo.trim(),
+      descripcion: limpio(input.descripcion),
+      url: limpio(input.url),
+      formato: input.tipo === 'MATERIAL' ? input.formato : null,
+      creado_por: p.id,
+      creado_en: nowIso(),
+    };
+    load().checklist.push(it);
+    persist();
+    return { ...it };
+  },
+  async updateChecklistItem(id, patch) {
+    guard('RRHH', 'editar');
+    const it = load().checklist.find((x) => x.id === id);
+    if (!it) throw new HubError('El elemento ya no existe.');
+    const next = { ...it, ...patch };
+    const err = validarItem(next);
+    if (err) throw new HubError(err);
+    Object.assign(it, patch, {
+      titulo: next.titulo.trim(),
+      descripcion: limpio(next.descripcion),
+      url: limpio(next.url),
+      formato: it.tipo === 'MATERIAL' ? next.formato : null,
+    });
+    persist();
+    return { ...it };
+  },
+  async deleteChecklistItem(id) {
+    guard('RRHH', 'eliminar', 'No tienes permiso para eliminar elementos.');
+    const db = load();
+    db.checklist = db.checklist.filter((i) => i.id !== id);
+    db.checks = db.checks.filter((k) => k.item_id !== id); // ON DELETE CASCADE
+    persist();
+  },
+  async listCandidateChecks() {
+    guard('RRHH', 'ver');
+    return load().checks.map((k) => ({ ...k }));
+  },
+  async setCandidateCheck(candidateId, itemId, hecho) {
+    const p = guard('RRHH', 'editar');
+    const db = load();
+    const c = db.candidates.find((x) => x.id === candidateId);
+    const it = db.checklist.find((x) => x.id === itemId);
+    if (!c || !it) throw new HubError('El candidato o el elemento ya no existe.');
+    // Mismas reglas que trg_checks_guard.
+    if (c.estado !== 'EN_CURSO') throw new HubError('El candidato ya salió del proceso: su checklist no se modifica. Reábrelo primero.');
+    if (it.etapa !== c.etapa) throw new HubError('Solo se marcan los elementos de la etapa en la que está el candidato.');
+    const i = db.checks.findIndex((k) => k.candidate_id === candidateId && k.item_id === itemId);
+    if (hecho) {
+      if (!it.activo) throw new HubError('Ese elemento está desactivado.');
+      if (i < 0) db.checks.push({ candidate_id: candidateId, item_id: itemId, hecho_por: p.id, hecho_en: nowIso() });
+    } else if (i >= 0) {
+      db.checks.splice(i, 1);
+    }
+    persist();
+  },
+  async listCandidateEvents() {
+    guard('RRHH', 'ver');
+    return load().candEvents.map((e) => ({ ...e }));
+  },
+  async addCandidateNote(candidateId, contenido) {
+    const p = guard('RRHH', 'editar');
+    const db = load();
+    if (!db.candidates.some((c) => c.id === candidateId)) throw new HubError('El candidato ya no existe.');
+    const texto = contenido.trim();
+    if (!texto) throw new HubError('Escribe la nota antes de guardarla.');
+    if (texto.length > 2000) throw new HubError('La nota es demasiado larga (máximo 2000 caracteres).');
+    const e: CandidateEvent = { id: uid(), candidate_id: candidateId, tipo: 'NOTA', etapa: null, estado: null, motivo: null, contenido: texto, por: p.id, creado_en: nowIso() };
+    db.candEvents.push(e);
+    persist();
+    return { ...e };
+  },
+
+  // ── CRM de ventas (Fase 4) ────────────────────────────────────────────────
+  async listSedes() {
+    guard('VENTAS', 'ver');
+    return load().crmSedes.map((s) => ({ ...s }));
+  },
+  async listVendedores() {
+    guard('VENTAS', 'ver');
+    return load().vendedores.map((v) => ({ ...v }));
+  },
+  async updateVendedor(id, patch) {
+    guard('VENTAS', 'editar');
+    const db = load();
+    const v = db.vendedores.find((x) => x.id === id);
+    if (!v) throw new HubError('Ese vendedor ya no existe en el CRM.');
+    if (patch.pausado !== undefined) v.pausado = patch.pausado;
+    if ('nota' in patch) {
+      const nota = limpio(patch.nota);
+      if (nota && nota.length > 1000) throw new HubError('La nota es demasiado larga (máximo 1000 caracteres).');
+      v.nota = nota;
+    }
+    if ('candidate_id' in patch) {
+      const c = patch.candidate_id ?? null;
+      if (c && !db.candidates.some((x) => x.id === c)) throw new HubError('Ese postulante de RR.HH. ya no existe.');
+      v.candidate_id = c;
+    }
+    persist();
+    return { ...v };
+  },
+
+  async listCrmClientes() {
+    guard('VENTAS', 'ver');
+    return load().clientes.map((c) => ({ ...c }));
+  },
+  async createCliente(input) {
+    const p = guard('VENTAS', 'crear');
+    const err = validarCliente(input);
+    if (err) throw new HubError(err);
+    const db = load();
+    const telefono = limpio(input.telefono);
+    const email = limpio(input.email)?.toLowerCase() ?? null;
+    const vendedor_id = input.vendedor_id ?? null;
+    const clave = claveCliente({ telefono, email, nombre: input.nombre, vendedor_id });
+    if (db.clientes.some((c) => c.clave === clave)) throw new HubError('Ya existe un cliente con ese teléfono, correo o nombre.');
+    const ahora = nowIso();
+    const c: Cliente = {
+      id: uid(),
+      clave,
+      nombre: input.nombre.trim(),
+      empresa: limpio(input.empresa),
+      telefono,
+      email,
+      perfil: input.perfil ?? null,
+      sede_id: input.sede_id ?? null,
+      vendedor_id,
+      origen: 'MANUAL',
+      notas: limpio(input.notas),
+      creado_por: p.id,
+      creado_en: ahora,
+      actualizado_en: ahora,
+    };
+    db.clientes.unshift(c);
+    persist();
+    return { ...c };
+  },
+  async updateCliente(id, patch) {
+    guard('VENTAS', 'editar');
+    const db = load();
+    const c = db.clientes.find((x) => x.id === id);
+    if (!c) throw new HubError('El cliente ya no existe.');
+    const next: Cliente = {
+      ...c,
+      nombre: patch.nombre !== undefined ? patch.nombre.trim() : c.nombre,
+      empresa: patch.empresa !== undefined ? limpio(patch.empresa) : c.empresa,
+      telefono: patch.telefono !== undefined ? limpio(patch.telefono) : c.telefono,
+      email: patch.email !== undefined ? (limpio(patch.email)?.toLowerCase() ?? null) : c.email,
+      perfil: patch.perfil !== undefined ? patch.perfil : c.perfil,
+      sede_id: patch.sede_id !== undefined ? patch.sede_id : c.sede_id,
+      vendedor_id: patch.vendedor_id !== undefined ? patch.vendedor_id : c.vendedor_id,
+      notas: patch.notas !== undefined ? limpio(patch.notas) : c.notas,
+    };
+    const err = validarCliente(next);
+    if (err) throw new HubError(err);
+    if (c.origen === 'SELLERS' && (next.nombre !== c.nombre || next.telefono !== c.telefono || next.email !== c.email)) {
+      throw new HubError('El nombre, teléfono y correo de este cliente vienen de Connexo Sellers: corrígelos allí.');
+    }
+    if (c.origen !== 'SELLERS') {
+      next.clave = claveCliente({ telefono: next.telefono, email: next.email, nombre: next.nombre, vendedor_id: next.vendedor_id });
+      if (db.clientes.some((x) => x.id !== c.id && x.clave === next.clave)) throw new HubError('Ya existe un cliente con ese teléfono, correo o nombre.');
+    }
+    next.actualizado_en = nowIso();
+    Object.assign(c, next);
+    persist();
+    return { ...c };
+  },
+  async deleteCliente(id) {
+    guard('VENTAS', 'eliminar');
+    const db = load();
+    if (db.ventas.some((v) => v.cliente_id === id)) throw new HubError('No se borra un cliente con ventas registradas en Connexo Sellers.');
+    db.clientes = db.clientes.filter((c) => c.id !== id);
+    for (const l of db.leads) if (l.cliente_id === id) l.cliente_id = null;
+    persist();
+  },
+  async listCrmVentas() {
+    guard('VENTAS', 'ver');
+    return load().ventas.map((v) => ({ ...v }));
+  },
+  async listCrmPagos() {
+    guard('VENTAS', 'ver');
+    return load().pagos.map((x) => ({ ...x }));
+  },
+
+  async listLeads() {
+    guard('VENTAS', 'ver');
+    return load().leads.map((l) => ({ ...l }));
+  },
+  async createLead(input) {
+    const p = guard('VENTAS', 'crear');
+    if (input.origen === 'WEBHOOK' || input.origen === 'FORMULARIO') {
+      throw new HubError('Los leads de webhook y formulario llegan solo por la ingesta; aquí elige otro origen.');
+    }
+    const db = load();
+    const res = crearLead(input, uid(), p.id, ctxLead(db));
+    if (res.error !== undefined) throw new HubError(res.error);
+    db.leads.unshift(res.lead);
+    volcarEventos(db, res.lead.id, res.eventos, p.id, res.lead.creado_en);
+    avisarAsignacion(db, res.lead, p.id);
+    persist();
+    return { ...res.lead };
+  },
+  async updateLead(id, patch) {
+    const p = guard('VENTAS', 'editar');
+    const db = load();
+    const actual = db.leads.find((l) => l.id === id);
+    if (!actual) throw new HubError('El lead ya no existe.');
+    const res = aplicarCambioLead(actual, patch, ctxLead(db));
+    if (res.error !== undefined) throw new HubError(res.error);
+    const cambioVendedor = res.lead.vendedor_id !== actual.vendedor_id;
+    Object.assign(actual, res.lead);
+    volcarEventos(db, actual.id, res.eventos, p.id, actual.actualizado_en);
+    if (cambioVendedor) avisarAsignacion(db, actual, p.id);
+    persist();
+    return { ...actual };
+  },
+  async deleteLead(id) {
+    guard('VENTAS', 'eliminar');
+    const db = load();
+    const l = db.leads.find((x) => x.id === id);
+    if (!l) return;
+    if (l.estado === 'GANADO') throw new HubError('Un lead ganado no se borra: es el rastro de una venta de Connexo Sellers.');
+    db.leads = db.leads.filter((x) => x.id !== id);
+    db.leadEvents = db.leadEvents.filter((e) => e.lead_id !== id);
+    persist();
+  },
+  async listLeadEvents() {
+    guard('VENTAS', 'ver');
+    return load().leadEvents.map((e) => ({ ...e }));
+  },
+  async addLeadEvent(leadId, tipo, contenido) {
+    const p = guard('VENTAS', 'editar');
+    const db = load();
+    const lead = db.leads.find((l) => l.id === leadId);
+    if (!lead) throw new HubError('El lead ya no existe.');
+    const texto = contenido.trim();
+    if (!texto) throw new HubError('Escribe de qué trató antes de guardar.');
+    if (texto.length > 2000) throw new HubError('El texto es demasiado largo (máximo 2000 caracteres).');
+    const ahora = nowIso();
+    const e: LeadEvent = { id: uid(), lead_id: leadId, tipo, etapa: null, estado: null, motivo: null, vendedor_id: null, contenido: texto, por: p.id, creado_en: ahora };
+    db.leadEvents.push(e);
+    // Una llamada, un WhatsApp o un correo cuentan como primer contacto (trigger trg_crm_eventos_contacto).
+    if (tipo !== 'NOTA' && lead.estado === 'EN_CURSO' && !lead.primer_contacto_en) lead.primer_contacto_en = ahora;
+    persist();
+    return { ...e };
+  },
+  async autoassignLead(id) {
+    const p = guard('VENTAS', 'editar', 'No tienes permiso para repartir leads.');
+    const db = load();
+    const lead = db.leads.find((l) => l.id === id);
+    if (!lead) throw new HubError('El lead no existe.');
+    if (lead.estado !== 'EN_CURSO') throw new HubError('Solo se reparten leads en curso.');
+    if (lead.vendedor_id) throw new HubError('El lead ya tiene vendedor.');
+    if (db.crmConfig.modo_distribucion === 'MANUAL') throw new HubError('La distribución está en modo manual: cambia el modo en «Reglas» o asigna a mano.');
+    const vend = elegirVendedor({ config: db.crmConfig, vendedores: db.vendedores, candidatos: db.candidates, leads: db.leads, sede: lead.sede_id });
+    if (!vend) throw new HubError('No hay vendedores disponibles: certificados, sin pausa y con cupo.');
+    const res = aplicarCambioLead(lead, { vendedor_id: vend.id }, ctxLead(db, 'AUTO'));
+    if (res.error !== undefined) throw new HubError(res.error);
+    Object.assign(lead, res.lead);
+    volcarEventos(db, lead.id, res.eventos, p.id, lead.actualizado_en);
+    avisarAsignacion(db, lead, p.id);
+    persist();
+    return vend.id;
+  },
+  async autoassignPending() {
+    const p = guard('VENTAS', 'editar', 'No tienes permiso para repartir leads.');
+    const db = load();
+    if (db.crmConfig.modo_distribucion === 'MANUAL') throw new HubError('La distribución está en modo manual: cambia el modo en «Reglas» o asigna a mano.');
+    const pendientes = db.leads.filter((l) => l.estado === 'EN_CURSO' && !l.vendedor_id).sort((a, b) => a.creado_en.localeCompare(b.creado_en));
+    let n = 0;
+    for (const lead of pendientes) {
+      const vend = elegirVendedor({ config: db.crmConfig, vendedores: db.vendedores, candidatos: db.candidates, leads: db.leads, sede: lead.sede_id });
+      if (!vend) break; // sin cupo para nadie: el resto sigue esperando
+      const res = aplicarCambioLead(lead, { vendedor_id: vend.id }, ctxLead(db, 'AUTO'));
+      if (res.error !== undefined) continue;
+      Object.assign(lead, res.lead);
+      volcarEventos(db, lead.id, res.eventos, p.id, lead.actualizado_en);
+      avisarAsignacion(db, lead, p.id);
+      n++;
+    }
+    persist();
+    return n;
+  },
+
+  async getCrmConfig() {
+    guard('VENTAS', 'ver');
+    return { ...load().crmConfig };
+  },
+  async saveCrmConfig(patch) {
+    if (!isCeo(me())) throw new HubError('Solo Dirección General cambia las reglas del CRM.');
+    const db = load();
+    const next = { ...db.crmConfig, ...patch };
+    if (!MODOS_DISTRIBUCION.includes(next.modo_distribucion)) throw new HubError('El modo de distribución no es válido.');
+    if (!MODOS_PUENTE.includes(next.modo_puente)) throw new HubError('El modo del puente no es válido.');
+    const entre = (n: number, min: number, max: number) => Number.isInteger(n) && n >= min && n <= max;
+    if (!entre(next.capacidad_max, 0, 500)) throw new HubError('El cupo debe estar entre 0 (sin tope) y 500 leads.');
+    if (!entre(next.sla_contacto_horas, 1, 168)) throw new HubError('El plazo de primer contacto debe estar entre 1 y 168 horas.');
+    if (!entre(next.dedupe_dias, 1, 365)) throw new HubError('Los días de duplicados deben estar entre 1 y 365.');
+    db.crmConfig = { ...next, actualizado_en: nowIso() };
+    persist();
+    return { ...db.crmConfig };
+  },
+
+  async listSyncRuns() {
+    guard('VENTAS', 'ver');
+    return load().syncRuns.map((r) => ({ ...r }));
+  },
+  async runSync() {
+    const p = guard('VENTAS', 'editar', 'No tienes permiso para sincronizar con Connexo Sellers.');
+    const db = load();
+    const t0 = Date.now();
+    const ahora = new Date();
+    // En la demo, «Sellers» recibe ventas nuevas entre una lectura y la siguiente.
+    avanzarSellers(db.sellersSim, ahora);
+    const snap = leerSellers(db.sellersSim, ahora);
+    const estado: EstadoCrm = {
+      sedes: db.crmSedes,
+      vendedores: db.vendedores,
+      clientes: db.clientes,
+      ventas: db.ventas,
+      pagos: db.pagos,
+      leads: db.leads,
+      leadEvents: db.leadEvents,
+      candidates: db.candidates,
+    };
+    const resumen = aplicarSync(estado, snap, ahora, uid);
+    db.crmSedes = estado.sedes;
+    db.pagos = estado.pagos;
+
+    // Avisos hacia Sellers (solo con el puente en «Lectura y avisos»): la Edge Function los entrega y los marca.
+    if (db.crmConfig.modo_puente === 'BIDIRECCIONAL') {
+      for (const o of db.outbox.filter((x) => x.estado === 'PENDIENTE')) {
+        o.estado = 'ENVIADO';
+        o.intentos += 1;
+        o.enviado_en = ahora.toISOString();
+        if (o.tipo === 'CREAR_PAGO') {
+          const pl = o.payload as { vendedor_id: string; periodo: string; concepto: ConceptoPago; monto: number };
+          db.sellersSim.pagos.push({
+            id: `sp-hub-${o.id.slice(0, 8)}`,
+            seller_id: pl.vendedor_id,
+            period: pl.periodo,
+            concept: pl.concepto,
+            amount: pl.monto,
+            status: 'PENDIENTE',
+            invoice_number: null,
+            paid_at: null,
+            notes: 'Creado desde el Hub de Connexo.',
+            created_at: ahora.toISOString(),
+          });
+        }
+      }
+    }
+
+    const run: SyncRun = {
+      id: uid(),
+      origen: 'DEMO',
+      estado: resumen.omitidas > 0 ? 'PARCIAL' : 'OK',
+      iniciado_en: new Date(t0).toISOString(),
+      terminado_en: new Date().toISOString(),
+      duracion_ms: Math.max(1, Date.now() - t0) + 380,
+      resumen,
+      error: resumen.omitidas > 0 ? `Se omitieron ${resumen.omitidas} ventas de vendedores que todavía no aparecen en Connexo Sellers.` : null,
+      por: p.id,
+    };
+    db.syncRuns.unshift(run);
+    db.syncRuns = db.syncRuns.slice(0, 60);
+    persist();
+    return { ...run };
+  },
+
+  async listIngestSources() {
+    if (!isCeo(me())) return []; // RLS: las fuentes son solo del CEO
+    return load().fuentes.map((f) => ({ ...f }));
+  },
+  async createIngestSource(input) {
+    if (!isCeo(me())) throw new HubError('Solo Dirección General administra las fuentes de ingesta.');
+    const nombre = input.nombre.trim();
+    if (!nombre) throw new HubError('Ponle un nombre a la fuente.');
+    const utm = limpio(input.utm_campaign);
+    if (utm && !RE_CODIGO_UTM.test(utm)) throw new HubError('El código de campaña solo lleva minúsculas, números, guion y guion bajo.');
+    const token = nuevoToken();
+    const f: IngestSource = {
+      id: uid(),
+      nombre,
+      tipo: input.tipo,
+      utm_campaign: utm,
+      utm_source: limpio(input.utm_source),
+      token_prefijo: token.slice(0, 10),
+      activa: true,
+      total_recibidos: 0,
+      ultimo_uso: null,
+      creado_en: nowIso(),
+    };
+    load().fuentes.unshift(f);
+    persist();
+    return { source: { ...f }, token };
+  },
+  async rotateIngestToken(id) {
+    if (!isCeo(me())) throw new HubError('Solo Dirección General administra las fuentes de ingesta.');
+    const f = load().fuentes.find((x) => x.id === id);
+    if (!f) throw new HubError('La fuente no existe.');
+    const token = nuevoToken();
+    f.token_prefijo = token.slice(0, 10);
+    persist();
+    return token;
+  },
+  async updateIngestSource(id, patch) {
+    if (!isCeo(me())) throw new HubError('Solo Dirección General administra las fuentes de ingesta.');
+    const f = load().fuentes.find((x) => x.id === id);
+    if (!f) throw new HubError('La fuente no existe.');
+    if (patch.nombre !== undefined) {
+      if (!patch.nombre.trim()) throw new HubError('Ponle un nombre a la fuente.');
+      f.nombre = patch.nombre.trim();
+    }
+    if (patch.utm_campaign !== undefined) {
+      const utm = limpio(patch.utm_campaign);
+      if (utm && !RE_CODIGO_UTM.test(utm)) throw new HubError('El código de campaña solo lleva minúsculas, números, guion y guion bajo.');
+      f.utm_campaign = utm;
+    }
+    if (patch.utm_source !== undefined) f.utm_source = limpio(patch.utm_source);
+    if (patch.activa !== undefined) f.activa = patch.activa;
+    persist();
+    return { ...f };
+  },
+  async deleteIngestSource(id) {
+    if (!isCeo(me())) throw new HubError('Solo Dirección General administra las fuentes de ingesta.');
+    const db = load();
+    db.fuentes = db.fuentes.filter((f) => f.id !== id);
+    persist();
+  },
+  async simulateIncomingLead() {
+    const p = guard('VENTAS', 'crear');
+    const db = load();
+    const fuentes = db.fuentes.filter((f) => f.activa);
+    if (!fuentes.length) throw new HubError('No hay fuentes de ingesta activas: crea una en «Puente → Ingesta».');
+    const f = fuentes[Math.floor(Math.random() * fuentes.length)];
+    const ahora = nowIso();
+    f.total_recibidos += 1;
+    f.ultimo_uso = ahora;
+
+    // Una de cada seis veces el prospecto ya estaba en el CRM: así se ve cómo se evitan los duplicados.
+    const abiertos = db.leads.filter((l) => l.estado === 'EN_CURSO' && l.telefono);
+    if (abiertos.length && Math.random() < 0.17) {
+      const dup = abiertos[Math.floor(Math.random() * abiertos.length)];
+      db.leadEvents.push({ id: uid(), lead_id: dup.id, tipo: 'DUPLICADO', etapa: null, estado: null, motivo: null, vendedor_id: null, contenido: '«Hola, ¿todavía tienen disponible el plan? Me interesa.»', por: null, creado_en: ahora });
+      persist();
+      return { ...dup };
+    }
+
+    const nombres = ['Gabriela Torres', 'Café Nube Azul', 'Hostal La Cumbre', 'Marco Pinto', 'Barbería Estilo 593', 'Clínica Vet Patitas', 'Lorena Bastidas', 'Fotografía Instante', 'Boutique La Perla', 'Fernando Castro'];
+    const nombre = nombres[Math.floor(Math.random() * nombres.length)];
+    const tel = `098${String(Math.floor(1_000_000 + Math.random() * 8_999_999))}`;
+    const input: NewLead = {
+      nombre,
+      telefono: tel,
+      email: Math.random() < 0.4 ? `${nombre.toLowerCase().replace(/[^a-z]+/g, '.')}@gmail.com` : null,
+      origen: f.tipo,
+      utm_campaign: f.utm_campaign,
+      utm_source: f.utm_source,
+      utm_medium: f.tipo === 'WEBHOOK' ? 'cpc' : 'web',
+      mensaje: 'Quiero saber más de Connexo para mi negocio.',
+      plan_interes: Math.random() < 0.5 ? 'PRO' : 'ULTRA',
+    };
+    const auto = db.crmConfig.modo_distribucion !== 'MANUAL';
+    const vend = auto ? elegirVendedor({ config: db.crmConfig, vendedores: db.vendedores, candidatos: db.candidates, leads: db.leads, sede: null }) : null;
+    const res = crearLead({ ...input, vendedor_id: vend?.id ?? null }, uid(), null, ctxLead(db, vend ? 'AUTO' : undefined));
+    if (res.error !== undefined) throw new HubError(res.error);
+    res.lead.fuente = f.nombre;
+    db.leads.unshift(res.lead);
+    volcarEventos(db, res.lead.id, res.eventos, null, res.lead.creado_en);
+    avisarAsignacion(db, res.lead, p.id);
+    persist();
+    return { ...res.lead };
+  },
+
+  async listOutbox() {
+    guard('VENTAS', 'ver');
+    return load().outbox.map((o) => ({ ...o }));
+  },
+  async enqueuePayout(vendedorId, periodo, concepto, monto) {
+    const p = me();
+    if (!isCeo(p)) throw new HubError('Solo Dirección General crea pagos en Connexo Sellers.');
+    const db = load();
+    if (db.crmConfig.modo_puente !== 'BIDIRECCIONAL') {
+      throw new HubError('El puente está en «Solo lectura»: actívalo en «Lectura y avisos» para crear pagos en Sellers.');
+    }
+    if (!/^[0-9]{4}-(0[1-9]|1[0-2])$/.test(periodo)) throw new HubError('El periodo debe ser AAAA-MM.');
+    if (!CONCEPTOS_PAGO.includes(concepto)) throw new HubError('El concepto del pago no es válido.');
+    if (!(monto > 0)) throw new HubError('El monto del pago debe ser mayor que cero.');
+    if (!db.vendedores.some((v) => v.id === vendedorId && v.en_sellers)) throw new HubError('Ese vendedor no está en Connexo Sellers.');
+    if (db.pagos.some((x) => x.vendedor_id === vendedorId && x.periodo === periodo && x.concepto === concepto)) {
+      throw new HubError('Sellers ya tiene un pago de ese concepto para ese vendedor y periodo.');
+    }
+    const clave = `pago:${vendedorId}:${periodo}:${concepto}`;
+    const payload = { vendedor_id: vendedorId, periodo, concepto, monto: Math.round(monto * 100) / 100 };
+    const previo = db.outbox.find((o) => o.clave === clave);
+    if (previo) {
+      if (previo.estado !== 'ERROR' && previo.estado !== 'CANCELADO') throw new HubError('Ese pago ya está en la cola de envío.');
+      Object.assign(previo, { payload, estado: 'PENDIENTE', intentos: 0, error: null, creado_por: p.id, creado_en: nowIso(), enviado_en: null });
+      persist();
+      return { ...previo };
+    }
+    const o: OutboxItem = { id: uid(), tipo: 'CREAR_PAGO', clave, payload, estado: 'PENDIENTE', intentos: 0, error: null, creado_por: p.id, creado_en: nowIso(), enviado_en: null };
+    db.outbox.unshift(o);
+    persist();
+    return { ...o };
+  },
+  async cancelOutbox(id) {
+    if (!isCeo(me())) throw new HubError('Solo Dirección General cancela envíos.');
+    const o = load().outbox.find((x) => x.id === id);
+    if (!o || !['PENDIENTE', 'ERROR'].includes(o.estado)) throw new HubError('Ese envío ya salió o no existe.');
+    o.estado = 'CANCELADO';
+    persist();
+  },
+
+  // ── Sistemas ──────────────────────────────────────────────────────────────
+  async listSysApps() {
+    guard('SISTEMAS', 'ver');
+    return load().sysApps.map((a) => ({ ...a }));
+  },
+  async createSysApp(input) {
+    const p = guard('SISTEMAS', 'crear');
+    const err = validarActivo(input);
+    if (err) throw new HubError(err);
+    if (nombreRepetido(load().sysApps, input.nombre, input.entorno ?? 'PRODUCCION')) throw new HubError('Ya existe una aplicación con ese nombre en ese entorno.');
+    const ahora = nowIso();
+    const estado = input.estado ?? 'OPERATIVO';
+    const app: SysApp = {
+      id: uid(),
+      nombre: input.nombre.trim(),
+      tipo: input.tipo,
+      descripcion: limpio(input.descripcion),
+      url: limpio(input.url),
+      entorno: input.entorno ?? 'PRODUCCION',
+      criticidad: input.criticidad ?? 'MEDIA',
+      estado,
+      estado_desde: ahora,
+      estado_nota: estado === 'OPERATIVO' ? null : limpio(input.estado_nota),
+      proveedor: limpio(input.proveedor),
+      stack: limpio(input.stack),
+      version: limpio(input.version),
+      responsable_id: input.responsable_id || null,
+      vence_en: input.vence_en || null,
+      nota: limpio(input.nota),
+      token_prefijo: null,
+      ultimo_reporte: null,
+      archivada: false,
+      creado_por: p.id,
+      creado_en: ahora,
+      actualizado_en: ahora,
+    };
+    load().sysApps.push(app);
+    persist();
+    emitSistemas();
+    return { ...app };
+  },
+  async updateSysApp(id, patch) {
+    guard('SISTEMAS', 'editar');
+    const a = load().sysApps.find((x) => x.id === id);
+    if (!a) throw new HubError('La aplicación ya no existe.');
+    const err = validarActivo({ ...a, ...patch });
+    if (err) throw new HubError(err);
+    if (nombreRepetido(load().sysApps, patch.nombre ?? a.nombre, patch.entorno ?? a.entorno, a.id)) throw new HubError('Ya existe una aplicación con ese nombre en ese entorno.');
+    Object.assign(a, aplicarCambioActivo(a, patch, new Date()));
+    persist();
+    emitSistemas();
+    return { ...a };
+  },
+  async deleteSysApp(id) {
+    guard('SISTEMAS', 'eliminar', 'No tienes permiso para eliminar aplicaciones.');
+    const db = load();
+    db.sysApps = db.sysApps.filter((a) => a.id !== id);
+    db.sysErrors = db.sysErrors.filter((e) => e.app_id !== id); // ON DELETE CASCADE
+    persist();
+    emitSistemas();
+  },
+  async rotateSysAppToken(id) {
+    guard('SISTEMAS', 'editar');
+    const a = load().sysApps.find((x) => x.id === id);
+    if (!a) throw new HubError('La aplicación ya no existe.');
+    // Igual que en la base: el token completo solo existe en esta respuesta; después queda su prefijo.
+    const bytes = crypto.getRandomValues(new Uint8Array(20));
+    const token = `cxs_${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+    a.token_prefijo = token.slice(0, 8);
+    a.actualizado_en = nowIso();
+    persist();
+    emitSistemas();
+    return token;
+  },
+  async listSysErrors() {
+    guard('SISTEMAS', 'ver');
+    return load()
+      .sysErrors.map((e) => ({ ...e }))
+      .sort((a, b) => b.ultima_vez.localeCompare(a.ultima_vez));
+  },
+  async reportSysError(input) {
+    guard('SISTEMAS', 'crear');
+    const err = validarReporte(input);
+    if (err) throw new HubError(err);
+    return registrar(input);
+  },
+  async updateSysError(id, patch) {
+    const p = guard('SISTEMAS', 'editar');
+    const e = load().sysErrors.find((x) => x.id === id);
+    if (!e) throw new HubError('El error ya no existe.');
+    const r = aplicarCambioError(e, patch, p.id, new Date());
+    if (r.error !== undefined) throw new HubError(r.error);
+    Object.assign(e, r.valor);
+    persist();
+    emitSistemas();
+    return { ...e };
+  },
+  async deleteSysError(id) {
+    guard('SISTEMAS', 'eliminar', 'No tienes permiso para eliminar errores.');
+    const db = load();
+    db.sysErrors = db.sysErrors.filter((e) => e.id !== id);
+    persist();
+    emitSistemas();
+  },
+  subscribeSistemas(cb) {
+    sysListeners.add(cb);
+    return () => sysListeners.delete(cb);
+  },
+  async simulateSysError() {
+    guard('SISTEMAS', 'ver');
+    const db = load();
+    const posibles = PLANTILLAS_ERROR.filter((t) => db.sysApps.some((a) => a.nombre === t.app && !a.archivada));
+    if (!posibles.length) throw new HubError('No hay aplicaciones donde simular un error.');
+    const t = posibles[Math.floor(Math.random() * posibles.length)];
+    const app = db.sysApps.find((a) => a.nombre === t.app)!;
+    return registrar({
+      app_id: app.id,
+      nivel: t.nivel,
+      mensaje: t.mensaje.replace('{n}', String(1 + Math.floor(Math.random() * 998))),
+      origen: t.origen,
+      detalle: t.detalle,
+      version: t.version,
+      contexto: { simulado: true },
+    });
+  },
+
+  // ── Wiki ──────────────────────────────────────────────────────────────────
+  async listWiki(area) {
+    guard(area as Modulo, 'ver');
+    return load()
+      .wiki.filter((w) => w.area === area)
+      .map((w) => ({ ...w }));
+  },
+  async saveWiki(id, patch) {
+    const db = load();
+    const w = db.wiki.find((x) => x.id === id);
+    if (!w) throw new HubError('El documento ya no existe.');
+    const p = guard(w.area as Modulo, 'editar', 'No tienes permiso para editar la wiki.');
+    if (patch.titulo) w.titulo = patch.titulo;
+    w.contenido_markdown = patch.contenido_markdown;
+    w.actualizado_por = p.id;
+    w.actualizado_en = nowIso();
+    persist();
+    return { ...w };
+  },
+};

@@ -1,0 +1,844 @@
+import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js';
+import { supabase } from '@/lib/supabase';
+import { normalizeFlags } from '@/lib/permissions';
+import { validarCliente, validarLead } from '@/lib/crm';
+import { HubError, type Repo } from '@/lib/data/api';
+import type {
+  CalendarEvent,
+  CalendarEventAccess,
+  Campaign,
+  Candidate,
+  CandidateCheck,
+  CandidateEvent,
+  ChannelBudget,
+  ChecklistItem,
+  Cliente,
+  CrmConfig,
+  IngestSource,
+  Lead,
+  LeadEvent,
+  MarketingMetric,
+  ModulePermission,
+  NewEvent,
+  OutboxItem,
+  Pago,
+  Profile,
+  Sede,
+  SocialPost,
+  SyncRun,
+  SysApp,
+  SysError,
+  Task,
+  TaskComment,
+  UtmLink,
+  Vendedor,
+  Venta,
+  WikiDoc,
+} from '@/types/domain';
+
+/**
+ * Backend real: Supabase (Postgres + Auth + RLS). Toda la autorización vive en la base
+ * (ver supabase/migrations); aquí solo se traducen errores a mensajes legibles.
+ */
+
+function sb(): SupabaseClient {
+  if (!supabase) throw new HubError('Supabase no está configurado.');
+  return supabase;
+}
+
+/** Mensajes claros para las restricciones de la base que el usuario puede provocar. */
+const RESTRICCIONES: [RegExp, string][] = [
+  [/marketing_campaigns_utm_campaign_key/, 'Ya existe una campaña con ese código UTM. Cámbialo para que la atribución no se mezcle.'],
+  [/uq_utm_links_llave/, 'Ya existe un enlace idéntico (mismo destino y mismos parámetros).'],
+  [/chk_clics_impresiones/, 'Los clics no pueden superar a las impresiones.'],
+  [/chk_campana_fechas/, 'La fecha de fin no puede ser anterior a la de inicio.'],
+  [/uq_metrica_dia/, 'Ya hay un resultado registrado para esa campaña en esa fecha.'],
+  [/chk_cand_contacto/, 'Indica al menos un medio de contacto: teléfono o correo.'],
+  [/hr_candidates_telefono_check/, 'El teléfono no es válido (7 a 20 caracteres: dígitos, +, espacios, guiones o paréntesis).'],
+  [/hr_candidates_email_check/, 'El correo no es válido.'],
+  [/hr_candidates_ruc_check/, 'El RUC no es válido: revisa los 13 dígitos (provincia, tercer dígito, dígito verificador y terminación 001).'],
+  [/hr_candidates_utm_campaign_check/, 'El código de campaña solo admite minúsculas, números, guion y guion bajo.'],
+  [/hr_checklist_items_url_check/, 'El enlace debe empezar por http:// o https://.'],
+  [/hr_checklist_items_duracion_min_check/, 'La duración debe estar entre 1 y 600 minutos.'],
+  [/chk_item_formato/, 'Los materiales llevan formato; las verificaciones no.'],
+  [/sys_apps_url_check/, 'La dirección debe empezar por http:// o https://.'],
+  [/sys_apps_nombre_check/, 'El nombre de la aplicación es obligatorio (máximo 120 caracteres).'],
+  [/uq_sys_apps_nombre/, 'Ya existe una aplicación con ese nombre y ese entorno.'],
+  [/crm_clientes_clave_key/, 'Ya existe un cliente con ese teléfono, correo o nombre.'],
+  [/crm_leads_venta_id_key/, 'Esa venta ya está enlazada a otro lead.'],
+  [/chk_lead_contacto/, 'Registra al menos un teléfono o un correo para poder contactarlo.'],
+  [/crm_leads_telefono_check|crm_clientes_telefono_check/, 'El teléfono no es válido (7 a 20 caracteres: dígitos, +, espacios, guiones o paréntesis).'],
+  [/crm_leads_email_check|crm_clientes_email_check/, 'El correo no es válido.'],
+  [/crm_leads_utm_campaign_check|crm_ingesta_fuentes_utm_campaign_check/, 'El código de campaña solo admite minúsculas, números, guion y guion bajo.'],
+  [/chk_lead_cierre/, 'El estado del lead no es coherente: perdido pide motivo, ganado pide la venta de Sellers.'],
+  [/chk_evento_lead_nota/, 'Escribe de qué trató antes de guardar.'],
+  [/crm_config_capacidad_max_check/, 'El cupo debe estar entre 0 (sin tope) y 500 leads.'],
+  [/crm_config_sla_contacto_horas_check/, 'El plazo de primer contacto debe estar entre 1 y 168 horas.'],
+  [/crm_config_dedupe_dias_check/, 'Los días de duplicados deben estar entre 1 y 365.'],
+  [/crm_vendedores_nota_check/, 'La nota es demasiado larga (máximo 1000 caracteres).'],
+];
+
+/** Columnas de una fuente de ingesta: NUNCA se pide la huella del token. */
+const COLUMNAS_FUENTE = 'id,nombre,tipo,utm_campaign,utm_source,token_prefijo,activa,total_recibidos,ultimo_uso,creado_en';
+
+function fail(error: PostgrestError | { message: string; code?: string }): never {
+  const m = error.message.toLowerCase();
+  if (m.includes('row-level security') || m.includes('permission denied')) {
+    throw new HubError('No tienes permiso para hacer esto.');
+  }
+  // `update(...).select().single()` devuelve 0 filas (PGRST116) cuando RLS oculta o bloquea la fila.
+  if ('code' in error && error.code === 'PGRST116') {
+    throw new HubError('No tienes permiso para hacer esto, o el elemento ya no existe.');
+  }
+  for (const [re, msg] of RESTRICCIONES) if (re.test(error.message)) throw new HubError(msg);
+  // Los RAISE EXCEPTION de los triggers ya vienen en español y listos para mostrarse.
+  throw new HubError(error.message);
+}
+
+async function must<T>(q: PromiseLike<{ data: T | null; error: PostgrestError | null }>): Promise<T> {
+  const { data, error } = await q;
+  if (error) fail(error);
+  return data as T;
+}
+
+async function uidOrThrow(): Promise<string> {
+  const { data } = await sb().auth.getUser();
+  if (!data.user) throw new HubError('Tu sesión expiró. Vuelve a entrar.');
+  return data.user.id;
+}
+
+/** PostgREST devuelve como máximo 1000 filas por consulta: se pide en páginas (las ventas pueden ser miles). */
+async function fetchAll<T>(tabla: string, columnas: string, orden: string): Promise<T[]> {
+  const pagina = 1000;
+  const out: T[] = [];
+  for (let desde = 0; ; desde += pagina) {
+    const filas = await must<T[]>(
+      sb()
+        .from(tabla)
+        .select(columnas)
+        .order(orden, { ascending: false })
+        .order('id', { ascending: true })
+        .range(desde, desde + pagina - 1) as unknown as PromiseLike<{ data: T[] | null; error: PostgrestError | null }>,
+    );
+    out.push(...filas);
+    if (filas.length < pagina) break;
+  }
+  return out;
+}
+
+async function replaceAccess(eventId: string, input: NewEvent) {
+  const client = sb();
+  const del = await client.from('calendar_event_access').delete().eq('event_id', eventId);
+  if (del.error) fail(del.error);
+  if (input.visibilidad === 'GLOBAL' || !input.acceso?.length) return;
+  const rows = input.acceso.map((t) => ({
+    event_id: eventId,
+    user_id: 'user_id' in t ? t.user_id : null,
+    rol_permitido: 'rol_permitido' in t ? t.rol_permitido : null,
+    nivel_acceso: t.nivel_acceso,
+  }));
+  const ins = await client.from('calendar_event_access').insert(rows);
+  if (ins.error) fail(ins.error);
+}
+
+export const supabaseRepo: Repo = {
+  mode: 'supabase',
+
+  // ── Sesión ────────────────────────────────────────────────────────────────
+  async getSession() {
+    const client = sb();
+    const { data } = await client.auth.getSession();
+    const user = data.session?.user;
+    if (!user) return null;
+    const { data: profile, error } = await client.from('profiles').select('*').eq('id', user.id).maybeSingle();
+    if (error) fail(error);
+    return (profile as Profile | null) ?? null;
+  },
+  onAuthChange(cb) {
+    const { data } = sb().auth.onAuthStateChange(() => cb());
+    return () => data.subscription.unsubscribe();
+  },
+  async signIn(email, password) {
+    const { error } = await sb().auth.signInWithPassword({ email, password });
+    return error ? { error: error.message } : {};
+  },
+  async signOut() {
+    await sb().auth.signOut();
+  },
+
+  // ── Equipo y permisos ─────────────────────────────────────────────────────
+  async listProfiles() {
+    return must<Profile[]>(sb().from('profiles').select('*').order('nombre'));
+  },
+  async listPermissions() {
+    return must<ModulePermission[]>(sb().from('module_permissions').select('*'));
+  },
+  async setPermission(userId, modulo, patch) {
+    const client = sb();
+    const cur = await client
+      .from('module_permissions')
+      .select('*')
+      .eq('user_id', userId)
+      .eq('modulo', modulo)
+      .maybeSingle();
+    if (cur.error) fail(cur.error);
+    const base = {
+      puede_ver: false,
+      puede_crear: false,
+      puede_editar: false,
+      puede_eliminar: false,
+      ...(cur.data ?? {}),
+    };
+    const row = { user_id: userId, modulo, ...normalizeFlags(base, patch) };
+    const { error } = await client.from('module_permissions').upsert(row, { onConflict: 'user_id,modulo' });
+    if (error) fail(error);
+  },
+  async setProfileRole(userId, rol) {
+    const { error } = await sb().from('profiles').update({ rol_principal: rol }).eq('id', userId);
+    if (error) fail(error);
+  },
+  async setProfileActive(userId, activo) {
+    const { error } = await sb().from('profiles').update({ activo }).eq('id', userId);
+    if (error) fail(error);
+  },
+
+  // ── Tareas ────────────────────────────────────────────────────────────────
+  async listTasks(area) {
+    let q = sb().from('tasks').select('*').order('creado_en', { ascending: false });
+    if (area) q = q.eq('area', area);
+    return must<Task[]>(q);
+  },
+  async createTask(input) {
+    const creado_por = await uidOrThrow();
+    return must<Task>(
+      sb()
+        .from('tasks')
+        .insert({
+          area: input.area,
+          titulo: input.titulo.trim(),
+          descripcion: input.descripcion ?? null,
+          estado: input.estado ?? 'PENDIENTE',
+          prioridad: input.prioridad ?? 'MEDIA',
+          asignado_a: input.asignado_a ?? null,
+          fecha_inicio: input.fecha_inicio ?? null,
+          fecha_limite: input.fecha_limite ?? null,
+          etiquetas: input.etiquetas ?? [],
+          metadata_json: input.metadata_json ?? {},
+          creado_por,
+        })
+        .select()
+        .single(),
+    );
+  },
+  async updateTask(id, patch) {
+    return must<Task>(sb().from('tasks').update(patch).eq('id', id).select().single());
+  },
+  async deleteTask(id) {
+    const { error } = await sb().from('tasks').delete().eq('id', id);
+    if (error) fail(error);
+  },
+  async listComments(taskId) {
+    return must<TaskComment[]>(
+      sb().from('task_comments').select('*').eq('task_id', taskId).order('creado_en', { ascending: true }),
+    );
+  },
+  async addComment(taskId, contenido) {
+    const user_id = await uidOrThrow();
+    return must<TaskComment>(
+      sb().from('task_comments').insert({ task_id: taskId, user_id, contenido: contenido.trim() }).select().single(),
+    );
+  },
+
+  // ── Redes sociales ────────────────────────────────────────────────────────
+  async listPosts() {
+    return must<SocialPost[]>(sb().from('social_posts').select('*').order('fecha_publicacion', { ascending: true }));
+  },
+  async createPost(input) {
+    const responsable_id = input.responsable_id ?? (await uidOrThrow());
+    return must<SocialPost>(
+      sb()
+        .from('social_posts')
+        .insert({
+          red_social: input.red_social,
+          titulo: input.titulo.trim(),
+          formato: input.formato ?? null,
+          pilar_contenido: input.pilar_contenido ?? null,
+          copy: input.copy,
+          fecha_publicacion: input.fecha_publicacion,
+          estado: input.estado ?? 'IDEA',
+          responsable_id,
+        })
+        .select()
+        .single(),
+    );
+  },
+  async updatePost(id, patch) {
+    return must<SocialPost>(sb().from('social_posts').update(patch).eq('id', id).select().single());
+  },
+  async deletePost(id) {
+    const { error } = await sb().from('social_posts').delete().eq('id', id);
+    if (error) fail(error);
+  },
+  async requestDesign(postId, input) {
+    const client = sb();
+    const task = await must<Task>(
+      client.rpc('solicitar_diseno_desde_post', {
+        p_post_id: postId,
+        p_titulo: input.titulo.trim(),
+        p_descripcion: input.descripcion ?? null,
+        p_prioridad: input.prioridad ?? 'MEDIA',
+        p_fecha_limite: input.fecha_limite ?? null,
+        p_formato: input.metadata_json?.formato ?? null,
+        p_asignado_a: input.asignado_a ?? null,
+      }),
+    );
+    const post = await must<SocialPost>(client.from('social_posts').select('*').eq('id', postId).single());
+    return { task, post };
+  },
+
+  // ── Calendario ────────────────────────────────────────────────────────────
+  async listEvents() {
+    return must<CalendarEvent[]>(sb().from('calendar_events').select('*').order('fecha_inicio'));
+  },
+  async listEventAccess() {
+    return must<CalendarEventAccess[]>(sb().from('calendar_event_access').select('*'));
+  },
+  async createEvent(input) {
+    const creado_por = await uidOrThrow();
+    const ev = await must<CalendarEvent>(
+      sb()
+        .from('calendar_events')
+        .insert({
+          titulo: input.titulo.trim(),
+          descripcion: input.descripcion ?? null,
+          tipo_evento: input.tipo_evento,
+          fecha_inicio: input.fecha_inicio,
+          fecha_fin: input.fecha_fin,
+          visibilidad: input.visibilidad,
+          creado_por,
+        })
+        .select()
+        .single(),
+    );
+    await replaceAccess(ev.id, input);
+    return ev;
+  },
+  async updateEvent(id, input) {
+    const ev = await must<CalendarEvent>(
+      sb()
+        .from('calendar_events')
+        .update({
+          titulo: input.titulo.trim(),
+          descripcion: input.descripcion ?? null,
+          tipo_evento: input.tipo_evento,
+          fecha_inicio: input.fecha_inicio,
+          fecha_fin: input.fecha_fin,
+          visibilidad: input.visibilidad,
+        })
+        .eq('id', id)
+        .select()
+        .single(),
+    );
+    await replaceAccess(id, input);
+    return ev;
+  },
+  async deleteEvent(id) {
+    const { error } = await sb().from('calendar_events').delete().eq('id', id);
+    if (error) fail(error);
+  },
+
+  // ── Marketing (Fase 2) ────────────────────────────────────────────────────
+  async listCampaigns() {
+    return must<Campaign[]>(sb().from('marketing_campaigns').select('*').order('creado_en', { ascending: false }));
+  },
+  async createCampaign(input) {
+    const creado_por = await uidOrThrow();
+    return must<Campaign>(
+      sb()
+        .from('marketing_campaigns')
+        .insert({
+          nombre: input.nombre.trim(),
+          descripcion: input.descripcion?.trim() || null,
+          canal: input.canal,
+          objetivo: input.objetivo,
+          presupuesto: input.presupuesto,
+          fecha_inicio: input.fecha_inicio,
+          fecha_fin: input.fecha_fin,
+          utm_campaign: input.utm_campaign,
+          creado_por,
+        })
+        .select()
+        .single(),
+    );
+  },
+  async updateCampaign(id, patch) {
+    // El trigger trg_campaigns_guard valida la transición de estado y fija quién decide.
+    return must<Campaign>(sb().from('marketing_campaigns').update(patch).eq('id', id).select().single());
+  },
+  async deleteCampaign(id) {
+    const { error } = await sb().from('marketing_campaigns').delete().eq('id', id);
+    if (error) fail(error);
+  },
+  async listMetrics() {
+    return must<MarketingMetric[]>(sb().from('marketing_metrics').select('*').order('fecha', { ascending: true }));
+  },
+  async saveMetric(input) {
+    const client = sb();
+    // No se usa upsert: reenviaría creado_por y el trigger lo rechaza (el autor no se reasigna).
+    const cur = await client
+      .from('marketing_metrics')
+      .select('id')
+      .eq('campaign_id', input.campaign_id)
+      .eq('fecha', input.fecha)
+      .maybeSingle();
+    if (cur.error) fail(cur.error);
+    if (cur.data) {
+      const { campaign_id: _c, fecha: _f, ...valores } = input;
+      void _c;
+      void _f;
+      return must<MarketingMetric>(client.from('marketing_metrics').update(valores).eq('id', cur.data.id).select().single());
+    }
+    const creado_por = await uidOrThrow();
+    return must<MarketingMetric>(client.from('marketing_metrics').insert({ ...input, creado_por }).select().single());
+  },
+  async deleteMetric(id) {
+    const { error } = await sb().from('marketing_metrics').delete().eq('id', id);
+    if (error) fail(error);
+  },
+  async listBudgets() {
+    return must<ChannelBudget[]>(sb().from('marketing_budgets').select('*'));
+  },
+  async setBudget(canal, periodo, monto) {
+    const actualizado_por = await uidOrThrow();
+    return must<ChannelBudget>(
+      sb()
+        .from('marketing_budgets')
+        .upsert({ canal, periodo, monto, actualizado_por }, { onConflict: 'canal,periodo' })
+        .select()
+        .single(),
+    );
+  },
+  async listUtmLinks() {
+    return must<UtmLink[]>(sb().from('marketing_utm_links').select('*').order('creado_en', { ascending: false }));
+  },
+  async createUtmLink(input) {
+    const creado_por = await uidOrThrow();
+    return must<UtmLink>(
+      sb()
+        .from('marketing_utm_links')
+        .insert({
+          campaign_id: input.campaign_id,
+          nombre: input.nombre.trim(),
+          url_destino: input.url_destino.trim(),
+          utm_source: input.utm_source,
+          utm_medium: input.utm_medium,
+          utm_campaign: input.utm_campaign,
+          utm_content: input.utm_content || null,
+          utm_term: input.utm_term || null,
+          creado_por,
+        })
+        .select()
+        .single(),
+    );
+  },
+  async updateUtmLink(id, patch) {
+    return must<UtmLink>(sb().from('marketing_utm_links').update(patch).eq('id', id).select().single());
+  },
+  async deleteUtmLink(id) {
+    const { error } = await sb().from('marketing_utm_links').delete().eq('id', id);
+    if (error) fail(error);
+  },
+
+  // ── RR.HH. (Fase 3) ───────────────────────────────────────────────────────
+  // El pipeline lo gobiernan los triggers de la 0003: una etapa a la vez, checklist cumplido, RUC,
+  // motivo de salida y bitácora. Aquí solo se envían los datos y se traducen los errores.
+  async listCandidates() {
+    return must<Candidate[]>(sb().from('hr_candidates').select('*').order('creado_en', { ascending: false }));
+  },
+  async createCandidate(input) {
+    const creado_por = await uidOrThrow();
+    return must<Candidate>(
+      sb()
+        .from('hr_candidates')
+        .insert({
+          nombre: input.nombre.trim(),
+          telefono: input.telefono?.trim() || null,
+          email: input.email?.trim() || null,
+          ciudad: input.ciudad?.trim() || null,
+          ruc: input.ruc?.trim() || null,
+          origen: input.origen,
+          utm_campaign: input.origen === 'CAMPANA' ? input.utm_campaign?.trim() || null : null,
+          lider: input.lider?.trim() || null,
+          responsable_id: input.responsable_id ?? null,
+          creado_por,
+        })
+        .select()
+        .single(),
+    );
+  },
+  async updateCandidate(id, patch) {
+    return must<Candidate>(sb().from('hr_candidates').update(patch).eq('id', id).select().single());
+  },
+  async deleteCandidate(id) {
+    const { error } = await sb().from('hr_candidates').delete().eq('id', id);
+    if (error) fail(error);
+  },
+  async listChecklistItems() {
+    return must<ChecklistItem[]>(
+      sb().from('hr_checklist_items').select('*').order('etapa').order('orden', { ascending: true }),
+    );
+  },
+  async createChecklistItem(input) {
+    const creado_por = await uidOrThrow();
+    return must<ChecklistItem>(
+      sb()
+        .from('hr_checklist_items')
+        .insert({
+          ...input,
+          titulo: input.titulo.trim(),
+          descripcion: input.descripcion?.trim() || null,
+          url: input.url?.trim() || null,
+          formato: input.tipo === 'MATERIAL' ? input.formato : null,
+          creado_por,
+        })
+        .select()
+        .single(),
+    );
+  },
+  async updateChecklistItem(id, patch) {
+    return must<ChecklistItem>(sb().from('hr_checklist_items').update(patch).eq('id', id).select().single());
+  },
+  async deleteChecklistItem(id) {
+    const { error } = await sb().from('hr_checklist_items').delete().eq('id', id);
+    if (error) fail(error);
+  },
+  async listCandidateChecks() {
+    return must<CandidateCheck[]>(sb().from('hr_candidate_checks').select('*'));
+  },
+  async setCandidateCheck(candidateId, itemId, hecho) {
+    const client = sb();
+    if (hecho) {
+      // hecho_por / hecho_en los fija el trigger. Si ya estaba marcado (otra persona, otra pestaña) da igual.
+      const { error } = await client.from('hr_candidate_checks').insert({ candidate_id: candidateId, item_id: itemId });
+      if (error && error.code !== '23505') fail(error);
+      return;
+    }
+    const { error } = await client.from('hr_candidate_checks').delete().eq('candidate_id', candidateId).eq('item_id', itemId);
+    if (error) fail(error);
+  },
+  async listCandidateEvents() {
+    return must<CandidateEvent[]>(
+      sb().from('hr_candidate_events').select('*').order('creado_en', { ascending: true }),
+    );
+  },
+  async addCandidateNote(candidateId, contenido) {
+    const por = await uidOrThrow();
+    const texto = contenido.trim();
+    if (!texto) throw new HubError('Escribe la nota antes de guardarla.');
+    return must<CandidateEvent>(
+      sb()
+        .from('hr_candidate_events')
+        .insert({ candidate_id: candidateId, tipo: 'NOTA', contenido: texto, por })
+        .select()
+        .single(),
+    );
+  },
+
+  // ── CRM de ventas (Fase 4) ────────────────────────────────────────────────
+  async listSedes() {
+    return must<Sede[]>(sb().from('crm_sedes').select('*').order('nombre'));
+  },
+  async listVendedores() {
+    return must<Vendedor[]>(sb().from('crm_vendedores').select('*').order('nombre'));
+  },
+  async updateVendedor(id, patch) {
+    const cambios: Record<string, unknown> = {};
+    if (patch.pausado !== undefined) cambios.pausado = patch.pausado;
+    if ('nota' in patch) cambios.nota = patch.nota ?? null;
+    if ('candidate_id' in patch) cambios.candidate_id = patch.candidate_id ?? null;
+    return must<Vendedor>(sb().from('crm_vendedores').update(cambios).eq('id', id).select().single());
+  },
+
+  async listCrmClientes() {
+    return fetchAll<Cliente>('crm_clientes', '*', 'creado_en');
+  },
+  async createCliente(input) {
+    const err = validarCliente(input);
+    if (err) throw new HubError(err);
+    const por = await uidOrThrow();
+    return must<Cliente>(
+      sb()
+        .from('crm_clientes')
+        .insert({
+          nombre: input.nombre,
+          empresa: input.empresa ?? null,
+          telefono: input.telefono ?? null,
+          email: input.email ?? null,
+          perfil: input.perfil ?? null,
+          sede_id: input.sede_id ?? null,
+          vendedor_id: input.vendedor_id ?? null,
+          notas: input.notas ?? null,
+          creado_por: por,
+        })
+        .select()
+        .single(),
+    );
+  },
+  async updateCliente(id, patch) {
+    const cambios: Record<string, unknown> = {};
+    for (const k of ['nombre', 'empresa', 'telefono', 'email', 'perfil', 'sede_id', 'vendedor_id', 'notas'] as const) {
+      if (k in patch) cambios[k] = patch[k] ?? null;
+    }
+    return must<Cliente>(sb().from('crm_clientes').update(cambios).eq('id', id).select().single());
+  },
+  async deleteCliente(id) {
+    const { error } = await sb().from('crm_clientes').delete().eq('id', id);
+    if (error) fail(error);
+  },
+  async listCrmVentas() {
+    return fetchAll<Venta>('crm_ventas', '*', 'creado_en');
+  },
+  async listCrmPagos() {
+    return fetchAll<Pago>('crm_pagos', '*', 'creado_en');
+  },
+
+  async listLeads() {
+    return fetchAll<Lead>('crm_leads', '*', 'creado_en');
+  },
+  async createLead(input) {
+    const err = validarLead(input);
+    if (err) throw new HubError(err);
+    const por = await uidOrThrow();
+    return must<Lead>(
+      sb()
+        .from('crm_leads')
+        .insert({
+          nombre: input.nombre,
+          empresa: input.empresa ?? null,
+          telefono: input.telefono ?? null,
+          email: input.email ?? null,
+          ciudad: input.ciudad ?? null,
+          perfil: input.perfil ?? null,
+          plan_interes: input.plan_interes ?? null,
+          origen: input.origen,
+          utm_source: input.utm_source ?? null,
+          utm_medium: input.utm_medium ?? null,
+          utm_campaign: input.utm_campaign ?? null,
+          mensaje: input.mensaje ?? null,
+          notas: input.notas ?? null,
+          sede_id: input.sede_id ?? null,
+          vendedor_id: input.vendedor_id ?? null,
+          creado_por: por,
+        })
+        .select()
+        .single(),
+    );
+  },
+  async updateLead(id, patch) {
+    return must<Lead>(sb().from('crm_leads').update(patch).eq('id', id).select().single());
+  },
+  async deleteLead(id) {
+    const { error } = await sb().from('crm_leads').delete().eq('id', id);
+    if (error) fail(error);
+  },
+  async listLeadEvents() {
+    return fetchAll<LeadEvent>('crm_lead_events', '*', 'creado_en');
+  },
+  async addLeadEvent(leadId, tipo, contenido) {
+    const por = await uidOrThrow();
+    const texto = contenido.trim();
+    if (!texto) throw new HubError('Escribe de qué trató antes de guardar.');
+    return must<LeadEvent>(sb().from('crm_lead_events').insert({ lead_id: leadId, tipo, contenido: texto, por }).select().single());
+  },
+  async autoassignLead(id) {
+    const { data, error } = await sb().rpc('crm_autoasignar_lead', { p_id: id });
+    if (error) fail(error);
+    return data as string;
+  },
+  async autoassignPending() {
+    const { data, error } = await sb().rpc('crm_autoasignar_pendientes');
+    if (error) fail(error);
+    return (data as number) ?? 0;
+  },
+
+  async getCrmConfig() {
+    const c = await must<CrmConfig & { id?: boolean; actualizado_por?: string | null }>(sb().from('crm_config').select('*').single());
+    return {
+      modo_distribucion: c.modo_distribucion,
+      capacidad_max: c.capacidad_max,
+      solo_misma_sede: c.solo_misma_sede,
+      sla_contacto_horas: c.sla_contacto_horas,
+      dedupe_dias: c.dedupe_dias,
+      modo_puente: c.modo_puente,
+      actualizado_en: c.actualizado_en,
+    };
+  },
+  async saveCrmConfig(patch) {
+    const c = await must<CrmConfig>(sb().from('crm_config').update(patch).eq('id', true).select().single());
+    return {
+      modo_distribucion: c.modo_distribucion,
+      capacidad_max: c.capacidad_max,
+      solo_misma_sede: c.solo_misma_sede,
+      sla_contacto_horas: c.sla_contacto_horas,
+      dedupe_dias: c.dedupe_dias,
+      modo_puente: c.modo_puente,
+      actualizado_en: c.actualizado_en,
+    };
+  },
+
+  async listSyncRuns() {
+    return must<SyncRun[]>(sb().from('crm_sync_runs').select('*').order('iniciado_en', { ascending: false }).limit(60));
+  },
+  async runSync() {
+    // La lectura de Sellers la hace una Edge Function (la llave de Sellers nunca llega al navegador).
+    const { data, error } = await sb().functions.invoke('sellers-sync', { body: { origen: 'MANUAL' } });
+    if (error) {
+      let mensaje = error.message;
+      try {
+        const ctx = (error as { context?: Response }).context;
+        const cuerpo = ctx && typeof ctx.json === 'function' ? await ctx.json() : null;
+        if (cuerpo?.error) mensaje = String(cuerpo.error);
+      } catch {
+        /* se queda con el mensaje genérico */
+      }
+      throw new HubError(mensaje.includes('non-2xx') ? 'No se pudo sincronizar con Connexo Sellers. Revisa el historial del puente.' : mensaje);
+    }
+    const run = (data as { run?: SyncRun } | null)?.run;
+    if (!run) throw new HubError('La sincronización no devolvió resultado.');
+    return run;
+  },
+
+  async listIngestSources() {
+    return must<IngestSource[]>(sb().from('crm_ingesta_fuentes').select(COLUMNAS_FUENTE).order('creado_en', { ascending: false }));
+  },
+  async createIngestSource(input) {
+    const { data, error } = await sb().rpc('crm_crear_fuente', {
+      p_nombre: input.nombre,
+      p_tipo: input.tipo,
+      p_utm_campaign: input.utm_campaign ?? null,
+      p_utm_source: input.utm_source ?? null,
+    });
+    if (error) fail(error);
+    const r = data as { id: string; token: string };
+    const source = await must<IngestSource>(sb().from('crm_ingesta_fuentes').select(COLUMNAS_FUENTE).eq('id', r.id).single());
+    return { source, token: r.token };
+  },
+  async rotateIngestToken(id) {
+    const { data, error } = await sb().rpc('crm_rotar_token_fuente', { p_id: id });
+    if (error) fail(error);
+    return (data as { token: string }).token;
+  },
+  async updateIngestSource(id, patch) {
+    return must<IngestSource>(sb().from('crm_ingesta_fuentes').update(patch).eq('id', id).select(COLUMNAS_FUENTE).single());
+  },
+  async deleteIngestSource(id) {
+    const { error } = await sb().from('crm_ingesta_fuentes').delete().eq('id', id);
+    if (error) fail(error);
+  },
+
+  async listOutbox() {
+    return must<OutboxItem[]>(sb().from('crm_outbox').select('*').order('creado_en', { ascending: false }).limit(200));
+  },
+  async enqueuePayout(vendedorId, periodo, concepto, monto) {
+    const { data, error } = await sb().rpc('crm_encolar_pago', { p_vendedor: vendedorId, p_periodo: periodo, p_concepto: concepto, p_monto: monto });
+    if (error) fail(error);
+    return must<OutboxItem>(sb().from('crm_outbox').select('*').eq('id', data as string).single());
+  },
+  async cancelOutbox(id) {
+    const { error } = await sb().rpc('crm_outbox_cancelar', { p_id: id });
+    if (error) fail(error);
+  },
+
+  // ── Sistemas ──────────────────────────────────────────────────────────────
+  async listSysApps() {
+    return must<SysApp[]>(sb().from('sys_apps').select('*').order('nombre'));
+  },
+  async createSysApp(input) {
+    const creado_por = await uidOrThrow();
+    return must<SysApp>(
+      sb()
+        .from('sys_apps')
+        .insert({
+          nombre: input.nombre.trim(),
+          tipo: input.tipo,
+          descripcion: input.descripcion ?? null,
+          url: input.url ?? null,
+          entorno: input.entorno ?? 'PRODUCCION',
+          criticidad: input.criticidad ?? 'MEDIA',
+          estado: input.estado ?? 'OPERATIVO',
+          estado_nota: input.estado_nota ?? null,
+          proveedor: input.proveedor ?? null,
+          stack: input.stack ?? null,
+          version: input.version ?? null,
+          responsable_id: input.responsable_id || null,
+          vence_en: input.vence_en || null,
+          nota: input.nota ?? null,
+          creado_por,
+        })
+        .select()
+        .single(),
+    );
+  },
+  async updateSysApp(id, patch) {
+    return must<SysApp>(sb().from('sys_apps').update(patch).eq('id', id).select().single());
+  },
+  async deleteSysApp(id) {
+    const { error } = await sb().from('sys_apps').delete().eq('id', id);
+    if (error) fail(error);
+  },
+  async rotateSysAppToken(id) {
+    const { data, error } = await sb().rpc('sys_rotar_token', { p_app: id });
+    if (error) fail(error);
+    return data as string;
+  },
+  async listSysErrors() {
+    return must<SysError[]>(sb().from('sys_errors').select('*').order('ultima_vez', { ascending: false }));
+  },
+  async reportSysError(input) {
+    const { data, error } = await sb().rpc('sys_reportar_manual', {
+      p_app: input.app_id,
+      p_nivel: input.nivel,
+      p_mensaje: input.mensaje,
+      p_detalle: input.detalle ?? null,
+      p_origen: input.origen ?? null,
+      p_version: input.version ?? null,
+    });
+    if (error) fail(error);
+    return data as SysError;
+  },
+  async updateSysError(id, patch) {
+    return must<SysError>(sb().from('sys_errors').update(patch).eq('id', id).select().single());
+  },
+  async deleteSysError(id) {
+    const { error } = await sb().from('sys_errors').delete().eq('id', id);
+    if (error) fail(error);
+  },
+  subscribeSistemas(cb) {
+    const client = sb();
+    // Nombre único: con React StrictMode el efecto se monta dos veces y un canal ya suscrito no admite más `on`.
+    const canal = client
+      .channel(`sistemas-${crypto.randomUUID()}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'sys_errors' }, () => cb())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'sys_apps' }, () => cb())
+      .subscribe();
+    return () => {
+      void client.removeChannel(canal);
+    };
+  },
+
+  // ── Wiki ──────────────────────────────────────────────────────────────────
+  async listWiki(area) {
+    return must<WikiDoc[]>(sb().from('wiki_docs').select('*').eq('area', area).order('titulo'));
+  },
+  async saveWiki(id, patch) {
+    const actualizado_por = await uidOrThrow();
+    return must<WikiDoc>(
+      sb()
+        .from('wiki_docs')
+        .update({ ...patch, actualizado_por })
+        .eq('id', id)
+        .select()
+        .single(),
+    );
+  },
+};

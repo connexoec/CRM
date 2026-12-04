@@ -1,0 +1,55 @@
+import type { LucideIcon } from 'lucide-react';
+import {
+  CalendarDays,
+  Handshake,
+  LayoutDashboard,
+  Megaphone,
+  Palette,
+  Server,
+  Share2,
+  ShieldCheck,
+  Users,
+} from 'lucide-react';
+import type { AccessRule } from '@/lib/permissions';
+
+export interface NavItem extends AccessRule {
+  to: string;
+  label: string;
+  icon: LucideIcon;
+  end?: boolean;
+  /** Etiqueta de fase para módulos aún no construidos. */
+  phase?: string;
+}
+
+export interface NavGroup {
+  label?: string;
+  items: NavItem[];
+}
+
+/**
+ * Menú. Cada ítem se muestra solo si el usuario tiene `puede_ver` sobre su módulo
+ * (o es CEO). La misma regla protege la ruta en App.tsx con <RequireAccess>.
+ */
+export const navGroups: NavGroup[] = [
+  {
+    items: [
+      { to: '/', label: 'Inicio', icon: LayoutDashboard, end: true },
+      { to: '/diseno', label: 'Diseño gráfico', icon: Palette, modulo: 'DISENO' },
+      { to: '/redes', label: 'Redes sociales', icon: Share2, modulo: 'REDES_SOCIALES' },
+      { to: '/marketing', label: 'Marketing', icon: Megaphone, modulo: 'MARKETING' },
+      { to: '/rrhh', label: 'RR. HH.', icon: Users, modulo: 'RRHH' },
+      { to: '/sistemas', label: 'Sistemas', icon: Server, modulo: 'SISTEMAS' },
+      { to: '/calendario', label: 'Calendario', icon: CalendarDays, modulo: 'CALENDARIO' },
+    ],
+  },
+  {
+    label: 'Administración',
+    items: [
+      { to: '/crm', label: 'CRM de ventas', icon: Handshake, modulo: 'VENTAS' },
+      { to: '/admin/permisos', label: 'Equipo y permisos', icon: ShieldCheck, ceoOnly: true },
+    ],
+  },
+];
+
+/** Todos los ítems planos, para migas de pan y guardas de ruta. */
+export const allNavItems: NavItem[] = navGroups.flatMap((g) => g.items);

@@ -1,0 +1,173 @@
+import { addDays, parseDia, startOfDay, startOfWeek } from '@/lib/format';
+import { ESTADO_CAMPANA_LABEL, RED_LABEL, VENCIMIENTO_LABEL } from '@/lib/labels';
+import type { Campaign, CalendarEvent, SocialPost, SysApp, Task, TipoEvento, Visibilidad } from '@/types/domain';
+
+/**
+ * Elemento unificado del calendario. El calendario consolida tres orígenes:
+ *  - eventos propios (con su visibilidad),
+ *  - fechas de entrega de Diseño (capa «Diseño»),
+ *  - publicaciones programadas de Redes (capa «Redes»),
+ *  - inicio y cierre de las campañas de pauta de Marketing (capa «Campañas»).
+ */
+export interface CalItem {
+  key: string;
+  titulo: string;
+  inicio: Date;
+  fin: Date;
+  tipo: TipoEvento;
+  origen: 'evento' | 'tarea' | 'post' | 'campana' | 'tarea-sistemas' | 'activo';
+  refId: string;
+  visibilidad?: Visibilidad;
+  /** Atenuado: entregado / publicado. */
+  hecho?: boolean;
+  /** Texto de apoyo (red, estado…). */
+  sub?: string;
+}
+
+const MIN = 60_000;
+
+export function buildItems(input: {
+  events: CalendarEvent[];
+  tasks: Task[];
+  posts: SocialPost[];
+  /** Campañas de Marketing (solo las ve quien tiene acceso a ese módulo). */
+  campanas?: Campaign[];
+  /** Tareas del área de Sistemas (capa «Sistemas»): con fecha de inicio se ven como un tramo hasta el límite. */
+  tareasSistemas?: Task[];
+  /** Inventario de Sistemas: dominios, licencias y claves con fecha de vencimiento. */
+  activos?: SysApp[];
+  capas: Set<TipoEvento>;
+}): CalItem[] {
+  const out: CalItem[] = [];
+
+  for (const e of input.events) {
+    out.push({
+      key: `e-${e.id}`,
+      titulo: e.titulo,
+      inicio: new Date(e.fecha_inicio),
+      fin: new Date(e.fecha_fin),
+      tipo: e.tipo_evento,
+      origen: 'evento',
+      refId: e.id,
+      visibilidad: e.visibilidad,
+    });
+  }
+
+  // Entregas de Diseño: solo las pendientes de cerrar.
+  for (const t of input.tasks) {
+    if (!t.fecha_limite || t.estado === 'APROBADO') continue;
+    const ini = new Date(t.fecha_limite);
+    out.push({
+      key: `t-${t.id}`,
+      titulo: `Entrega · ${t.titulo}`,
+      inicio: ini,
+      fin: new Date(ini.getTime() + 30 * MIN),
+      tipo: 'DISENO',
+      origen: 'tarea',
+      refId: t.id,
+    });
+  }
+
+  for (const p of input.posts) {
+    const ini = new Date(p.fecha_publicacion);
+    out.push({
+      key: `p-${p.id}`,
+      titulo: `${RED_LABEL[p.red_social]} · ${p.titulo}`,
+      inicio: ini,
+      fin: new Date(ini.getTime() + 30 * MIN),
+      tipo: 'REDES',
+      origen: 'post',
+      refId: p.id,
+      hecho: p.estado === 'PUBLICADO',
+    });
+  }
+
+  // Campañas: dos hitos por campaña (lanza / cierra). Las que nadie envió (borrador, rechazada) no se agendan.
+  for (const c of input.campanas ?? []) {
+    if (c.estado === 'BORRADOR' || c.estado === 'RECHAZADA') continue;
+    const hecho = c.estado === 'FINALIZADA';
+    const sub = ESTADO_CAMPANA_LABEL[c.estado];
+    const ini = new Date(parseDia(c.fecha_inicio).getTime() + 9 * 60 * MIN);
+    const fin = new Date(parseDia(c.fecha_fin).getTime() + 18 * 60 * MIN);
+    out.push({ key: `c-${c.id}-ini`, titulo: `Lanza · ${c.nombre}`, inicio: ini, fin: new Date(ini.getTime() + 30 * MIN), tipo: 'CAMPANA', origen: 'campana', refId: c.id, hecho, sub });
+    out.push({ key: `c-${c.id}-fin`, titulo: `Cierra · ${c.nombre}`, inicio: fin, fin: new Date(fin.getTime() + 30 * MIN), tipo: 'CAMPANA', origen: 'campana', refId: c.id, hecho, sub });
+  }
+
+  // Sistemas: tareas pendientes con fecha límite (tramo si empiezan otro día) y vencimientos del inventario.
+  for (const t of input.tareasSistemas ?? []) {
+    if (!t.fecha_limite || t.estado === 'APROBADO') continue;
+    const lim = new Date(t.fecha_limite);
+    const ini = t.fecha_inicio ? new Date(t.fecha_inicio) : null;
+    const tramo = !!ini && startOfDay(ini).getTime() < startOfDay(lim).getTime();
+    out.push({
+      key: `ts-${t.id}`,
+      titulo: `Tarea · ${t.titulo}`,
+      inicio: tramo ? ini! : lim,
+      fin: tramo ? lim : new Date(lim.getTime() + 30 * MIN),
+      tipo: 'SISTEMAS',
+      origen: 'tarea-sistemas',
+      refId: t.id,
+    });
+  }
+  for (const a of input.activos ?? []) {
+    if (!a.vence_en || a.archivada) continue;
+    const ini = new Date(parseDia(a.vence_en).getTime() + 9 * 60 * MIN);
+    out.push({
+      key: `a-${a.id}`,
+      titulo: `Vence · ${a.nombre}`,
+      inicio: ini,
+      fin: new Date(ini.getTime() + 30 * MIN),
+      tipo: 'SISTEMAS',
+      origen: 'activo',
+      refId: a.id,
+      sub: VENCIMIENTO_LABEL[a.tipo],
+    });
+  }
+
+  return out.filter((i) => input.capas.has(i.tipo)).sort((a, b) => a.inicio.getTime() - b.inicio.getTime());
+}
+
+/** ¿El elemento ocupa (aunque sea parcialmente) el día `d`? */
+export function occursOn(item: CalItem, d: Date): boolean {
+  const start = startOfDay(d).getTime();
+  const end = start + 86_400_000;
+  return item.inicio.getTime() < end && Math.max(item.fin.getTime(), item.inicio.getTime() + 1) > start;
+}
+
+export const itemsOnDay = (items: CalItem[], d: Date) => items.filter((i) => occursOn(i, d));
+
+export function monthGrid(anchor: Date): Date[] {
+  const first = new Date(anchor.getFullYear(), anchor.getMonth(), 1);
+  const start = startOfWeek(first);
+  return Array.from({ length: 42 }, (_, i) => addDays(start, i));
+}
+
+export function weekDays(anchor: Date): Date[] {
+  const start = startOfWeek(anchor);
+  return Array.from({ length: 7 }, (_, i) => addDays(start, i));
+}
+
+export interface Placed {
+  item: CalItem;
+  lane: number;
+  lanes: number;
+}
+
+/** Reparte en carriles los elementos que se solapan en un mismo día (vista semanal). */
+export function layoutDay(items: CalItem[]): Placed[] {
+  const sorted = [...items].sort((a, b) => a.inicio.getTime() - b.inicio.getTime());
+  const laneEnds: number[] = [];
+  const placed: { item: CalItem; lane: number }[] = [];
+  for (const item of sorted) {
+    const end = Math.max(item.fin.getTime(), item.inicio.getTime() + 30 * MIN);
+    let lane = laneEnds.findIndex((e) => e <= item.inicio.getTime());
+    if (lane === -1) {
+      lane = laneEnds.length;
+      laneEnds.push(end);
+    } else {
+      laneEnds[lane] = end;
+    }
+    placed.push({ item, lane });
+  }
+  return placed.map((p) => ({ ...p, lanes: Math.max(laneEnds.length, 1) }));
+}

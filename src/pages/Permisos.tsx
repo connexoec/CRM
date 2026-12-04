@@ -1,0 +1,210 @@
+import { useMemo, useState } from 'react';
+import { Crown, RotateCcw } from 'lucide-react';
+import { Avatar, ConfirmModal, Select, Spinner, Switch } from '@/components/ui';
+import { PageHeader } from '@/components/layout/PageHeader';
+import { useAuth } from '@/hooks/useAuth';
+import { useAllPermissions, useProfiles, useSetActive, useSetPermission, useSetRole } from '@/hooks/useHub';
+import { MODULO_LABEL, ROL_CORTO, ROL_LABEL } from '@/lib/labels';
+import { notify } from '@/store/uiStore';
+import { MODULOS, ROLES } from '@/types/domain';
+import type { Flags, Modulo, Profile, Rol } from '@/types/domain';
+
+/** Módulos que aún no están construidos (etiqueta bajo su nombre en la tabla). */
+const FASE: Partial<Record<Modulo, string>> = {};
+
+const FLAGS: { key: keyof Flags; letra: string; nombre: string }[] = [
+  { key: 'puede_ver', letra: 'V', nombre: 'Ver' },
+  { key: 'puede_crear', letra: 'C', nombre: 'Crear' },
+  { key: 'puede_editar', letra: 'E', nombre: 'Editar' },
+  { key: 'puede_eliminar', letra: 'X', nombre: 'Eliminar' },
+];
+
+export default function Permisos() {
+  const { profile: me } = useAuth();
+  const { data: profiles = [], isLoading } = useProfiles();
+  const { data: perms = [], isLoading: loadingPerms } = useAllPermissions();
+  const setPerm = useSetPermission();
+  const setRole = useSetRole();
+  const setActive = useSetActive();
+  const [pendiente, setPendiente] = useState<{ user: Profile; rol: Rol } | null>(null);
+
+  const filas = useMemo(
+    () =>
+      [...profiles].sort((a, b) => {
+        const ra = ROLES.indexOf(a.rol_principal);
+        const rb = ROLES.indexOf(b.rol_principal);
+        return ra - rb || a.nombre.localeCompare(b.nombre, 'es');
+      }),
+    [profiles],
+  );
+
+  const flag = (userId: string, modulo: Modulo, key: keyof Flags) =>
+    !!perms.find((p) => p.user_id === userId && p.modulo === modulo)?.[key];
+
+  if (isLoading || loadingPerms) {
+    return (
+      <div className="grid place-items-center py-24 text-ink-muted">
+        <Spinner className="h-6 w-6" />
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <PageHeader
+        eyebrow="Dirección General"
+        title="Equipo y permisos"
+        description="Activa o apaga qué puede hacer cada persona en cada módulo. Los cambios se aplican al instante y la base de datos los hace cumplir."
+      />
+
+      {/* Leyenda */}
+      <div className="mb-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-ink-muted">
+        {FLAGS.map((f) => (
+          <span key={f.key} className="inline-flex items-center gap-1.5">
+            <span className="num grid h-5 w-5 place-items-center rounded border border-line-strong bg-surface-elevated text-[10px] text-ink-secondary">{f.letra}</span>
+            {f.nombre}
+          </span>
+        ))}
+        <span className="ml-auto">Cambiar el rol de alguien restablece sus permisos a los valores de ese rol.</span>
+      </div>
+
+      <div className="glass-panel panel-ember overflow-x-auto rounded-lg">
+        <table className="w-full min-w-[1180px] border-collapse text-left">
+          <thead>
+            <tr className="border-b border-line-strong">
+              <th className="eyebrow px-4 py-3">Persona</th>
+              <th className="eyebrow w-[170px] px-4 py-3">Rol principal</th>
+              {MODULOS.map((m) => (
+                <th key={m} className="px-2 py-3 text-center">
+                  <span className="eyebrow block">{MODULO_LABEL[m]}</span>
+                  {FASE[m] && <span className="eyebrow block !text-[9px] opacity-60">{FASE[m]}</span>}
+                </th>
+              ))}
+              <th className="eyebrow w-[80px] px-4 py-3 text-center">Activo</th>
+            </tr>
+          </thead>
+          <tbody>
+            {filas.map((u) => {
+              const esCeo = u.rol_principal === 'CEO';
+              const soyYo = u.id === me?.id;
+              return (
+                <tr key={u.id} className={`border-t border-line first:border-t-0 ${u.activo ? '' : 'opacity-50'}`}>
+                  <td className="px-4 py-3">
+                    <div className="flex items-center gap-3">
+                      <Avatar name={u.nombre} size="md" />
+                      <div className="min-w-0 leading-tight">
+                        <p className="truncate text-[13.5px] font-medium text-ink-primary">
+                          {u.nombre} {soyYo && <span className="text-ink-muted">(tú)</span>}
+                        </p>
+                        <p className="truncate text-[11.5px] text-ink-muted">{u.email}</p>
+                      </div>
+                    </div>
+                  </td>
+
+                  <td className="px-4 py-3">
+                    {esCeo || soyYo ? (
+                      <span className="inline-flex items-center gap-1.5 text-[12.5px] text-ink-primary">
+                        {esCeo && <Crown className="h-3.5 w-3.5 text-accent-text" />}
+                        {ROL_LABEL[u.rol_principal]}
+                      </span>
+                    ) : (
+                      <div className="flex items-center gap-1.5">
+                        <Select
+                          aria-label={`Rol de ${u.nombre}`}
+                          value={u.rol_principal}
+                          onChange={(e) => setPendiente({ user: u, rol: e.target.value as Rol })}
+                          className="!h-8 !text-[12.5px]"
+                        >
+                          {ROLES.filter((r) => r !== 'CEO').map((r) => (
+                            <option key={r} value={r}>
+                              {ROL_CORTO[r]}
+                            </option>
+                          ))}
+                        </Select>
+                        <button
+                          title="Restablecer a los permisos de su rol"
+                          aria-label={`Restablecer permisos de ${u.nombre}`}
+                          onClick={() => setPendiente({ user: u, rol: u.rol_principal })}
+                          className="shrink-0 rounded-md p-1.5 text-ink-muted transition-colors hover:bg-veil/[0.08] hover:text-ink-primary"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </td>
+
+                  {MODULOS.map((m) => (
+                    <td key={m} className="px-2 py-3">
+                      {esCeo ? (
+                        <p className="text-center text-[11px] text-ink-muted">Todo</p>
+                      ) : (
+                        <div className="flex items-center justify-center gap-1" role="group" aria-label={`${u.nombre} · ${MODULO_LABEL[m]}`}>
+                          {FLAGS.map((f) => {
+                            const on = flag(u.id, m, f.key);
+                            return (
+                              <button
+                                key={f.key}
+                                role="checkbox"
+                                aria-checked={on}
+                                aria-label={`${f.nombre} en ${MODULO_LABEL[m]} para ${u.nombre}`}
+                                title={f.nombre}
+                                disabled={!u.activo}
+                                onClick={() => setPerm.mutate({ userId: u.id, modulo: m, patch: { [f.key]: !on } })}
+                                className={`num grid h-6 w-6 place-items-center rounded-[5px] border text-[10.5px] font-medium transition-all disabled:cursor-not-allowed ${
+                                  on
+                                    ? 'border-accent bg-accent text-accent-on shadow-[0_0_10px_-2px_rgb(var(--c-accent)/0.6)]'
+                                    : 'border-line-strong bg-surface-inset text-ink-muted hover:border-accent/55 hover:text-ink-primary'
+                                }`}
+                              >
+                                {f.letra}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </td>
+                  ))}
+
+                  <td className="px-4 py-3">
+                    <div className="flex justify-center">
+                      <Switch
+                        checked={u.activo}
+                        disabled={esCeo || soyYo}
+                        label={`${u.activo ? 'Desactivar' : 'Activar'} a ${u.nombre}`}
+                        onChange={() => setActive.mutate({ userId: u.id, activo: !u.activo })}
+                      />
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      <p className="mt-4 max-w-3xl text-xs leading-relaxed text-ink-muted">
+        La visibilidad de cada evento del calendario (toda la empresa, por área o privado) no se configura aquí: la define quien lo crea, y Dirección General siempre
+        puede verlo. Las personas nuevas se dan de alta desde el panel de Supabase y quedan inactivas hasta que las actives y les asignes un rol.
+      </p>
+
+      <ConfirmModal
+        open={!!pendiente}
+        title="Cambiar rol y restablecer permisos"
+        message={
+          pendiente
+            ? `${pendiente.user.nombre} pasará a «${ROL_LABEL[pendiente.rol]}» y sus permisos se restablecerán a los valores de ese rol. Los ajustes manuales que tuviera se perderán.`
+            : ''
+        }
+        confirmLabel="Aplicar"
+        loading={setRole.isPending}
+        onClose={() => setPendiente(null)}
+        onConfirm={async () => {
+          if (!pendiente) return;
+          await setRole.mutateAsync({ userId: pendiente.user.id, rol: pendiente.rol });
+          notify(`Permisos de ${pendiente.user.nombre} restablecidos.`, 'success');
+          setPendiente(null);
+        }}
+      />
+    </div>
+  );
+}

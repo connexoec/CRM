@@ -1,0 +1,91 @@
+# ========================================
+# Dependencias y compilados
+# ========================================
+node_modules/
+dist/
+dist-ssr/
+build/
+out/
+coverage/
+*.tsbuildinfo
+.cache/
+.eslintcache
+
+# ========================================
+# Variables de entorno — NUNCA versionar credenciales
+# ========================================
+.env
+.env.*
+!.env.example
+*.local
+
+# ========================================
+# Sistema operativo y editores
+# ========================================
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+*.bak
+*.tmp
+*.orig
+*.log
+
+# ========================================
+# Reglas de seguridad de Connexo (NO subir al repo)
+# Mismas reglas que ConnexoClients / ConnexoSellers. Este repo es PÚBLICO y el
+# Hub es el cerebro de datos de los clientes: nada interno sale de esta carpeta.
+# ========================================
+
+# Documentos confidenciales
+*.docx
+*.doc
+*.xlsx
+*.pdf
+*.pptx
+
+# Instrucciones del agente AI y bitácora interna
+CLAUDE.md
+CHANGELOG.md
+*.local.md
+.claude/
+.agent/
+.windsurf/
+graphify-out/
+
+# Definiciones de la base (esquema, RLS, migraciones, seeds, Edge Functions y cron).
+# Revelan la estructura del backend y la del puente con Connexo Sellers: se quedan
+# en local. El esquema real vive en el proyecto Supabase. (Anclado a la raíz: no
+# afecta a src/lib/data/supabase/, que es código de la app.)
+/supabase/
+*.sql
+
+# Documentación y configuración que expone detalles internos
+README.md
+*_SETUP.md
+cors.json
+metadata.json
+
+# Scripts de desarrollo internos
+/scripts/
+*.py
+__pycache__/
+refactor-*.cjs
+*_profile.json
+
+# Datos reales de clientes, prospectos o ventas y llaves
+*.csv
+*.ndjson
+*.parquet
+*.sqlite
+*.sqlite3
+*.db
+*.dump
+*.pem
+*.key
+*.p12
+*.pfx
+*secret*.txt

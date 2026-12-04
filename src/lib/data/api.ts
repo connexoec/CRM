@@ -1,0 +1,229 @@
+import type {
+  CalendarEvent,
+  CalendarEventAccess,
+  Campaign,
+  CampaignPatch,
+  Candidate,
+  CandidateCheck,
+  CandidateEvent,
+  CandidatePatch,
+  CanalPauta,
+  ChannelBudget,
+  ChecklistItem,
+  ChecklistItemPatch,
+  Cliente,
+  ClientePatch,
+  CrmConfig,
+  CrmConfigPatch,
+  Flags,
+  IngestSource,
+  IngestSourcePatch,
+  Lead,
+  LeadEvent,
+  LeadPatch,
+  ConceptoPago,
+  NewCliente,
+  NewIngestSource,
+  NewLead,
+  OutboxItem,
+  Pago,
+  Sede,
+  SyncRun,
+  TipoInteraccion,
+  Vendedor,
+  VendedorPatch,
+  Venta,
+  MarketingMetric,
+  Modulo,
+  ModulePermission,
+  NewCampaign,
+  NewCandidate,
+  NewChecklistItem,
+  NewEvent,
+  NewMetric,
+  NewPost,
+  NewTask,
+  NewUtmLink,
+  Profile,
+  Rol,
+  SocialPost,
+  NewSysApp,
+  NewSysErrorReport,
+  SysApp,
+  SysAppPatch,
+  SysError,
+  SysErrorPatch,
+  PostPatch,
+  Task,
+  TaskArea,
+  TaskComment,
+  TaskPatch,
+  UtmLink,
+  UtmLinkPatch,
+  WikiDoc,
+} from '@/types/domain';
+
+/**
+ * Contrato único de acceso a datos. La interfaz no sabe si detrás hay Supabase o el
+ * modo demo (datos en el navegador): los hooks y las pantallas solo hablan con `Repo`.
+ *
+ * En Supabase la seguridad real la imponen las políticas RLS; en demo se emulan con la
+ * misma lógica de `lib/permissions.ts`, para que lo que se ve aquí se comporte igual.
+ */
+export interface Repo {
+  readonly mode: 'demo' | 'supabase';
+
+  // ── Sesión ────────────────────────────────────────────────────────────────
+  getSession(): Promise<Profile | null>;
+  onAuthChange(cb: () => void): () => void;
+  signIn(email: string, password: string): Promise<{ error?: string }>;
+  signOut(): Promise<void>;
+
+  /** Solo demo: perfiles disponibles para «entrar como». */
+  demoUsers?(): Promise<Profile[]>;
+  signInAs?(userId: string): Promise<void>;
+  resetDemo?(): Promise<void>;
+
+  // ── Equipo y permisos ─────────────────────────────────────────────────────
+  listProfiles(): Promise<Profile[]>;
+  listPermissions(): Promise<ModulePermission[]>;
+  setPermission(userId: string, modulo: Modulo, patch: Partial<Flags>): Promise<void>;
+  setProfileRole(userId: string, rol: Rol): Promise<void>;
+  setProfileActive(userId: string, activo: boolean): Promise<void>;
+
+  // ── Tareas / Diseño ───────────────────────────────────────────────────────
+  listTasks(area?: TaskArea): Promise<Task[]>;
+  createTask(input: NewTask): Promise<Task>;
+  updateTask(id: string, patch: TaskPatch): Promise<Task>;
+  deleteTask(id: string): Promise<void>;
+  listComments(taskId: string): Promise<TaskComment[]>;
+  addComment(taskId: string, contenido: string): Promise<TaskComment>;
+
+  // ── Redes sociales ────────────────────────────────────────────────────────
+  listPosts(): Promise<SocialPost[]>;
+  createPost(input: NewPost): Promise<SocialPost>;
+  updatePost(id: string, patch: PostPatch): Promise<SocialPost>;
+  deletePost(id: string): Promise<void>;
+  /** Crea la tarea en Diseño y la enlaza con la publicación (atómico). */
+  requestDesign(postId: string, input: NewTask): Promise<{ task: Task; post: SocialPost }>;
+
+  // ── Calendario ────────────────────────────────────────────────────────────
+  listEvents(): Promise<CalendarEvent[]>;
+  listEventAccess(): Promise<CalendarEventAccess[]>;
+  createEvent(input: NewEvent): Promise<CalendarEvent>;
+  updateEvent(id: string, input: NewEvent): Promise<CalendarEvent>;
+  deleteEvent(id: string): Promise<void>;
+
+  // ── Marketing (Fase 2) ────────────────────────────────────────────────────
+  listCampaigns(): Promise<Campaign[]>;
+  createCampaign(input: NewCampaign): Promise<Campaign>;
+  /** Los cambios de `estado` pasan por la máquina de aprobación (ver lib/marketing.ts). */
+  updateCampaign(id: string, patch: CampaignPatch): Promise<Campaign>;
+  /** Solo campañas en borrador o rechazadas: el gasto registrado no se borra. */
+  deleteCampaign(id: string): Promise<void>;
+  listMetrics(): Promise<MarketingMetric[]>;
+  /** Alta o corrección del resultado de un día (único por campaña y fecha). */
+  saveMetric(input: NewMetric): Promise<MarketingMetric>;
+  deleteMetric(id: string): Promise<void>;
+  listBudgets(): Promise<ChannelBudget[]>;
+  /** Solo Dirección General. */
+  setBudget(canal: CanalPauta, periodo: string, monto: number): Promise<ChannelBudget>;
+  listUtmLinks(): Promise<UtmLink[]>;
+  createUtmLink(input: NewUtmLink): Promise<UtmLink>;
+  updateUtmLink(id: string, patch: UtmLinkPatch): Promise<UtmLink>;
+  deleteUtmLink(id: string): Promise<void>;
+
+  // ── RR.HH. (Fase 3) ───────────────────────────────────────────────────────
+  listCandidates(): Promise<Candidate[]>;
+  createCandidate(input: NewCandidate): Promise<Candidate>;
+  /**
+   * Edita datos o mueve al candidato (etapa, descarte, baja, reapertura). Las reglas del pipeline
+   * (una etapa a la vez, checklist cumplido, RUC, motivo de salida) las impone la base.
+   */
+  updateCandidate(id: string, patch: CandidatePatch): Promise<Candidate>;
+  deleteCandidate(id: string): Promise<void>;
+  listChecklistItems(): Promise<ChecklistItem[]>;
+  createChecklistItem(input: NewChecklistItem): Promise<ChecklistItem>;
+  updateChecklistItem(id: string, patch: ChecklistItemPatch): Promise<ChecklistItem>;
+  deleteChecklistItem(id: string): Promise<void>;
+  listCandidateChecks(): Promise<CandidateCheck[]>;
+  /** Marca o desmarca un elemento de la etapa actual del candidato. */
+  setCandidateCheck(candidateId: string, itemId: string, hecho: boolean): Promise<void>;
+  listCandidateEvents(): Promise<CandidateEvent[]>;
+  addCandidateNote(candidateId: string, contenido: string): Promise<CandidateEvent>;
+
+  // ── CRM de ventas (Fase 4) ────────────────────────────────────────────────
+  // Vendedores, ventas y pagos son un ESPEJO de Connexo Sellers: no se crean ni se editan desde aquí
+  // (solo lo que es del Hub: pausa, nota, enlace con RR.HH.). Los clientes, los leads y las reglas sí son del Hub.
+  listSedes(): Promise<Sede[]>;
+  listVendedores(): Promise<Vendedor[]>;
+  updateVendedor(id: string, patch: VendedorPatch): Promise<Vendedor>;
+  listCrmClientes(): Promise<Cliente[]>;
+  createCliente(input: NewCliente): Promise<Cliente>;
+  /** Lo que viene de Sellers (nombre, teléfono, correo) no se edita aquí. */
+  updateCliente(id: string, patch: ClientePatch): Promise<Cliente>;
+  /** No se borra un cliente con ventas. */
+  deleteCliente(id: string): Promise<void>;
+  listCrmVentas(): Promise<Venta[]>;
+  listCrmPagos(): Promise<Pago[]>;
+  listLeads(): Promise<Lead[]>;
+  createLead(input: NewLead): Promise<Lead>;
+  /** Etapa, estado, pérdida y venta pasan por las reglas del pipeline (ver lib/crm.ts); las impone la base. */
+  updateLead(id: string, patch: LeadPatch): Promise<Lead>;
+  /** Solo leads abiertos o perdidos: un lead ganado es el rastro de una venta. */
+  deleteLead(id: string): Promise<void>;
+  listLeadEvents(): Promise<LeadEvent[]>;
+  addLeadEvent(leadId: string, tipo: TipoInteraccion, contenido: string): Promise<LeadEvent>;
+  /** Reparte un lead sin vendedor según las reglas vigentes; devuelve el vendedor elegido. */
+  autoassignLead(id: string): Promise<string>;
+  /** Reparte todos los leads sin vendedor; devuelve cuántos se asignaron. */
+  autoassignPending(): Promise<number>;
+  getCrmConfig(): Promise<CrmConfig>;
+  /** Solo Dirección General. */
+  saveCrmConfig(patch: CrmConfigPatch): Promise<CrmConfig>;
+  listSyncRuns(): Promise<SyncRun[]>;
+  /** Lee Connexo Sellers ahora (en Supabase llama a la Edge Function `sellers-sync`). */
+  runSync(): Promise<SyncRun>;
+  /** Solo Dirección General. */
+  listIngestSources(): Promise<IngestSource[]>;
+  /** Devuelve el token completo UNA sola vez; en la base solo queda su huella. */
+  createIngestSource(input: NewIngestSource): Promise<{ source: IngestSource; token: string }>;
+  rotateIngestToken(id: string): Promise<string>;
+  updateIngestSource(id: string, patch: IngestSourcePatch): Promise<IngestSource>;
+  deleteIngestSource(id: string): Promise<void>;
+  /** Solo demo: hace llegar un prospecto de ejemplo, como si lo hubiera enviado una fuente. */
+  simulateIncomingLead?(): Promise<Lead>;
+  listOutbox(): Promise<OutboxItem[]>;
+  /** Pide a Sellers que cree un pago (solo con el puente en «Lectura y avisos»; solo Dirección General). */
+  enqueuePayout(vendedorId: string, periodo: string, concepto: ConceptoPago, monto: number): Promise<OutboxItem>;
+  cancelOutbox(id: string): Promise<void>;
+
+  // ── Sistemas ──────────────────────────────────────────────────────────────
+  // Las tareas de Sistemas usan listTasks/createTask/… con area = 'SISTEMAS'.
+  listSysApps(): Promise<SysApp[]>;
+  createSysApp(input: NewSysApp): Promise<SysApp>;
+  updateSysApp(id: string, patch: SysAppPatch): Promise<SysApp>;
+  /** Borra la aplicación y su historial de errores; para conservarlo, archívala. */
+  deleteSysApp(id: string): Promise<void>;
+  /** Genera (o reemplaza) el token con el que la aplicación reporta errores. Se devuelve UNA sola vez. */
+  rotateSysAppToken(id: string): Promise<string>;
+  listSysErrors(): Promise<SysError[]>;
+  /** Registro manual de un error (las aplicaciones reportan solas con su token). */
+  reportSysError(input: NewSysErrorReport): Promise<SysError>;
+  updateSysError(id: string, patch: SysErrorPatch): Promise<SysError>;
+  deleteSysError(id: string): Promise<void>;
+  /**
+   * Avisa cada vez que cambia algo de Sistemas (error nuevo o repetido, estado de una aplicación). El
+   * callback no trae datos: quien escucha vuelve a leer y compara. Devuelve cómo dejar de escuchar.
+   */
+  subscribeSistemas(cb: () => void): () => void;
+  /** Solo demo: hace llegar un error de ejemplo, como si lo hubiera reportado una aplicación. */
+  simulateSysError?(): Promise<SysError>;
+
+  // ── Wiki ──────────────────────────────────────────────────────────────────
+  listWiki(area: string): Promise<WikiDoc[]>;
+  saveWiki(id: string, patch: { titulo?: string; contenido_markdown: string }): Promise<WikiDoc>;
+}
+
+/** Error que las pantallas muestran tal cual en un aviso. */
+export class HubError extends Error {}

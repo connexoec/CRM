@@ -1,0 +1,26 @@
+import { Lock, Users } from 'lucide-react';
+import { fmtTime } from '@/lib/format';
+import { TIPO_EVENTO_STYLE } from '@/lib/styles';
+import type { CalItem } from './calendarModel';
+
+/** Chip compacto de un elemento del calendario (vista mensual). */
+export function ItemChip({ item, onOpen }: { item: CalItem; onOpen: (i: CalItem) => void }) {
+  const s = TIPO_EVENTO_STYLE[item.tipo];
+  return (
+    <button
+      onClick={(e) => {
+        e.stopPropagation();
+        onOpen(item);
+      }}
+      title={`${fmtTime(item.inicio)} · ${item.titulo}`}
+      className={`flex w-full items-center gap-1.5 truncate rounded-[5px] border-l-2 bg-veil/[0.05] py-[3px] pl-1.5 pr-1.5 text-left text-[11.5px] leading-tight text-ink-primary transition-colors hover:bg-veil/[0.1] ${s.bar} ${
+        item.hecho ? 'opacity-55 line-through decoration-ink-muted/60' : ''
+      }`}
+    >
+      <span className="num shrink-0 text-[10.5px] text-ink-muted">{fmtTime(item.inicio)}</span>
+      <span className="truncate">{item.titulo}</span>
+      {item.visibilidad === 'PRIVADO' && <Lock className="ml-auto h-2.5 w-2.5 shrink-0 text-ink-muted" aria-label="Privado" />}
+      {item.visibilidad === 'AREA' && <Users className="ml-auto h-2.5 w-2.5 shrink-0 text-ink-muted" aria-label="Por área" />}
+    </button>
+  );
+}
