@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ExternalLink, MessageSquare, Send, Share2, Trash2 } from 'lucide-react';
-import { Avatar, Badge, Button, ConfirmModal, Drawer, Spinner, Textarea } from '@/components/ui';
+import { ExternalLink, Share2, Trash2 } from 'lucide-react';
+import { Avatar, Button, ConfirmModal, Drawer } from '@/components/ui';
+import { HiloComentarios } from '@/components/HiloComentarios';
 import { useAuth } from '@/hooks/useAuth';
 import { useAddComment, useComments, useDeleteTask, usePosts, useProfiles, useUpdateTask } from '@/hooks/useHub';
-import { fmtDate, relativeTime } from '@/lib/format';
+import { fmtDate } from '@/lib/format';
 import { ESTADO_TAREA_LABEL } from '@/lib/labels';
 import { ESTADO_TAREA_STYLE } from '@/lib/styles';
 import { hostOf, safeUrl } from '@/lib/url';
@@ -184,72 +185,16 @@ export function Comments({ taskId, meId }: { taskId: string; meId?: string }) {
   const { data: comments = [], isLoading } = useComments(taskId);
   const { data: profiles = [] } = useProfiles();
   const add = useAddComment(taskId);
-  const [text, setText] = useState('');
-
-  async function send() {
-    if (!text.trim()) return;
-    await add.mutateAsync(text);
-    setText('');
-  }
-
   return (
-    <section>
-      <div className="mb-3 flex items-center gap-2">
-        <MessageSquare className="h-4 w-4 text-ink-muted" />
-        <h3 className="card-title">Comentarios</h3>
-        <Badge>{comments.length}</Badge>
-      </div>
-
-      {isLoading ? (
-        <div className="py-6 text-center text-ink-muted">
-          <Spinner className="mx-auto h-4 w-4" />
-        </div>
-      ) : comments.length === 0 ? (
-        <p className="rounded-md border border-dashed border-line-strong px-3 py-4 text-center text-xs text-ink-muted">
-          Sin comentarios. Aquí se registran las observaciones de revisión y ajustes.
-        </p>
-      ) : (
-        <ul className="space-y-3">
-          {comments.map((c) => {
-            const autor = profiles.find((p) => p.id === c.user_id);
-            const mine = c.user_id === meId;
-            return (
-              <li key={c.id} className="flex gap-3">
-                <Avatar name={autor?.nombre ?? '?'} size="sm" />
-                <div className="min-w-0 flex-1">
-                  <p className="text-[12.5px]">
-                    <span className="font-medium text-ink-primary">{autor?.nombre ?? 'Usuario'}</span>
-                    {mine && <span className="ml-1.5 text-ink-muted">(tú)</span>}
-                    <span className="ml-2 text-ink-muted">{relativeTime(c.creado_en)}</span>
-                  </p>
-                  <p className="mt-1 whitespace-pre-wrap rounded-md border border-line bg-surface-base/50 px-3 py-2 text-[13px] leading-relaxed text-ink-secondary">
-                    {c.contenido}
-                  </p>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-
-      <div className="mt-4 space-y-2">
-        <Textarea
-          aria-label="Nuevo comentario"
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) void send();
-          }}
-          placeholder="Escribe una observación… (Ctrl + Enter para enviar)"
-          rows={3}
-          className="!min-h-[72px]"
-        />
-        <div className="flex justify-end">
-          <Button size="sm" variant="secondary" loading={add.isPending} disabled={!text.trim()} onClick={() => void send()}>
-            <Send className="h-3.5 w-3.5" /> Comentar
-          </Button>
-        </div>
-      </div>
-    </section>
+    <HiloComentarios
+      comentarios={comments}
+      cargando={isLoading}
+      perfiles={profiles}
+      meId={meId}
+      onEnviar={(texto) => add.mutateAsync(texto)}
+      enviando={add.isPending}
+      vacio="Sin comentarios. Aquí se registran las observaciones de revisión y ajustes."
+      placeholder="Escribe una observación… (Ctrl + Enter para enviar)"
+    />
   );
 }

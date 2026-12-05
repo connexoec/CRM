@@ -5,6 +5,7 @@ import { buildCrmSeed, type CrmSeed } from './seedCrm';
 import { buildRrhhSeed } from './seedRrhh';
 import { ensureSistemas } from './seedSistemas';
 import { ensureJornadas } from './seedJornadas';
+import { ensureMiEspacio } from './seedMiEspacio';
 import { WIKI_RRHH_INDICADORES, WIKI_RRHH_PIPELINE, WIKI_RRHH_RUC } from './seedWikiRrhh';
 import { WIKI_MKT_APROBACION, WIKI_MKT_METRICAS, WIKI_MKT_UTM } from './seedWikiMarketing';
 import { WIKI_VENTAS_LEADS, WIKI_VENTAS_PUENTE, WIKI_VENTAS_REPARTO } from './seedWikiVentas';
@@ -29,6 +30,9 @@ import type {
   SysError,
   Task,
   TaskComment,
+  UserNote,
+  UserTask,
+  UserTaskComment,
   UtmLink,
   WikiDoc,
   Rol,
@@ -77,6 +81,10 @@ export interface DemoDB {
   horarios: WorkSchedule[];
   sesiones: WorkSession[];
   actividad: WorkActivity[];
+  // Mi espacio: tareas de cada persona y notas privadas (los agrega `ensureMiEspacio`; ver seedMiEspacio.ts)
+  miTareas: UserTask[];
+  miTareasComentarios: UserTaskComment[];
+  misNotas: UserNote[];
 }
 
 /** Súbelo cuando cambie la forma o el contenido de la semilla: fuerza a re-sembrar la demo. */
@@ -586,5 +594,6 @@ export function buildSeed(): DemoDB {
   } as DemoDB;
   ensureSistemas(db);
   ensureJornadas(db);
+  ensureMiEspacio(db);
   return db;
 }

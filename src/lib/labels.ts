@@ -1,5 +1,6 @@
 import type {
   CampanaEstado,
+  EstadoMiTarea,
   CategoriaSistemas,
   Criticidad,
   Entorno,
@@ -368,6 +369,14 @@ export const ESTADO_OUTBOX_LABEL: Record<EstadoOutbox, string> = {
   ENVIADO: 'Enviado',
   ERROR: 'Con error',
   CANCELADO: 'Cancelado',
+};
+
+// ── Mi espacio ──────────────────────────────────────────────────────────────
+
+export const ESTADO_MI_TAREA_LABEL: Record<EstadoMiTarea, string> = {
+  PENDIENTE: 'Por hacer',
+  EN_CURSO: 'En curso',
+  HECHA: 'Hecha',
 };
 
 // ── Sistemas ────────────────────────────────────────────────────────────────

@@ -27,6 +27,8 @@ import { HubError, type Repo } from '@/lib/data/api';
 import { buildSeed, DEMO_VERSION, type DemoDB } from './seed';
 import { ensureSistemas, PLANTILLAS_ERROR } from './seedSistemas';
 import { avanzarDemo, ensureJornadas } from './seedJornadas';
+import { ensureMiEspacio } from './seedMiEspacio';
+import { aplicarCambioTarea, COMENTARIO_MAX, crearTarea, marcarVista, NOTA_MAX, NOTA_TITULO_MAX, puedeComentar, puedeEliminarTarea, puedeVerTarea } from '@/lib/miEspacio';
 import { accionDeLatido, CIERRE_SIN_SENAL_MS, fechaLocal, periodoActualEn, sumarMeses, validarHorario, zonaValida } from '@/lib/jornada';
 import { CONCEPTOS_PAGO, MODOS_DISTRIBUCION, MODOS_PUENTE } from '@/types/domain';
 import type {
@@ -82,7 +84,7 @@ function load(): DemoDB {
       if (parsed.version === DEMO_VERSION) {
         cache = parsed;
         // Una base guardada antes de existir Sistemas recibe esa área sin reiniciar el resto de la demo.
-        const nuevo = [ensureSistemas(cache), ensureJornadas(cache)];
+        const nuevo = [ensureSistemas(cache), ensureJornadas(cache), ensureMiEspacio(cache)];
         if (nuevo.some(Boolean)) persist();
         return cache;
       }
@@ -1743,6 +1745,112 @@ export const demoRepo: Repo = {
     db.actividad = db.actividad.filter((a) => !mias.has(a.session_id));
     persist();
     emitJornadas();
+  },
+
+  // ── Mi espacio ────────────────────────────────────────────────────────────
+  // Mismas reglas que la migración 0008 (políticas RLS + trigger), a través de lib/miEspacio.ts.
+  async miEspacioDisponible() {
+    me();
+    return true;
+  },
+  async listMisTareas() {
+    const p = me();
+    return load()
+      .miTareas.filter((t) => puedeVerTarea(t, p))
+      .map((t) => ({ ...t }));
+  },
+  async createMiTarea(input) {
+    const p = me();
+    const db = load();
+    const r = crearTarea(input, p, db.profiles, uid(), new Date());
+    if ('error' in r) throw new HubError(r.error);
+    db.miTareas.unshift(r.valor);
+    persist();
+    return { ...r.valor };
+  },
+  async updateMiTarea(id, patch) {
+    const p = me();
+    const db = load();
+    const t = db.miTareas.find((x) => x.id === id);
+    if (!t || !puedeVerTarea(t, p)) throw new HubError('No tienes permiso para hacer esto, o la tarea ya no existe.');
+    const r = aplicarCambioTarea(t, patch, p, db.profiles, new Date());
+    if ('error' in r) throw new HubError(r.error);
+    Object.assign(t, r.valor);
+    persist();
+    return { ...t };
+  },
+  async deleteMiTarea(id) {
+    const p = me();
+    const db = load();
+    const t = db.miTareas.find((x) => x.id === id);
+    if (!t || !puedeVerTarea(t, p)) return;
+    if (!puedeEliminarTarea(t, p)) throw new HubError('No tienes permiso para eliminar esta tarea.');
+    db.miTareas = db.miTareas.filter((x) => x.id !== id);
+    db.miTareasComentarios = db.miTareasComentarios.filter((c) => c.task_id !== id); // ON DELETE CASCADE
+    persist();
+  },
+  async verMiTarea(id) {
+    const p = me();
+    const t = load().miTareas.find((x) => x.id === id);
+    // Solo quien la recibió la marca como vista (en Supabase lo cubre `asignado_a = auth.uid()`).
+    if (!t || t.asignado_a !== p.id || t.visto_en) return;
+    Object.assign(t, marcarVista(t, new Date()));
+    persist();
+  },
+  async listMiTareaComentarios(taskId) {
+    const p = me();
+    const db = load();
+    const t = db.miTareas.find((x) => x.id === taskId);
+    if (!t || !puedeVerTarea(t, p)) return [];
+    return db.miTareasComentarios.filter((c) => c.task_id === taskId).sort((a, b) => a.creado_en.localeCompare(b.creado_en));
+  },
+  async addMiTareaComentario(taskId, contenido) {
+    const p = me();
+    const db = load();
+    const t = db.miTareas.find((x) => x.id === taskId);
+    if (!t || !puedeComentar(t, p)) throw new HubError('No tienes permiso para comentar esta tarea.');
+    const texto = contenido.trim();
+    if (!texto || texto.length > COMENTARIO_MAX) throw new HubError('El comentario debe tener entre 1 y 2000 caracteres.');
+    const c = { id: uid(), task_id: taskId, user_id: p.id, contenido: texto, creado_en: nowIso() };
+    db.miTareasComentarios.push(c);
+    persist();
+    return { ...c };
+  },
+  async listMisNotas() {
+    const p = me();
+    return load()
+      .misNotas.filter((n) => n.user_id === p.id)
+      .map((n) => ({ ...n }));
+  },
+  async createMiNota(input) {
+    const p = me();
+    const titulo = (input.titulo ?? '').trim();
+    const contenido = input.contenido ?? '';
+    if (titulo.length > NOTA_TITULO_MAX) throw new HubError('El título de la nota es demasiado largo (máximo 200 caracteres).');
+    if (contenido.length > NOTA_MAX) throw new HubError('La nota es demasiado larga (máximo 20.000 caracteres).');
+    const ahora = nowIso();
+    const n = { id: uid(), user_id: p.id, titulo, contenido, fijada: input.fijada ?? false, creado_en: ahora, actualizado_en: ahora };
+    load().misNotas.unshift(n);
+    persist();
+    return { ...n };
+  },
+  async updateMiNota(id, patch) {
+    const p = me();
+    const n = load().misNotas.find((x) => x.id === id && x.user_id === p.id);
+    if (!n) throw new HubError('No tienes permiso para hacer esto, o la nota ya no existe.');
+    const titulo = patch.titulo !== undefined ? patch.titulo.trim() : n.titulo;
+    const contenido = patch.contenido ?? n.contenido;
+    if (titulo.length > NOTA_TITULO_MAX) throw new HubError('El título de la nota es demasiado largo (máximo 200 caracteres).');
+    if (contenido.length > NOTA_MAX) throw new HubError('La nota es demasiado larga (máximo 20.000 caracteres).');
+    Object.assign(n, { titulo, contenido, fijada: patch.fijada ?? n.fijada, actualizado_en: nowIso() });
+    persist();
+    return { ...n };
+  },
+  async deleteMiNota(id) {
+    const p = me();
+    const db = load();
+    db.misNotas = db.misNotas.filter((x) => !(x.id === id && x.user_id === p.id));
+    persist();
   },
 
   // ── Wiki ──────────────────────────────────────────────────────────────────

@@ -31,6 +31,9 @@ import type {
   SysError,
   Task,
   TaskComment,
+  UserNote,
+  UserTask,
+  UserTaskComment,
   UtmLink,
   Vendedor,
   Venta,
@@ -83,6 +86,11 @@ const RESTRICCIONES: [RegExp, string][] = [
   [/uq_work_schedules_mes/, 'Ya existe un horario tuyo para ese mes. Recarga la página para verlo.'],
   [/uq_work_sessions_abierta/, 'Ya tienes una jornada abierta.'],
   [/privacy_acceptances_version_check/, 'La versión del aviso no es válida.'],
+  [/user_tasks_titulo_check/, 'El título es demasiado largo (máximo 200 caracteres).'],
+  [/user_tasks_descripcion_check/, 'El detalle es demasiado largo (máximo 4000 caracteres).'],
+  [/user_task_comments_contenido_check/, 'El comentario debe tener entre 1 y 2000 caracteres.'],
+  [/user_notes_titulo_check/, 'El título de la nota es demasiado largo (máximo 200 caracteres).'],
+  [/user_notes_contenido_check/, 'La nota es demasiado larga (máximo 20.000 caracteres).'],
 ];
 
 /** La migración 0007 (jornadas) todavía no se aplicó: la tabla o la función no existen para PostgREST. */
@@ -995,6 +1003,88 @@ export const supabaseRepo: Repo = {
     return () => {
       void client.removeChannel(canal);
     };
+  },
+
+  // ── Mi espacio (migración 0008) ───────────────────────────────────────────
+  async miEspacioDisponible() {
+    const { error } = await sb().from('user_notes').select('id', { head: true, count: 'exact' }).limit(1);
+    if (!error) return true;
+    if (esFaltaMigracion(error)) return false;
+    fail(error);
+  },
+  async listMisTareas() {
+    const { data, error } = await sb().from('user_tasks').select('*').order('creado_en', { ascending: false });
+    if (error) {
+      if (esFaltaMigracion(error)) return [];
+      fail(error);
+    }
+    return (data ?? []) as UserTask[];
+  },
+  async createMiTarea(input) {
+    const yo = await uidOrThrow();
+    return must<UserTask>(
+      sb()
+        .from('user_tasks')
+        .insert({
+          titulo: input.titulo,
+          descripcion: input.descripcion ?? null,
+          estado: input.estado ?? 'PENDIENTE',
+          prioridad: input.prioridad ?? 'MEDIA',
+          fecha_limite: input.fecha_limite || null,
+          creado_por: yo,
+          asignado_a: input.asignado_a ?? yo,
+        })
+        .select()
+        .single(),
+    );
+  },
+  async updateMiTarea(id, patch) {
+    const cambios: Record<string, unknown> = { ...patch };
+    if ('fecha_limite' in patch) cambios.fecha_limite = patch.fecha_limite || null;
+    return must<UserTask>(sb().from('user_tasks').update(cambios).eq('id', id).select().single());
+  },
+  async deleteMiTarea(id) {
+    const { error } = await sb().from('user_tasks').delete().eq('id', id);
+    if (error) fail(error);
+  },
+  async verMiTarea(id) {
+    // El servidor pone la fecha y una vez vista queda vista; `is null` evita escrituras de más y `asignado_a` asegura que
+    // solo quien la recibió la marque (si la abre quien la asignó, no cuenta como vista).
+    const yo = await uidOrThrow();
+    const { error } = await sb().from('user_tasks').update({ visto_en: new Date().toISOString() }).eq('id', id).eq('asignado_a', yo).is('visto_en', null);
+    if (error) fail(error);
+  },
+  async listMiTareaComentarios(taskId) {
+    return must<UserTaskComment[]>(sb().from('user_task_comments').select('*').eq('task_id', taskId).order('creado_en', { ascending: true }));
+  },
+  async addMiTareaComentario(taskId, contenido) {
+    const user_id = await uidOrThrow();
+    return must<UserTaskComment>(sb().from('user_task_comments').insert({ task_id: taskId, user_id, contenido: contenido.trim() }).select().single());
+  },
+  async listMisNotas() {
+    const { data, error } = await sb().from('user_notes').select('*').order('actualizado_en', { ascending: false });
+    if (error) {
+      if (esFaltaMigracion(error)) return [];
+      fail(error);
+    }
+    return (data ?? []) as UserNote[];
+  },
+  async createMiNota(input) {
+    const user_id = await uidOrThrow();
+    return must<UserNote>(
+      sb()
+        .from('user_notes')
+        .insert({ user_id, titulo: input.titulo ?? '', contenido: input.contenido ?? '', fijada: input.fijada ?? false })
+        .select()
+        .single(),
+    );
+  },
+  async updateMiNota(id, patch) {
+    return must<UserNote>(sb().from('user_notes').update(patch).eq('id', id).select().single());
+  },
+  async deleteMiNota(id) {
+    const { error } = await sb().from('user_notes').delete().eq('id', id);
+    if (error) fail(error);
   },
 
   // ── Wiki ──────────────────────────────────────────────────────────────────

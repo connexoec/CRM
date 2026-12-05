@@ -17,6 +17,7 @@ import { Meter } from '@/features/marketing/charts';
 import { calcularAlertasRrhh } from '@/features/rrhh/alertas';
 import { enProceso, esActivo, estaEstancado } from '@/lib/rrhh';
 import { PanelMisTareasSistemas, PanelSistemas, StatSistemas } from '@/features/sistemas/DashboardPanel';
+import { PanelMiDia, StatMisTareas } from '@/features/miEspacio/MiDiaPanel';
 import { calcularAlertasCrm } from '@/features/crm/alertas';
 import { horasSinContacto, periodoDe as periodoCrm, totalesVentas } from '@/lib/crm';
 
@@ -147,6 +148,7 @@ export default function Dashboard() {
         <div className="space-y-6">
           {/* Resumen */}
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <StatMisTareas />
             {verDiseno && (
               <>
                 <Stat label="Piezas en curso" value={d.activas.length} hint="Requerimientos abiertos en Diseño" ember />
@@ -164,6 +166,8 @@ export default function Dashboard() {
           <div className="grid gap-6 lg:grid-cols-[1.35fr_1fr]">
             {/* Columna principal */}
             <div className="space-y-6">
+              <PanelMiDia />
+
               {verMkt && (
                 <Panel
                   title="Marketing"

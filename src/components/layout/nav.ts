@@ -4,6 +4,7 @@ import {
   CalendarDays,
   Handshake,
   LayoutDashboard,
+  ListTodo,
   Megaphone,
   Palette,
   Server,
@@ -36,6 +37,7 @@ export const navGroups: NavGroup[] = [
   {
     items: [
       { to: '/', label: 'Inicio', icon: LayoutDashboard, end: true },
+      { to: '/mi-espacio', label: 'Mi espacio', icon: ListTodo },
       { to: '/diseno', label: 'Diseño gráfico', icon: Palette, modulo: 'DISENO' },
       { to: '/redes', label: 'Redes sociales', icon: Share2, modulo: 'REDES_SOCIALES' },
       { to: '/marketing', label: 'Marketing', icon: Megaphone, modulo: 'MARKETING' },

@@ -82,6 +82,11 @@ export const qk = {
   horarios: ['work-schedules'] as const,
   sesiones: (desde: string, hasta: string) => ['work-sessions', desde, hasta] as const,
   actividad: (desde: string, hasta: string) => ['work-activity', desde, hasta] as const,
+  // Mi espacio (hooks en useMiEspacio.ts)
+  miEspacioOk: ['mi-espacio-ok'] as const,
+  miTareas: ['mi-tareas'] as const,
+  miTareaComentarios: (taskId: string) => ['mi-tarea-comentarios', taskId] as const,
+  misNotas: ['mis-notas'] as const,
 };
 
 // ── Lecturas ────────────────────────────────────────────────────────────────

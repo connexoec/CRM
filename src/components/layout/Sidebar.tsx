@@ -7,6 +7,7 @@ import { BotonCambiarClave, CambiarClaveModal } from './CambiarClave';
 import { useAuth } from '@/hooks/useAuth';
 import { useSinAtender } from '@/hooks/useSistemasLive';
 import { useMiJornada } from '@/hooks/useJornada';
+import { useTareasNuevas } from '@/hooks/useMiEspacio';
 import { SalirModal } from '@/features/jornada/JornadaPill';
 import { canAccess } from '@/lib/permissions';
 import { ROL_LABEL } from '@/lib/labels';
@@ -24,6 +25,8 @@ export function Sidebar() {
   const displayName = profile?.nombre || profile?.email || 'Usuario';
   // Errores graves de Sistemas que nadie ha visto: insignia roja en su entrada del menú.
   const erroresSinAtender = useSinAtender();
+  // Tareas que me asignaron y todavía no abrí: insignia en «Mi espacio».
+  const tareasNuevas = useTareasNuevas();
 
   return (
     <>
@@ -86,6 +89,12 @@ export function Sidebar() {
                       {item.label}
                       {item.phase && (
                         <span className="eyebrow ml-auto !text-[9px] !tracking-[0.1em] opacity-80">{item.phase}</span>
+                      )}
+                      {item.to === '/mi-espacio' && tareasNuevas > 0 && (
+                        <span className="num ml-auto min-w-[20px] rounded-full bg-accent px-1.5 py-px text-center text-[10.5px] font-semibold leading-4 text-accent-on">
+                          {tareasNuevas}
+                          <span className="sr-only"> {tareasNuevas === 1 ? 'tarea nueva' : 'tareas nuevas'}</span>
+                        </span>
                       )}
                       {item.to === '/sistemas' && erroresSinAtender > 0 && (
                         <span className="num ml-auto min-w-[20px] rounded-full bg-danger px-1.5 py-px text-center text-[10.5px] font-semibold leading-4 text-white">

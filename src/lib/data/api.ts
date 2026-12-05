@@ -69,6 +69,13 @@ import type {
   UtmLink,
   UtmLinkPatch,
   WikiDoc,
+  NewUserNote,
+  NewUserTask,
+  UserNote,
+  UserNotePatch,
+  UserTask,
+  UserTaskComment,
+  UserTaskPatch,
 } from '@/types/domain';
 import type { NuevoUsuario } from '@/lib/usuarios';
 
@@ -280,6 +287,27 @@ export interface Repo {
   subscribeJornadas(cb: () => void): () => void;
   /** Solo demo: borra el aviso aceptado y el horario de la persona actual para ver el primer ingreso otra vez. */
   demoPrimerIngreso?(): Promise<void>;
+
+  // ── Mi espacio: tareas de cada persona y notas privadas (migración 0008) ──
+  // Una tarea PERSONAL solo la ve su dueña o dueño (ni Dirección General). Una ASIGNADA la crea solo Dirección General y
+  // la ven quien la asignó, quien la recibió y la Dirección. Las notas son privadas. Reglas en `lib/miEspacio.ts`.
+  /** ¿Está aplicada la migración? Si no, las pantallas avisan y no se muestra nada en el Inicio ni en el menú. */
+  miEspacioDisponible(): Promise<boolean>;
+  /** Las tareas que esta persona puede ver: las suyas y, para Dirección General, las asignadas a otras personas. */
+  listMisTareas(): Promise<UserTask[]>;
+  /** Sin `asignado_a` es una tarea personal. Asignar a otra persona solo lo hace Dirección General. */
+  createMiTarea(input: NewUserTask): Promise<UserTask>;
+  /** Quien solo recibió la tarea únicamente puede cambiar su estado. */
+  updateMiTarea(id: string, patch: UserTaskPatch): Promise<UserTask>;
+  deleteMiTarea(id: string): Promise<void>;
+  /** La primera vez que quien la recibió abre la tarea: la deja de ver como «nueva». Idempotente. */
+  verMiTarea(id: string): Promise<void>;
+  listMiTareaComentarios(taskId: string): Promise<UserTaskComment[]>;
+  addMiTareaComentario(taskId: string, contenido: string): Promise<UserTaskComment>;
+  listMisNotas(): Promise<UserNote[]>;
+  createMiNota(input: NewUserNote): Promise<UserNote>;
+  updateMiNota(id: string, patch: UserNotePatch): Promise<UserNote>;
+  deleteMiNota(id: string): Promise<void>;
 
   // ── Wiki ──────────────────────────────────────────────────────────────────
   listWiki(area: string): Promise<WikiDoc[]>;

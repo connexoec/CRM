@@ -1,4 +1,4 @@
-import type { CampanaEstado, CandidatoEstado, CanalPauta, EstadoLead, EstadoPago, EstadoSync, EtapaLead, EtapaVendedor, PlanCrm, PostEstado, Prioridad, RedSocial, TaskEstado, TipoEvento } from '@/types/domain';
+import type { CampanaEstado, CandidatoEstado, CanalPauta, EstadoMiTarea, EstadoLead, EstadoPago, EstadoSync, EtapaLead, EtapaVendedor, PlanCrm, PostEstado, Prioridad, RedSocial, TaskEstado, TipoEvento } from '@/types/domain';
 import type { NivelPresupuesto } from '@/lib/marketing';
 
 /**
@@ -20,6 +20,13 @@ export const PRIORIDAD_BAR: Record<Prioridad, string> = {
   MEDIA: 'bg-info',
   ALTA: 'bg-warning',
   URGENTE: 'bg-danger',
+};
+
+/** Estado de una tarea de «Mi espacio»: siempre con texto además del color. */
+export const ESTADO_MI_TAREA_STYLE: Record<EstadoMiTarea, { dot: string; text: string; chip: string }> = {
+  PENDIENTE: { dot: 'bg-ink-muted', text: 'text-ink-secondary', chip: 'border-line-strong bg-veil/[0.06] text-ink-secondary' },
+  EN_CURSO: { dot: 'bg-info', text: 'text-info', chip: 'border-info/30 bg-info/10 text-info' },
+  HECHA: { dot: 'bg-success', text: 'text-success', chip: 'border-success/30 bg-success/10 text-success' },
 };
 
 /** Color de columna / segmento por estado del flujo de Diseño. */

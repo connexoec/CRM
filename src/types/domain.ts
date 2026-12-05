@@ -1055,3 +1055,70 @@ export interface Onboarding {
   versionesAceptadas: string[];
   tieneHorario: boolean;
 }
+
+// ── Mi espacio: tareas de cada persona y notas privadas (migración 0008) ────
+
+export const ESTADOS_MI_TAREA = ['PENDIENTE', 'EN_CURSO', 'HECHA'] as const;
+export type EstadoMiTarea = (typeof ESTADOS_MI_TAREA)[number];
+
+/**
+ * Una tarea de una persona. PERSONAL (`creado_por === asignado_a`): solo la ve esa persona. ASIGNADA
+ * (`creado_por !== asignado_a`): solo la crea Dirección General; la ven quien la asignó, quien la recibió y la Dirección.
+ */
+export interface UserTask {
+  id: string;
+  titulo: string;
+  descripcion: string | null;
+  estado: EstadoMiTarea;
+  prioridad: Prioridad;
+  /** Día (`YYYY-MM-DD`, sin hora) en que vence. */
+  fecha_limite: string | null;
+  creado_por: string;
+  asignado_a: string;
+  /** Primera vez que quien la recibió la abrió. Nulo = «nueva». En las personales nace puesto. */
+  visto_en: string | null;
+  /** La fija el servidor al pasar a HECHA. */
+  completada_en: string | null;
+  creado_en: string;
+  actualizado_en: string;
+}
+
+/** Sin `asignado_a` la tarea es para quien la crea (personal). Asignar a otra persona solo lo hace Dirección General. */
+export interface NewUserTask {
+  titulo: string;
+  descripcion?: string | null;
+  estado?: EstadoMiTarea;
+  prioridad?: Prioridad;
+  fecha_limite?: string | null;
+  asignado_a?: string;
+}
+
+export type UserTaskPatch = Partial<Pick<UserTask, 'titulo' | 'descripcion' | 'estado' | 'prioridad' | 'fecha_limite' | 'asignado_a'>>;
+
+export interface UserTaskComment {
+  id: string;
+  task_id: string;
+  user_id: string;
+  contenido: string;
+  creado_en: string;
+}
+
+/** Nota privada: solo su dueña o dueño la ve (ni Dirección General). */
+export interface UserNote {
+  id: string;
+  user_id: string;
+  titulo: string;
+  /** Markdown. */
+  contenido: string;
+  fijada: boolean;
+  creado_en: string;
+  actualizado_en: string;
+}
+
+export interface NewUserNote {
+  titulo?: string;
+  contenido?: string;
+  fijada?: boolean;
+}
+
+export type UserNotePatch = Partial<Pick<UserNote, 'titulo' | 'contenido' | 'fijada'>>;

@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
-import { Crown, KeyRound, RotateCcw, UserPlus } from 'lucide-react';
+import { ClipboardPlus, Crown, KeyRound, RotateCcw, UserPlus } from 'lucide-react';
 import { Avatar, Button, ConfirmModal, Select, Spinner, Switch } from '@/components/ui';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { ClaveTemporalModal, NuevoUsuarioModal } from '@/features/equipo/UsuarioModals';
+import { TareaFormModal } from '@/features/miEspacio/TareaFormModal';
 import { useAuth } from '@/hooks/useAuth';
 import { useAllPermissions, useProfiles, useResetPassword, useSetActive, useSetPermission, useSetRole } from '@/hooks/useHub';
 import type { ClaveEmitida } from '@/lib/data/api';
@@ -32,6 +33,7 @@ export default function Permisos() {
   const [pendiente, setPendiente] = useState<{ user: Profile; rol: Rol } | null>(null);
   const [nuevoAbierto, setNuevoAbierto] = useState(false);
   const [reseteando, setReseteando] = useState<Profile | null>(null);
+  const [asignandoA, setAsignandoA] = useState<Profile | null>(null);
   /** Clave temporal recién emitida: solo vive aquí, en memoria, hasta que se cierre el aviso. */
   const [emitida, setEmitida] = useState<{ datos: ClaveEmitida; motivo: 'alta' | 'restablecida' } | null>(null);
 
@@ -111,6 +113,16 @@ export default function Permisos() {
                         <p className="truncate text-[11.5px] text-ink-muted">{u.email}</p>
                         {!u.activo && <p className="mt-0.5 text-[10.5px] font-medium text-warning">Pendiente de activar</p>}
                       </div>
+                      {!soyYo && u.activo && (
+                        <button
+                          title="Asignarle una tarea"
+                          aria-label={`Asignar una tarea a ${u.nombre}`}
+                          onClick={() => setAsignandoA(u)}
+                          className="shrink-0 rounded-md p-1.5 text-ink-muted transition-colors hover:bg-veil/[0.08] hover:text-ink-primary"
+                        >
+                          <ClipboardPlus className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                       {!esCeo && !soyYo && (
                         <button
                           title="Restablecer clave (genera una clave temporal)"
@@ -219,6 +231,7 @@ export default function Permisos() {
           setEmitida({ datos, motivo: 'alta' });
         }}
       />
+      <TareaFormModal open={!!asignandoA} onClose={() => setAsignandoA(null)} modo="asignar" personaId={asignandoA?.id} />
       <ClaveTemporalModal emitida={emitida?.datos ?? null} motivo={emitida?.motivo ?? 'alta'} onClose={() => setEmitida(null)} />
 
       <ConfirmModal

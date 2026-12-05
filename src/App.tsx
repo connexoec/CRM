@@ -16,6 +16,7 @@ const CRM = lazy(() => import('@/pages/CRM'));
 const Sistemas = lazy(() => import('@/pages/Sistemas'));
 const Permisos = lazy(() => import('@/pages/Permisos'));
 const MiJornada = lazy(() => import('@/pages/MiJornada'));
+const MiEspacio = lazy(() => import('@/pages/MiEspacio'));
 const Jornadas = lazy(() => import('@/pages/Jornadas'));
 
 export default function App() {
@@ -71,6 +72,7 @@ export default function App() {
               </RequireAccess>
             }
           />
+          <Route path="mi-espacio" element={<MiEspacio />} />
           <Route
             path="mi-jornada"
             element={
