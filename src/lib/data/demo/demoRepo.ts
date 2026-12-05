@@ -28,7 +28,20 @@ import { buildSeed, DEMO_VERSION, type DemoDB } from './seed';
 import { ensureSistemas, PLANTILLAS_ERROR } from './seedSistemas';
 import { avanzarDemo, ensureJornadas } from './seedJornadas';
 import { ensureMiEspacio } from './seedMiEspacio';
+import { ensureNotificaciones } from './seedNotificaciones';
 import { aplicarCambioTarea, COMENTARIO_MAX, crearTarea, marcarVista, NOTA_MAX, NOTA_TITULO_MAX, puedeComentar, puedeEliminarTarea, puedeVerTarea } from '@/lib/miEspacio';
+import {
+  aplicarAvisos,
+  avisosDeComentarioMiTarea,
+  avisosDeComentarioTarea,
+  avisosDeMiTarea,
+  avisosDeTarea,
+  avisosSinEntidad,
+  mencionablesDeArea,
+  retirarAvisos,
+  sanearMenciones,
+  type NuevoAviso,
+} from '@/lib/notificaciones';
 import { accionDeLatido, CIERRE_SIN_SENAL_MS, fechaLocal, periodoActualEn, sumarMeses, validarHorario, zonaValida } from '@/lib/jornada';
 import { CONCEPTOS_PAGO, MODOS_DISTRIBUCION, MODOS_PUENTE } from '@/types/domain';
 import type {
@@ -84,7 +97,7 @@ function load(): DemoDB {
       if (parsed.version === DEMO_VERSION) {
         cache = parsed;
         // Una base guardada antes de existir Sistemas recibe esa área sin reiniciar el resto de la demo.
-        const nuevo = [ensureSistemas(cache), ensureJornadas(cache), ensureMiEspacio(cache)];
+        const nuevo = [ensureSistemas(cache), ensureJornadas(cache), ensureMiEspacio(cache), ensureNotificaciones(cache)];
         if (nuevo.some(Boolean)) persist();
         return cache;
       }
@@ -116,6 +129,11 @@ const jornadaListeners = new Set<() => void>();
 function emitJornadas() {
   jornadaListeners.forEach((l) => l());
 }
+/** Quienes escuchan la campana (el equivalente demo de Supabase Realtime sobre `hub_notifications`). */
+const notifListeners = new Set<() => void>();
+function emitNotificaciones() {
+  notifListeners.forEach((l) => l());
+}
 // Si otra pestaña escribe en la demo (p. ej. «simular error»), esta relee la base y avisa igual que Realtime.
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', (e) => {
@@ -123,6 +141,7 @@ if (typeof window !== 'undefined') {
     cache = null;
     emitSistemas();
     emitJornadas();
+    emitNotificaciones();
   });
 }
 
@@ -159,6 +178,17 @@ function guard(modulo: Modulo, accion: Accion, mensaje?: string): Profile {
 
 function moduloDeArea(area: TaskArea): Modulo {
   return area; // los códigos de área y de módulo coinciden
+}
+
+/**
+ * Lo que en Postgres hacen los triggers de la migración 0009: crea los avisos (`notif__crear`) y, si una tarea cambió
+ * de manos, retira los de quien ya no la ve. Las reglas de quién recibe qué están en `lib/notificaciones.ts`.
+ */
+function notificar(db: DemoDB, nuevos: NuevoAviso[], retirar?: { entidad: string; salvo: string[] } | null) {
+  const antes = db.notificaciones;
+  if (retirar) db.notificaciones = retirarAvisos(db.notificaciones, retirar.entidad, retirar.salvo);
+  db.notificaciones = aplicarAvisos(db.notificaciones, nuevos, db.profiles, new Date(), uid);
+  if (db.notificaciones !== antes) emitNotificaciones();
 }
 
 /**
@@ -411,7 +441,9 @@ export const demoRepo: Repo = {
       creado_en: nowIso(),
       actualizado_en: nowIso(),
     };
-    load().tasks.unshift(t);
+    const db = load();
+    db.tasks.unshift(t);
+    notificar(db, avisosDeTarea(null, t, p.id, db.profiles, db.permissions));
     persist();
     return { ...t };
   },
@@ -419,9 +451,11 @@ export const demoRepo: Repo = {
     const db = load();
     const t = db.tasks.find((x) => x.id === id);
     if (!t) throw new HubError('La tarea ya no existe.');
-    guard(moduloDeArea(t.area), 'editar', 'No tienes permiso para editar este tablero.');
+    const p = guard(moduloDeArea(t.area), 'editar', 'No tienes permiso para editar este tablero.');
+    const previa = { ...t };
     Object.assign(t, patch, { actualizado_en: nowIso() });
     syncPostWithTask(db, t);
+    notificar(db, avisosDeTarea(previa, t, p.id, db.profiles, db.permissions));
     persist();
     return { ...t };
   },
@@ -432,6 +466,7 @@ export const demoRepo: Repo = {
     guard(moduloDeArea(t.area), 'eliminar', 'No tienes permiso para eliminar requerimientos.');
     db.tasks = db.tasks.filter((x) => x.id !== id);
     db.comments = db.comments.filter((c) => c.task_id !== id);
+    db.notificaciones = avisosSinEntidad(db.notificaciones, id); // trigger de limpieza
     for (const e of db.sysErrors) if (e.task_id === id) e.task_id = null; // ON DELETE SET NULL
     for (const post of db.posts) {
       if (post.task_id_relacionada === id) {
@@ -448,15 +483,26 @@ export const demoRepo: Repo = {
     guard(moduloDeArea(t.area), 'ver');
     return db.comments.filter((c) => c.task_id === taskId).sort((a, b) => a.creado_en.localeCompare(b.creado_en));
   },
-  async addComment(taskId, contenido) {
+  async addComment(taskId, contenido, menciones) {
     const db = load();
     const t = db.tasks.find((x) => x.id === taskId);
     if (!t) throw new HubError('La tarea ya no existe.');
     const p = guard(moduloDeArea(t.area), 'ver');
-    const c = { id: uid(), task_id: taskId, user_id: p.id, contenido: contenido.trim(), creado_en: nowIso() };
+    const texto = contenido.trim();
+    // Como el trigger `trg_task_comments_menciones`: solo quedan las menciones válidas.
+    const validas = sanearMenciones(texto, menciones ?? [], p.id, t.area, db.profiles, db.permissions);
+    const c = { id: uid(), task_id: taskId, user_id: p.id, contenido: texto, creado_en: nowIso(), menciones: validas };
     db.comments.push(c);
+    notificar(db, avisosDeComentarioTarea(t, p.id, texto, validas, db.profiles, db.permissions));
     persist();
-    return c;
+    return { ...c };
+  },
+  async listMencionables(taskId) {
+    const db = load();
+    const t = db.tasks.find((x) => x.id === taskId);
+    if (!t) return [];
+    const p = guard(moduloDeArea(t.area), 'ver');
+    return mencionablesDeArea(t.area, p.id, db.profiles, db.permissions).map((x) => x.id);
   },
 
   // ── Redes sociales ────────────────────────────────────────────────────────
@@ -1765,6 +1811,7 @@ export const demoRepo: Repo = {
     const r = crearTarea(input, p, db.profiles, uid(), new Date());
     if ('error' in r) throw new HubError(r.error);
     db.miTareas.unshift(r.valor);
+    notificar(db, avisosDeMiTarea(null, r.valor, p.id).crear);
     persist();
     return { ...r.valor };
   },
@@ -1775,7 +1822,10 @@ export const demoRepo: Repo = {
     if (!t || !puedeVerTarea(t, p)) throw new HubError('No tienes permiso para hacer esto, o la tarea ya no existe.');
     const r = aplicarCambioTarea(t, patch, p, db.profiles, new Date());
     if ('error' in r) throw new HubError(r.error);
+    const previa = { ...t };
     Object.assign(t, r.valor);
+    const av = avisosDeMiTarea(previa, t, p.id);
+    notificar(db, av.crear, av.retirarSalvo ? { entidad: t.id, salvo: av.retirarSalvo } : null);
     persist();
     return { ...t };
   },
@@ -1787,6 +1837,7 @@ export const demoRepo: Repo = {
     if (!puedeEliminarTarea(t, p)) throw new HubError('No tienes permiso para eliminar esta tarea.');
     db.miTareas = db.miTareas.filter((x) => x.id !== id);
     db.miTareasComentarios = db.miTareasComentarios.filter((c) => c.task_id !== id); // ON DELETE CASCADE
+    db.notificaciones = avisosSinEntidad(db.notificaciones, id); // trigger de limpieza
     persist();
   },
   async verMiTarea(id) {
@@ -1813,6 +1864,7 @@ export const demoRepo: Repo = {
     if (!texto || texto.length > COMENTARIO_MAX) throw new HubError('El comentario debe tener entre 1 y 2000 caracteres.');
     const c = { id: uid(), task_id: taskId, user_id: p.id, contenido: texto, creado_en: nowIso() };
     db.miTareasComentarios.push(c);
+    notificar(db, avisosDeComentarioMiTarea(t, p.id, texto));
     persist();
     return { ...c };
   },
@@ -1851,6 +1903,82 @@ export const demoRepo: Repo = {
     const db = load();
     db.misNotas = db.misNotas.filter((x) => !(x.id === id && x.user_id === p.id));
     persist();
+  },
+
+  // ── Notificaciones ────────────────────────────────────────────────────────
+  // Mismas reglas que la migración 0009: cada persona ve y marca solo lo suyo; nadie crea avisos a mano.
+  async notificacionesDisponible() {
+    me();
+    return true;
+  },
+  async listNotificaciones() {
+    const p = me();
+    return load()
+      .notificaciones.filter((n) => n.user_id === p.id)
+      .sort((a, b) => b.creado_en.localeCompare(a.creado_en))
+      .slice(0, 100)
+      .map((n) => ({ ...n, datos: { ...n.datos } }));
+  },
+  async marcarNotificaciones(ids, leida) {
+    const p = me();
+    const ahora = nowIso();
+    let cambio = false;
+    for (const n of load().notificaciones) {
+      if (n.user_id !== p.id || !ids.includes(n.id)) continue;
+      const nuevo = leida ? (n.leido_en ?? ahora) : null; // como el trigger: conserva la hora si ya estaba leído
+      if (nuevo !== n.leido_en) {
+        n.leido_en = nuevo;
+        cambio = true;
+      }
+    }
+    if (cambio) {
+      persist();
+      emitNotificaciones();
+    }
+  },
+  async marcarTodasLeidas() {
+    const p = me();
+    const ahora = nowIso();
+    let cambio = false;
+    for (const n of load().notificaciones) {
+      if (n.user_id === p.id && !n.leido_en) {
+        n.leido_en = ahora;
+        cambio = true;
+      }
+    }
+    if (cambio) {
+      persist();
+      emitNotificaciones();
+    }
+  },
+  async marcarNotificacionesDeEntidad(entidadId) {
+    const p = me();
+    const ahora = nowIso();
+    let cambio = false;
+    for (const n of load().notificaciones) {
+      if (n.user_id === p.id && n.entidad_id === entidadId && !n.leido_en) {
+        n.leido_en = ahora;
+        cambio = true;
+      }
+    }
+    if (cambio) {
+      persist();
+      emitNotificaciones();
+    }
+  },
+  async eliminarNotificacion(id) {
+    const p = me();
+    const db = load();
+    const antes = db.notificaciones.length;
+    db.notificaciones = db.notificaciones.filter((n) => !(n.id === id && n.user_id === p.id));
+    if (db.notificaciones.length !== antes) {
+      persist();
+      emitNotificaciones();
+    }
+  },
+  subscribeNotificaciones(cb) {
+    notifListeners.add(cb);
+    return () => notifListeners.delete(cb);
   },
 
   // ── Wiki ──────────────────────────────────────────────────────────────────

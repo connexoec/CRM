@@ -6,6 +6,7 @@ import { buildRrhhSeed } from './seedRrhh';
 import { ensureSistemas } from './seedSistemas';
 import { ensureJornadas } from './seedJornadas';
 import { ensureMiEspacio } from './seedMiEspacio';
+import { ensureNotificaciones } from './seedNotificaciones';
 import { WIKI_RRHH_INDICADORES, WIKI_RRHH_PIPELINE, WIKI_RRHH_RUC } from './seedWikiRrhh';
 import { WIKI_MKT_APROBACION, WIKI_MKT_METRICAS, WIKI_MKT_UTM } from './seedWikiMarketing';
 import { WIKI_VENTAS_LEADS, WIKI_VENTAS_PUENTE, WIKI_VENTAS_REPARTO } from './seedWikiVentas';
@@ -30,6 +31,7 @@ import type {
   SysError,
   Task,
   TaskComment,
+  Notificacion,
   UserNote,
   UserTask,
   UserTaskComment,
@@ -85,6 +87,8 @@ export interface DemoDB {
   miTareas: UserTask[];
   miTareasComentarios: UserTaskComment[];
   misNotas: UserNote[];
+  // Notificaciones: la campana de cada persona (las agrega `ensureNotificaciones`; ver seedNotificaciones.ts)
+  notificaciones: Notificacion[];
 }
 
 /** Súbelo cuando cambie la forma o el contenido de la semilla: fuerza a re-sembrar la demo. */
@@ -595,5 +599,6 @@ export function buildSeed(): DemoDB {
   ensureSistemas(db);
   ensureJornadas(db);
   ensureMiEspacio(db);
+  ensureNotificaciones(db);
   return db;
 }

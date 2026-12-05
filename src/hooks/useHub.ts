@@ -87,6 +87,9 @@ export const qk = {
   miTareas: ['mi-tareas'] as const,
   miTareaComentarios: (taskId: string) => ['mi-tarea-comentarios', taskId] as const,
   misNotas: ['mis-notas'] as const,
+  notifOk: ['notificaciones-ok'] as const,
+  notificaciones: ['notificaciones'] as const,
+  mencionables: (taskId: string) => ['mencionables', taskId] as const,
 };
 
 // ── Lecturas ────────────────────────────────────────────────────────────────
@@ -240,16 +243,21 @@ export function useDeleteTask() {
   });
 }
 
+/** `menciones` son los ids de quienes se nombraron con «@»; la base se queda solo con las válidas y les avisa. */
 export function useAddComment(taskId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (contenido: string) => repo.addComment(taskId, contenido),
+    mutationFn: ({ contenido, menciones }: { contenido: string; menciones?: string[] }) => repo.addComment(taskId, contenido, menciones),
     onError,
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk.comments(taskId) });
     },
   });
 }
+
+/** Las personas a las que se puede mencionar en este requerimiento (ids). Vacío si todavía no se aplica la migración 0009. */
+export const useMencionables = (taskId: string | null, enabled = true) =>
+  useQuery({ queryKey: qk.mencionables(taskId ?? '-'), queryFn: () => repo.listMencionables(taskId!), enabled: enabled && !!taskId, staleTime: 60_000 });
 
 // ── Redes ───────────────────────────────────────────────────────────────────
 

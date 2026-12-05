@@ -20,6 +20,7 @@ import type {
   MarketingMetric,
   ModulePermission,
   NewEvent,
+  Notificacion,
   OutboxItem,
   Pago,
   PrivacyAcceptance,
@@ -332,11 +333,21 @@ export const supabaseRepo: Repo = {
       sb().from('task_comments').select('*').eq('task_id', taskId).order('creado_en', { ascending: true }),
     );
   },
-  async addComment(taskId, contenido) {
+  async addComment(taskId, contenido, menciones) {
     const user_id = await uidOrThrow();
-    return must<TaskComment>(
-      sb().from('task_comments').insert({ task_id: taskId, user_id, contenido: contenido.trim() }).select().single(),
-    );
+    // `menciones` solo viaja si hay alguna: sin la migración 0009 la columna no existe y no habría quién las eligiera.
+    // La base se queda únicamente con las válidas (activas, que ven la tarea y están escritas en el texto).
+    const fila: Record<string, unknown> = { task_id: taskId, user_id, contenido: contenido.trim() };
+    if (menciones?.length) fila.menciones = menciones;
+    return must<TaskComment>(sb().from('task_comments').insert(fila).select().single());
+  },
+  async listMencionables(taskId) {
+    const { data, error } = await sb().rpc('task_mencionables', { p_task: taskId });
+    if (error) {
+      if (esFaltaMigracion(error)) return []; // sin la 0009 no hay menciones
+      fail(error);
+    }
+    return (data ?? []) as string[];
   },
 
   // ── Redes sociales ────────────────────────────────────────────────────────
@@ -1085,6 +1096,62 @@ export const supabaseRepo: Repo = {
   async deleteMiNota(id) {
     const { error } = await sb().from('user_notes').delete().eq('id', id);
     if (error) fail(error);
+  },
+
+  // ── Notificaciones (migración 0009) ───────────────────────────────────────
+  async notificacionesDisponible() {
+    const { error } = await sb().from('hub_notifications').select('id', { head: true, count: 'exact' }).limit(1);
+    if (!error) return true;
+    if (esFaltaMigracion(error)) return false;
+    fail(error);
+  },
+  async listNotificaciones() {
+    const { data, error } = await sb().from('hub_notifications').select('*').order('creado_en', { ascending: false }).limit(100);
+    if (error) {
+      if (esFaltaMigracion(error)) return [];
+      fail(error);
+    }
+    return (data ?? []) as Notificacion[];
+  },
+  async marcarNotificaciones(ids, leida) {
+    if (ids.length === 0) return;
+    // La política RLS limita esto a mis avisos; la hora de lectura la pone el servidor (si ya estaba leído, la conserva).
+    const { error } = await sb()
+      .from('hub_notifications')
+      .update({ leido_en: leida ? new Date().toISOString() : null })
+      .in('id', ids);
+    if (error) fail(error);
+  },
+  async marcarTodasLeidas() {
+    const yo = await uidOrThrow();
+    const { error } = await sb().from('hub_notifications').update({ leido_en: new Date().toISOString() }).eq('user_id', yo).is('leido_en', null);
+    if (error) fail(error);
+  },
+  async marcarNotificacionesDeEntidad(entidadId) {
+    const yo = await uidOrThrow();
+    const { error } = await sb()
+      .from('hub_notifications')
+      .update({ leido_en: new Date().toISOString() })
+      .eq('user_id', yo)
+      .eq('entidad_id', entidadId)
+      .is('leido_en', null);
+    if (error && !esFaltaMigracion(error)) fail(error);
+  },
+  async eliminarNotificacion(id) {
+    const { error } = await sb().from('hub_notifications').delete().eq('id', id);
+    if (error) fail(error);
+  },
+  subscribeNotificaciones(cb) {
+    const client = sb();
+    // Realtime respeta el RLS (`hub_notifications_select`): cada persona recibe solo los cambios de sus propios avisos.
+    // Nombre único: con React StrictMode el efecto se monta dos veces y un canal ya suscrito no admite más `on`.
+    const canal = client
+      .channel(`notificaciones-${crypto.randomUUID()}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'hub_notifications' }, () => cb())
+      .subscribe();
+    return () => {
+      void client.removeChannel(canal);
+    };
   },
 
   // ── Wiki ──────────────────────────────────────────────────────────────────

@@ -5,6 +5,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { allNavItems } from './nav';
 import { DemoSwitcher } from './DemoSwitcher';
 import { JornadaPill } from '@/features/jornada/JornadaPill';
+import { Campana } from '@/features/notificaciones/Campana';
 
 /** Etiqueta de la sección actual a partir del menú (la ruta más específica gana). */
 function useSectionLabel(): string {
@@ -46,6 +47,7 @@ export function Topbar() {
       <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
         <JornadaPill />
         {mode === 'demo' && <DemoSwitcher />}
+        <Campana />
         <button
           onClick={toggleTheme}
           className="rounded-md p-2 text-ink-secondary transition-colors hover:bg-veil/[0.06] hover:text-ink-primary"

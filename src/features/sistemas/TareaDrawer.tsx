@@ -5,6 +5,7 @@ import { Avatar, Button, ConfirmModal, Drawer } from '@/components/ui';
 import { Field } from '@/components/shared';
 import { Comments } from '@/features/diseno/TaskDrawer';
 import { useAuth } from '@/hooks/useAuth';
+import { useLeerAvisosDe } from '@/hooks/useNotificaciones';
 import { useDeleteTask, useProfiles, useUpdateTask } from '@/hooks/useHub';
 import { fmtDate } from '@/lib/format';
 import { CATEGORIA_SISTEMAS_LABEL, ESTADO_TAREA_SISTEMAS_LABEL } from '@/lib/labels';
@@ -28,6 +29,7 @@ export function TareaDrawer({ task, activos, errores, onClose, onAbrirError, onA
   const { data: profiles = [] } = useProfiles();
   const update = useUpdateTask();
   const remove = useDeleteTask();
+  useLeerAvisosDe(task?.id); // lo que la campana avisaba de esta tarea ya se está viendo
 
   const initial = useMemo(() => (task ? tareaAValores(task) : null), [task]);
   const [values, setValues] = useState<TareaValues | null>(initial);

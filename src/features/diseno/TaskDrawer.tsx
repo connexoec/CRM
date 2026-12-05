@@ -4,7 +4,8 @@ import { ExternalLink, Share2, Trash2 } from 'lucide-react';
 import { Avatar, Button, ConfirmModal, Drawer } from '@/components/ui';
 import { HiloComentarios } from '@/components/HiloComentarios';
 import { useAuth } from '@/hooks/useAuth';
-import { useAddComment, useComments, useDeleteTask, usePosts, useProfiles, useUpdateTask } from '@/hooks/useHub';
+import { useLeerAvisosDe } from '@/hooks/useNotificaciones';
+import { useAddComment, useComments, useDeleteTask, useMencionables, usePosts, useProfiles, useUpdateTask } from '@/hooks/useHub';
 import { fmtDate } from '@/lib/format';
 import { ESTADO_TAREA_LABEL } from '@/lib/labels';
 import { ESTADO_TAREA_STYLE } from '@/lib/styles';
@@ -25,6 +26,7 @@ export function TaskDrawer({ task, onClose }: TaskDrawerProps) {
   const { data: profiles = [] } = useProfiles();
   const update = useUpdateTask();
   const remove = useDeleteTask();
+  useLeerAvisosDe(task?.id); // lo que la campana avisaba de esta tarea ya se está viendo
 
   const initial = useMemo(() => (task ? taskToValues(task) : null), [task]);
   const [values, setValues] = useState<TaskFormValues | null>(initial);
@@ -185,14 +187,18 @@ export function Comments({ taskId, meId }: { taskId: string; meId?: string }) {
   const { data: comments = [], isLoading } = useComments(taskId);
   const { data: profiles = [] } = useProfiles();
   const add = useAddComment(taskId);
+  // Solo se puede mencionar a quien ve este requerimiento (la base lo vuelve a comprobar y no avisa a nadie más).
+  const { data: idsMencionables = [] } = useMencionables(taskId);
+  const mencionables = useMemo(() => profiles.filter((p) => idsMencionables.includes(p.id)), [profiles, idsMencionables]);
   return (
     <HiloComentarios
       comentarios={comments}
       cargando={isLoading}
       perfiles={profiles}
       meId={meId}
-      onEnviar={(texto) => add.mutateAsync(texto)}
+      onEnviar={(texto, menciones) => add.mutateAsync({ contenido: texto, menciones })}
       enviando={add.isPending}
+      mencionables={mencionables}
       vacio="Sin comentarios. Aquí se registran las observaciones de revisión y ajustes."
       placeholder="Escribe una observación… (Ctrl + Enter para enviar)"
     />

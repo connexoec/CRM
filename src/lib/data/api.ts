@@ -74,6 +74,7 @@ import type {
   UserNote,
   UserNotePatch,
   UserTask,
+  Notificacion,
   UserTaskComment,
   UserTaskPatch,
 } from '@/types/domain';
@@ -129,7 +130,13 @@ export interface Repo {
   updateTask(id: string, patch: TaskPatch): Promise<Task>;
   deleteTask(id: string): Promise<void>;
   listComments(taskId: string): Promise<TaskComment[]>;
-  addComment(taskId: string, contenido: string): Promise<TaskComment>;
+  /**
+   * `menciones` son las personas nombradas con «@Nombre» en el texto. La base conserva solo las que están activas, ven el
+   * requerimiento y aparecen escritas en el comentario, y les avisa (migración 0009).
+   */
+  addComment(taskId: string, contenido: string, menciones?: string[]): Promise<TaskComment>;
+  /** Las personas a las que se puede mencionar en este requerimiento: las activas que lo ven (sin contar a quien llama). Devuelve ids. */
+  listMencionables(taskId: string): Promise<string[]>;
 
   // ── Redes sociales ────────────────────────────────────────────────────────
   listPosts(): Promise<SocialPost[]>;
@@ -308,6 +315,22 @@ export interface Repo {
   createMiNota(input: NewUserNote): Promise<UserNote>;
   updateMiNota(id: string, patch: UserNotePatch): Promise<UserNote>;
   deleteMiNota(id: string): Promise<void>;
+
+  // ── Notificaciones: la campana (migración 0009) ────────────────────────────
+  // Cada persona ve y marca solo lo suyo. Los avisos nacen de triggers de la base (una tarea asignada, un comentario, una
+  // mención…), nunca del cliente. Qué avisa a quién: cabecera de la migración y `lib/notificaciones.ts`.
+  /** ¿Está aplicada la migración? Si no, no hay campana y nadie queda bloqueado. */
+  notificacionesDisponible(): Promise<boolean>;
+  /** Mis avisos, lo más reciente primero (hasta 100). */
+  listNotificaciones(): Promise<Notificacion[]>;
+  /** Marca esos avisos como leídos (o, con `false`, como sin leer). La hora de lectura la pone el servidor. */
+  marcarNotificaciones(ids: string[], leida: boolean): Promise<void>;
+  marcarTodasLeidas(): Promise<void>;
+  /** Marca como leídos todos mis avisos de una tarea (al abrirla por otro camino). Idempotente. */
+  marcarNotificacionesDeEntidad(entidadId: string): Promise<void>;
+  eliminarNotificacion(id: string): Promise<void>;
+  /** Avisa cuando llega o cambia un aviso mío (Realtime en producción). Sin datos: quien escucha vuelve a leer y compara. */
+  subscribeNotificaciones(cb: () => void): () => void;
 
   // ── Wiki ──────────────────────────────────────────────────────────────────
   listWiki(area: string): Promise<WikiDoc[]>;

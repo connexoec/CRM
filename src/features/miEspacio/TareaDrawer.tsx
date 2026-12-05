@@ -4,6 +4,7 @@ import { Button, ConfirmModal, Drawer, Input, Select, Textarea } from '@/compone
 import { HiloComentarios } from '@/components/HiloComentarios';
 import { DeadlineChip, Field, PrioridadBadge } from '@/components/shared';
 import { useAuth } from '@/hooks/useAuth';
+import { useLeerAvisosDe } from '@/hooks/useNotificaciones';
 import { useProfiles } from '@/hooks/useHub';
 import { useAddMiTareaComentario, useDeleteMiTarea, useMiTareaComentarios, useUpdateMiTarea, useVerMiTarea } from '@/hooks/useMiEspacio';
 import { relativeTime } from '@/lib/format';
@@ -33,6 +34,7 @@ function Contenido({ t, onClose }: { t: UserTask; onClose: () => void }) {
   const update = useUpdateMiTarea();
   const borrar = useDeleteMiTarea();
   const ver = useVerMiTarea();
+  useLeerAvisosDe(t.id); // lo que la campana avisaba de esta tarea ya se está viendo
 
   const editor = puedeEditarTarea(t, profile);
   const cambiaEstado = puedeCambiarEstado(t, profile);

@@ -106,6 +106,8 @@ export interface TaskComment {
   user_id: string;
   contenido: string;
   creado_en: string;
+  /** Personas nombradas con «@Nombre» (migración 0009). Solo quedan las que pueden ver la tarea y aparecen escritas en el texto. */
+  menciones?: string[];
 }
 
 // ── Redes sociales ──────────────────────────────────────────────────────────
@@ -1122,3 +1124,44 @@ export interface NewUserNote {
 }
 
 export type UserNotePatch = Partial<Pick<UserNote, 'titulo' | 'contenido' | 'fijada'>>;
+
+// ── Notificaciones (migración 0009) ─────────────────────────────────────────
+
+export const TIPOS_NOTIFICACION = [
+  'TAREA_ASIGNADA',
+  'TAREA_COMPLETADA',
+  'TAREA_COMENTARIO',
+  'REQ_NUEVO',
+  'REQ_ASIGNADO',
+  'REQ_ESTADO',
+  'REQ_COMENTARIO',
+  'MENCION',
+] as const;
+export type TipoNotificacion = (typeof TIPOS_NOTIFICACION)[number];
+
+/** A qué apunta `entidad_id`: una tarea de «Mi espacio» (`user_tasks`) o un requerimiento de área (`tasks`). */
+export type EntidadNotificacion = 'MI_TAREA' | 'TAREA';
+
+/** Lo justo para pintar el aviso. Los textos en español los arma el cliente (`lib/notificaciones.ts`). */
+export interface DatosNotificacion {
+  titulo?: string;
+  area?: TaskArea;
+  estado?: TaskEstado;
+  /** Principio del comentario. */
+  fragmento?: string;
+}
+
+/** Un aviso para UNA persona. Solo lo ve su destinataria o destinatario; nace de los triggers, no del cliente. */
+export interface Notificacion {
+  id: string;
+  user_id: string;
+  tipo: TipoNotificacion;
+  entidad_tipo: EntidadNotificacion;
+  entidad_id: string;
+  /** Quién lo provocó; nulo si esa cuenta ya no existe. */
+  actor_id: string | null;
+  datos: DatosNotificacion;
+  creado_en: string;
+  /** Nulo = sin leer. La hora la pone el servidor. */
+  leido_en: string | null;
+}

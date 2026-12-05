@@ -1,0 +1,330 @@
+import { canDo } from '@/lib/permissions';
+import { ESTADO_TAREA_LABEL, ESTADO_TAREA_SISTEMAS_LABEL, MODULO_LABEL } from '@/lib/labels';
+import type {
+  DatosNotificacion,
+  EntidadNotificacion,
+  ModulePermission,
+  Notificacion,
+  Profile,
+  Task,
+  TaskArea,
+  TaskEstado,
+  TipoNotificacion,
+  UserTask,
+} from '@/types/domain';
+
+/**
+ * Lógica pura de las notificaciones (la campana). Las reglas son LAS MISMAS que imponen los triggers de
+ * `supabase/migrations/0009_hub_notificaciones.sql` y las que espeja la demo (`demoRepo.ts`). Si cambias una, cámbiala
+ * en los tres sitios. La cabecera de la migración tiene la tabla completa de «qué avisa a quién».
+ *
+ * Reglas comunes: nunca se avisa a quien hizo el cambio; solo a cuentas activas; y, en Diseño/Sistemas, solo a quien
+ * puede VER esa área (Dirección General siempre).
+ */
+
+export const TITULO_AVISO_MAX = 200;
+export const FRAGMENTO_MAX = 160;
+export const MENCIONES_MAX = 10;
+export const DIAS_CONSERVAR_LEIDOS = 60;
+/** Un aviso nuevo solo interrumpe (toast / navegador) si nació hace poco: al entrar no se anuncia lo que ya estaba. */
+export const VENTANA_AVISO_MS = 10 * 60_000;
+/** Los estados de un requerimiento que importan a la otra parte; «pendiente» y «en curso» no interrumpen. */
+export const ESTADOS_QUE_AVISAN: readonly TaskEstado[] = ['EN_REVISION', 'AJUSTES', 'APROBADO'];
+
+const DIA = 86_400_000;
+
+/** Igual que `notif__recortar` en SQL: si se pasa, corta y añade «…» dentro del máximo. */
+export const recortar = (t: string, max: number) => (t.length > max ? `${t.slice(0, max - 1)}…` : t);
+
+const plano = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+
+// ── Quién genera qué ────────────────────────────────────────────────────────
+
+/** Un aviso por crear (todavía sin id ni fecha). */
+export interface NuevoAviso {
+  user_id: string;
+  tipo: TipoNotificacion;
+  entidad_tipo: EntidadNotificacion;
+  entidad_id: string;
+  actor_id: string | null;
+  datos: DatosNotificacion;
+}
+
+const aviso = (
+  user_id: string,
+  tipo: TipoNotificacion,
+  entidad_tipo: EntidadNotificacion,
+  entidad_id: string,
+  actor_id: string | null,
+  datos: DatosNotificacion,
+): NuevoAviso => ({ user_id, tipo, entidad_tipo, entidad_id, actor_id, datos });
+
+/** Espejo de `notif__ve_area`: ¿esta persona (activa) puede VER el área? Dirección General siempre. */
+export const veArea = (p: Profile | null | undefined, permisos: ModulePermission[], area: TaskArea): boolean => !!p && canDo(p, permisos, area, 'ver');
+
+export interface AvisosDeMiTarea {
+  crear: NuevoAviso[];
+  /** Si no es nulo: se retiran los avisos de esa tarea que pertenezcan a alguien fuera de esta lista (ya no la ve). */
+  retirarSalvo: string[] | null;
+}
+
+/**
+ * Espejo de `trg_user_tasks_notif` («Mi espacio»). `previa` es `null` al crear. `actor` es quien hace el cambio.
+ * Las tareas personales no avisan a nadie.
+ */
+export function avisosDeMiTarea(previa: UserTask | null, nueva: UserTask, actor: string | null): AvisosDeMiTarea {
+  const datos: DatosNotificacion = { titulo: recortar(nueva.titulo, TITULO_AVISO_MAX) };
+  const nuevo = (user: string, tipo: TipoNotificacion, por: string | null) => aviso(user, tipo, 'MI_TAREA', nueva.id, por, datos);
+
+  if (nueva.creado_por === nueva.asignado_a) {
+    // Dejó de ser asignada: los avisos de quien ya no la ve se retiran.
+    return { crear: [], retirarSalvo: previa && previa.creado_por !== previa.asignado_a ? [nueva.creado_por] : null };
+  }
+  if (!previa) return { crear: [nuevo(nueva.asignado_a, 'TAREA_ASIGNADA', nueva.creado_por)], retirarSalvo: null };
+
+  const crear: NuevoAviso[] = [];
+  let retirarSalvo: string[] | null = null;
+  if (nueva.asignado_a !== previa.asignado_a) {
+    retirarSalvo = [nueva.creado_por, nueva.asignado_a];
+    crear.push(nuevo(nueva.asignado_a, 'TAREA_ASIGNADA', actor));
+  }
+  if (nueva.estado === 'HECHA' && previa.estado !== 'HECHA') crear.push(nuevo(nueva.creado_por, 'TAREA_COMPLETADA', actor));
+  return { crear, retirarSalvo };
+}
+
+/** Espejo de `trg_user_task_comments_notif`: quien creó la tarea y quien la recibió (menos quien comenta). */
+export function avisosDeComentarioMiTarea(t: UserTask, autor: string, contenido: string): NuevoAviso[] {
+  const datos: DatosNotificacion = { titulo: recortar(t.titulo, TITULO_AVISO_MAX), fragmento: recortar(contenido, FRAGMENTO_MAX) };
+  const para = t.asignado_a !== t.creado_por ? [t.creado_por, t.asignado_a] : [t.creado_por];
+  return para.map((u) => aviso(u, 'TAREA_COMENTARIO', 'MI_TAREA', t.id, autor, datos));
+}
+
+/**
+ * Espejo de `trg_tasks_notif` (Diseño y Sistemas). `previa` es `null` al crear.
+ *  · Al crear con responsable: se le avisa. Sin responsable: a quienes pueden editar el área (menos Dirección General).
+ *  · Al cambiar de responsable: a la persona nueva.
+ *  · Al pasar a revisión, ajustes o aprobado: a quien lo creó y a quien lo tiene.
+ */
+export function avisosDeTarea(previa: Task | null, nueva: Task, actor: string | null, perfiles: Profile[], permisos: ModulePermission[]): NuevoAviso[] {
+  const base: DatosNotificacion = { titulo: recortar(nueva.titulo, TITULO_AVISO_MAX), area: nueva.area };
+  const ve = (id: string | null) => !!id && veArea(perfiles.find((p) => p.id === id), permisos, nueva.area);
+  const nuevo = (user: string, tipo: TipoNotificacion, por: string | null, datos: DatosNotificacion = base) =>
+    aviso(user, tipo, 'TAREA', nueva.id, por, datos);
+  const out: NuevoAviso[] = [];
+
+  if (!previa) {
+    if (nueva.asignado_a) {
+      if (ve(nueva.asignado_a)) out.push(nuevo(nueva.asignado_a, 'REQ_ASIGNADO', nueva.creado_por));
+      return out;
+    }
+    for (const p of perfiles) {
+      if (!p.activo || p.rol_principal === 'CEO') continue;
+      const mp = permisos.find((x) => x.user_id === p.id && x.modulo === nueva.area);
+      if (mp?.puede_ver && mp.puede_editar) out.push(nuevo(p.id, 'REQ_NUEVO', nueva.creado_por));
+    }
+    return out;
+  }
+
+  if (nueva.asignado_a && nueva.asignado_a !== previa.asignado_a && ve(nueva.asignado_a)) {
+    out.push(nuevo(nueva.asignado_a, 'REQ_ASIGNADO', actor));
+  }
+  if (nueva.estado !== previa.estado && ESTADOS_QUE_AVISAN.includes(nueva.estado)) {
+    const datos: DatosNotificacion = { ...base, estado: nueva.estado };
+    if (ve(nueva.creado_por)) out.push(nuevo(nueva.creado_por, 'REQ_ESTADO', actor, datos));
+    if (nueva.asignado_a !== nueva.creado_por && ve(nueva.asignado_a)) out.push(nuevo(nueva.asignado_a!, 'REQ_ESTADO', actor, datos));
+  }
+  return out;
+}
+
+/**
+ * Espejo de `trg_task_comments_menciones`: de las personas que el cliente dice haber mencionado, solo quedan las que
+ * están activas, no son quien escribe, pueden ver el área y aparecen escritas como «@Nombre» en el texto (hasta 10).
+ */
+export function sanearMenciones(contenido: string, ids: string[], autor: string, area: TaskArea, perfiles: Profile[], permisos: ModulePermission[]): string[] {
+  const texto = contenido.toLowerCase();
+  return perfiles
+    .filter((p) => ids.includes(p.id) && p.activo && p.id !== autor && veArea(p, permisos, area) && texto.includes(`@${p.nombre}`.toLowerCase()))
+    .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'))
+    .slice(0, MENCIONES_MAX)
+    .map((p) => p.id);
+}
+
+/** Espejo de `trg_task_comments_notif`: la mención va primero; quien creó y quien tiene el requerimiento, si no la recibieron ya. */
+export function avisosDeComentarioTarea(
+  t: Task,
+  autor: string,
+  contenido: string,
+  menciones: string[],
+  perfiles: Profile[],
+  permisos: ModulePermission[],
+): NuevoAviso[] {
+  const datos: DatosNotificacion = { titulo: recortar(t.titulo, TITULO_AVISO_MAX), area: t.area, fragmento: recortar(contenido, FRAGMENTO_MAX) };
+  const ve = (id: string | null) => !!id && veArea(perfiles.find((p) => p.id === id), permisos, t.area);
+  const out: NuevoAviso[] = menciones.map((m) => aviso(m, 'MENCION', 'TAREA', t.id, autor, datos));
+  if (ve(t.creado_por) && !menciones.includes(t.creado_por)) out.push(aviso(t.creado_por, 'REQ_COMENTARIO', 'TAREA', t.id, autor, datos));
+  if (t.asignado_a && t.asignado_a !== t.creado_por && ve(t.asignado_a) && !menciones.includes(t.asignado_a)) {
+    out.push(aviso(t.asignado_a, 'REQ_COMENTARIO', 'TAREA', t.id, autor, datos));
+  }
+  return out;
+}
+
+/** Espejo de `task_mencionables`: las personas activas que ven ese requerimiento (sin contar a quien escribe). */
+export function mencionablesDeArea(area: TaskArea, yo: string, perfiles: Profile[], permisos: ModulePermission[]): Profile[] {
+  return perfiles.filter((p) => p.activo && p.id !== yo && veArea(p, permisos, area));
+}
+
+// ── Aplicar a una lista (la demo; en Supabase lo hace `notif__crear`) ───────
+
+/**
+ * Espejo de `notif__crear`: añade los avisos (ignora a quien hizo el cambio y a las cuentas inactivas) y, de paso, limpia
+ * lo leído hace más de 60 días de cada destinataria o destinatario. Devuelve la lista nueva, lo más reciente primero.
+ */
+export function aplicarAvisos(lista: Notificacion[], nuevos: NuevoAviso[], perfiles: Profile[], ahora: Date, id: () => string): Notificacion[] {
+  const creadas: Notificacion[] = [];
+  for (const a of nuevos) {
+    if (a.user_id === a.actor_id) continue;
+    if (!perfiles.some((p) => p.id === a.user_id && p.activo)) continue;
+    creadas.push({ id: id(), ...a, creado_en: ahora.toISOString(), leido_en: null });
+  }
+  if (creadas.length === 0) return lista;
+  const destinos = new Set(creadas.map((c) => c.user_id));
+  const limite = ahora.getTime() - DIAS_CONSERVAR_LEIDOS * DIA;
+  const conservar = lista.filter((n) => !(destinos.has(n.user_id) && n.leido_en && Date.parse(n.leido_en) < limite));
+  return [...creadas, ...conservar];
+}
+
+/** Quita los avisos de una tarea que pertenecen a alguien fuera de `salvo` (porque ya no la ve). */
+export const retirarAvisos = (lista: Notificacion[], entidadId: string, salvo: string[]): Notificacion[] =>
+  lista.filter((n) => !(n.entidad_id === entidadId && !salvo.includes(n.user_id)));
+
+/** Espejo de `trg_notif_limpiar_entidad`: borrar la tarea borra sus avisos. */
+export const avisosSinEntidad = (lista: Notificacion[], entidadId: string): Notificacion[] => lista.filter((n) => n.entidad_id !== entidadId);
+
+// ── Lo que se ve ────────────────────────────────────────────────────────────
+
+export const contarSinLeer = (lista: Pick<Notificacion, 'leido_en'>[]): number => lista.filter((n) => !n.leido_en).length;
+
+export interface TextoAviso {
+  titulo: string;
+  detalle: string;
+  /** Principio del comentario, si lo hay. */
+  extracto?: string;
+}
+
+/** Los textos salen aquí (y de `lib/labels.ts`), no de la base: así un cambio de redacción no pide una migración. */
+export function textoAviso(n: Notificacion, perfiles: Profile[]): TextoAviso {
+  const actor = (n.actor_id && perfiles.find((p) => p.id === n.actor_id)?.nombre) || 'Alguien';
+  const d = n.datos;
+  const titulo = d.titulo?.trim() || 'Sin título';
+  const area = d.area ? MODULO_LABEL[d.area] : '';
+  const sistemas = d.area === 'SISTEMAS';
+  const cosa = sistemas ? 'una tarea' : 'un requerimiento';
+  const extracto = d.fragmento?.trim() || undefined;
+
+  switch (n.tipo) {
+    case 'TAREA_ASIGNADA':
+      return { titulo: `${actor} te asignó una tarea`, detalle: titulo };
+    case 'TAREA_COMPLETADA':
+      return { titulo: `${actor} completó una tarea`, detalle: titulo };
+    case 'TAREA_COMENTARIO':
+      return { titulo: `${actor} comentó una tarea`, detalle: titulo, extracto };
+    case 'REQ_NUEVO':
+      return { titulo: `${actor} creó ${sistemas ? 'una tarea nueva' : 'un requerimiento nuevo'} en ${area}`, detalle: titulo };
+    case 'REQ_ASIGNADO':
+      return { titulo: `${actor} te asignó ${cosa}`, detalle: titulo };
+    case 'REQ_ESTADO': {
+      const etiquetas = sistemas ? ESTADO_TAREA_SISTEMAS_LABEL : ESTADO_TAREA_LABEL;
+      return { titulo: `${actor} movió ${cosa} a «${d.estado ? etiquetas[d.estado] : 'otro estado'}»`, detalle: titulo };
+    }
+    case 'REQ_COMENTARIO':
+      return { titulo: `${actor} comentó ${cosa}`, detalle: titulo, extracto };
+    case 'MENCION':
+      return { titulo: `${actor} te mencionó`, detalle: titulo, extracto };
+  }
+}
+
+/** A dónde lleva el aviso (los enlaces profundos que ya existen en cada módulo). */
+export function enlaceAviso(n: Pick<Notificacion, 'entidad_tipo' | 'entidad_id' | 'datos'>): string {
+  if (n.entidad_tipo === 'MI_TAREA') return `/mi-espacio?tarea=${n.entidad_id}`;
+  return n.datos.area === 'SISTEMAS' ? `/sistemas?tab=tareas&tarea=${n.entidad_id}` : `/diseno?tarea=${n.entidad_id}`;
+}
+
+export type GrupoDia = 'HOY' | 'AYER' | 'ANTES';
+export const GRUPO_DIA_LABEL: Record<GrupoDia, string> = { HOY: 'Hoy', AYER: 'Ayer', ANTES: 'Antes' };
+
+const inicioDelDia = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+
+/** Lo más reciente primero, en tres grupos por día local. Los grupos vacíos no salen. */
+export function agruparPorDia(lista: Notificacion[], ahora: Date): { grupo: GrupoDia; avisos: Notificacion[] }[] {
+  const hoy = inicioDelDia(ahora);
+  const grupos: Record<GrupoDia, Notificacion[]> = { HOY: [], AYER: [], ANTES: [] };
+  for (const n of [...lista].sort((a, b) => b.creado_en.localeCompare(a.creado_en))) {
+    const t = Date.parse(n.creado_en);
+    grupos[t >= hoy ? 'HOY' : t >= hoy - DIA ? 'AYER' : 'ANTES'].push(n);
+  }
+  return (['HOY', 'AYER', 'ANTES'] as const).filter((g) => grupos[g].length > 0).map((g) => ({ grupo: g, avisos: grupos[g] }));
+}
+
+/**
+ * Lo que llegó entre dos lecturas y merece interrumpir: sin leer, que no estaba antes y que nació hace poco. La primera
+ * lectura (`previas` indefinido) no anuncia nada: lo que ya estaba al entrar solo se ve en la campana.
+ */
+export function avisosNuevos(previas: Notificacion[] | undefined, siguientes: Notificacion[], ahora: number): Notificacion[] {
+  if (!previas) return [];
+  const vistos = new Set(previas.map((n) => n.id));
+  return siguientes.filter((n) => !n.leido_en && !vistos.has(n.id) && ahora - Date.parse(n.creado_en) <= VENTANA_AVISO_MS);
+}
+
+// ── Menciones en el cuadro de comentario ────────────────────────────────────
+
+/** ¿Hay una «@algo» justo antes del cursor? Devuelve dónde empieza la «@» y lo escrito después. */
+export function consultaDeMencion(texto: string, cursor: number): { inicio: number; consulta: string } | null {
+  const antes = texto.slice(0, cursor);
+  const m = /(^|\s)@([^\s@]{0,30})$/.exec(antes);
+  if (!m) return null;
+  return { inicio: antes.length - m[2].length - 1, consulta: m[2] };
+}
+
+/** Quienes encajan con lo escrito: el nombre (o cualquiera de sus palabras) empieza igual, sin importar acentos ni mayúsculas. */
+export function filtrarMencionables(lista: Profile[], consulta: string, max = 6): Profile[] {
+  const q = plano(consulta.trim());
+  return lista
+    .filter((p) => q === '' || plano(p.nombre).split(/\s+/).some((palabra) => palabra.startsWith(q)))
+    .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'))
+    .slice(0, max);
+}
+
+/** Cambia la «@consulta» por «@Nombre » y devuelve dónde queda el cursor. */
+export function insertarMencion(texto: string, inicio: number, cursor: number, nombre: string): { texto: string; cursor: number } {
+  const insertado = `@${nombre} `;
+  return { texto: texto.slice(0, inicio) + insertado + texto.slice(cursor), cursor: inicio + insertado.length };
+}
+
+/** De las personas elegidas, las que siguen nombradas («@Nombre») en el texto final: lo que se manda al guardar. */
+export function mencionesDelTexto(texto: string, elegidas: Profile[]): string[] {
+  const t = texto.toLowerCase();
+  return [...new Set(elegidas.filter((p) => t.includes(`@${p.nombre}`.toLowerCase())).map((p) => p.id))].slice(0, MENCIONES_MAX);
+}
+
+export interface TramoTexto {
+  texto: string;
+  mencion: boolean;
+}
+
+/** Parte un comentario en tramos para resaltar las «@Nombre» de quienes fueron mencionados. */
+export function partirMenciones(texto: string, nombres: string[]): TramoTexto[] {
+  const validos = [...new Set(nombres.filter((n) => n.trim()))].sort((a, b) => b.length - a.length);
+  if (validos.length === 0) return [{ texto, mencion: false }];
+  const escapar = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`@(?:${validos.map(escapar).join('|')})`, 'gi');
+  const tramos: TramoTexto[] = [];
+  let desde = 0;
+  for (const m of texto.matchAll(re)) {
+    const i = m.index ?? 0;
+    if (i > desde) tramos.push({ texto: texto.slice(desde, i), mencion: false });
+    tramos.push({ texto: m[0], mencion: true });
+    desde = i + m[0].length;
+  }
+  if (desde < texto.length) tramos.push({ texto: texto.slice(desde), mencion: false });
+  return tramos.length ? tramos : [{ texto, mencion: false }];
+}
