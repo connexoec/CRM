@@ -1,5 +1,10 @@
 import type {
   CalendarEvent,
+  CalPlan,
+  CalPlanItem,
+  CalPlanItemPatch,
+  CalPlanPatch,
+  EnvioPlan,
   CalendarEventAccess,
   Campaign,
   CampaignPatch,
@@ -40,6 +45,8 @@ import type {
   NewCandidate,
   NewChecklistItem,
   NewEvent,
+  NewCalPlan,
+  NewCalPlanItem,
   NewMetric,
   NewPost,
   NewSocialIdea,
@@ -171,6 +178,31 @@ export interface Repo {
   createEvent(input: NewEvent): Promise<CalendarEvent>;
   updateEvent(id: string, input: NewEvent): Promise<CalendarEvent>;
   deleteEvent(id: string): Promise<void>;
+
+  // ── Calendarios en preparación (migración 0011; «Mi espacio → Preparación», solo Dirección General) ───────
+  /** ¿Está aplicada la migración 0011 (tablas `cal_planes` y `cal_plan_items`)? Si no, la pestaña explica qué falta. Ver lib/planes.ts. */
+  planesDisponible(): Promise<boolean>;
+  listPlanes(): Promise<CalPlan[]>;
+  /** Todas las actividades de todos los calendarios (son pocas). */
+  listPlanItems(): Promise<CalPlanItem[]>;
+  /** Nace «en espera». El área y el mes no se cambian después. */
+  createPlan(input: NewCalPlan): Promise<CalPlan>;
+  /** Solo nombre, descripción y color, y solo si está en espera. */
+  updatePlan(id: string, patch: CalPlanPatch): Promise<CalPlan>;
+  /** Un calendario enviado no se borra: primero se retira. */
+  deletePlan(id: string): Promise<void>;
+  /** Solo en un calendario en espera. */
+  createPlanItem(input: NewCalPlanItem): Promise<CalPlanItem>;
+  updatePlanItem(id: string, patch: CalPlanItemPatch): Promise<CalPlanItem>;
+  deletePlanItem(id: string): Promise<void>;
+  /** Carga las actividades en el Calendario del área (solo lectura) y avisa a sus personas. Exige al menos una actividad. */
+  enviarPlan(id: string): Promise<EnvioPlan>;
+  /** Lo deja listo para salir solo en esa fecha (futura). Si ya estaba programado, cambia la fecha. */
+  programarPlan(id: string, cuando: string): Promise<CalPlan>;
+  /** Cancela la programación: vuelve a «en espera». */
+  quitarProgramacionPlan(id: string): Promise<CalPlan>;
+  /** Saca del Calendario lo que se envió (y retira los avisos): vuelve a «en espera». Devuelve cuántos eventos quitó. */
+  retirarPlan(id: string): Promise<number>;
 
   // ── Marketing (Fase 2) ────────────────────────────────────────────────────
   listCampaigns(): Promise<Campaign[]>;

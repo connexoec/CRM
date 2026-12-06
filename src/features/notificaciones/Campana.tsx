@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { ArrowRightLeft, AtSign, Bell, BellRing, CheckCheck, CircleCheck, Inbox, ListTodo, MessageSquare, UserRoundCheck, X } from 'lucide-react';
+import { ArrowRightLeft, AtSign, Bell, BellRing, CalendarPlus, CheckCheck, CircleCheck, Inbox, ListTodo, MessageSquare, UserRoundCheck, X } from 'lucide-react';
 import { Avatar, Tabs } from '@/components/ui';
 import { useAuth } from '@/hooks/useAuth';
 import { useProfiles } from '@/hooks/useHub';
@@ -28,6 +28,7 @@ const ICONO: Record<TipoNotificacion, typeof Bell> = {
   REQ_ESTADO: ArrowRightLeft,
   REQ_COMENTARIO: MessageSquare,
   MENCION: AtSign,
+  CALENDARIO_CARGADO: CalendarPlus,
 };
 
 /** La cifra de la insignia: sin pasarse de dos dígitos y sin pintar nada cuando no hay pendientes. */

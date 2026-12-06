@@ -15,13 +15,18 @@ export interface CalItem {
   inicio: Date;
   fin: Date;
   tipo: TipoEvento;
-  origen: 'evento' | 'tarea' | 'post' | 'campana' | 'tarea-sistemas' | 'activo';
+  /** `plan` = una actividad de un calendario en preparación (solo en «Mi espacio → Preparación»; `refId` es la actividad). */
+  origen: 'evento' | 'tarea' | 'post' | 'campana' | 'tarea-sistemas' | 'activo' | 'plan';
   refId: string;
   visibilidad?: Visibilidad;
   /** Atenuado: entregado / publicado. */
   hecho?: boolean;
   /** Texto de apoyo (red, estado…). */
   sub?: string;
+  /** Clase del borde izquierdo si no debe salir el color de la capa (los calendarios en preparación llevan el suyo). */
+  barra?: string;
+  /** Se pinta más tenue (un calendario ya enviado). */
+  atenuado?: boolean;
 }
 
 const MIN = 60_000;

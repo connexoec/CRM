@@ -1,0 +1,347 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { CalendarClock, CalendarPlus, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Button, ConfirmModal, Modal, Spinner } from '@/components/ui';
+import { EmptyState } from '@/components/layout/PageHeader';
+import { itemsOnDay, type CalItem } from '@/features/calendario/calendarModel';
+import { MonthView } from '@/features/calendario/MonthView';
+import { ActividadModal } from '@/features/preparacion/ActividadModal';
+import { EnvioModal, type ModoEnvio } from '@/features/preparacion/EnvioModal';
+import { capasVisibles, guardarCapas, itemsDeCapas, leerCapas } from '@/features/preparacion/modelo';
+import { PlanCabecera } from '@/features/preparacion/PlanCabecera';
+import { PlanFormModal } from '@/features/preparacion/PlanFormModal';
+import { PlanesLista } from '@/features/preparacion/PlanesLista';
+import { useBorrarPlan, usePlanes, usePlanesDisponible, usePlanItems, useQuitarProgramacion, useRetirarPlan } from '@/hooks/usePlanes';
+import { fmtMonthYear, fmtTime, fmtWeekdayLong, startOfDay } from '@/lib/format';
+import { actividadesDe, AREA_PLAN_LABEL, dentroDelMes, inicioDelPeriodo, periodoDe, puedeEditarPlan, resumenPlan, textoActividades } from '@/lib/planes';
+import { PLAN_COLOR_STYLE } from '@/lib/styles';
+import { notify } from '@/store/uiStore';
+import type { CalPlan, CalPlanItem, Profile } from '@/types/domain';
+
+interface Props {
+  perfiles: Profile[];
+  yo: Profile | null;
+}
+
+/**
+ * «Mi espacio → Preparación» (solo Dirección General): el taller donde se arma, en privado, el calendario del mes de cada área.
+ * Se deja en espera, se envía ya o se programa; al enviar, sus actividades llegan al Calendario del área y se le avisa. Con
+ * varios calendarios de un área (o de varias) se superponen con el ojo de cada uno. Reglas: `lib/planes.ts`.
+ */
+export function PreparacionTab({ perfiles, yo }: Props) {
+  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const okQ = usePlanesDisponible();
+  const habilitado = okQ.data === true;
+  const planesQ = usePlanes(habilitado);
+  const itemsQ = usePlanItems(habilitado);
+  const quitar = useQuitarProgramacion();
+  const borrar = useBorrarPlan();
+  const retirar = useRetirarPlan();
+
+  const planes = useMemo(() => planesQ.data ?? [], [planesQ.data]);
+  const actividades = useMemo(() => itemsQ.data ?? [], [itemsQ.data]);
+
+  const planParam = params.get('plan');
+  const activo = useMemo(() => planes.find((p) => p.id === planParam) ?? planes.find((p) => p.estado !== 'ENVIADO') ?? planes[0] ?? null, [planes, planParam]);
+
+  const [anchor, setAnchor] = useState(() => startOfDay(new Date()));
+  const [encendidos, setEncendidos] = useState<string[]>(() => leerCapas(yo?.id));
+  const [mostrarEnviados, setMostrarEnviados] = useState(false);
+  const [planModal, setPlanModal] = useState<{ plan: CalPlan | null } | null>(null);
+  const [actModal, setActModal] = useState<{ planId: string; actividad: CalPlanItem | null; dia?: Date } | null>(null);
+  const [envio, setEnvio] = useState<ModoEnvio | null>(null);
+  const [confirmar, setConfirmar] = useState<'borrar' | 'retirar' | null>(null);
+  const [diaAbierto, setDiaAbierto] = useState<Date | null>(null);
+
+  // Cada persona recuerda qué calendarios tenía encendidos (viven en el navegador).
+  useEffect(() => setEncendidos(leerCapas(yo?.id)), [yo?.id]);
+
+  // Al cambiar de calendario, el mes salta al suyo.
+  useEffect(() => {
+    if (activo) setAnchor(inicioDelPeriodo(activo.periodo));
+    // solo al cambiar de calendario, no cuando se vuelve a leer la lista
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activo?.id]);
+
+  const elegir = useCallback(
+    (id: string) => {
+      setParams(
+        (p) => {
+          const n = new URLSearchParams(p);
+          n.set('plan', id);
+          return n;
+        },
+        { replace: true },
+      );
+    },
+    [setParams],
+  );
+
+  // El calendario abierto queda fijado en la URL: así, al enviarlo (deja de ser «el primero sin enviar») la pantalla no salta a otro.
+  useEffect(() => {
+    if (!planParam && activo) elegir(activo.id);
+  }, [planParam, activo, elegir]);
+
+  // Un enlace a un calendario que ya no existe se limpia solo.
+  useEffect(() => {
+    if (!planParam || !habilitado || planesQ.isLoading) return;
+    if (!planes.some((p) => p.id === planParam)) {
+      setParams(
+        (p) => {
+          const n = new URLSearchParams(p);
+          n.delete('plan');
+          return n;
+        },
+        { replace: true },
+      );
+    }
+  }, [planParam, habilitado, planesQ.isLoading, planes, setParams]);
+
+  const alternar = useCallback(
+    (id: string) => {
+      setEncendidos((actual) => {
+        const siguiente = actual.includes(id) ? actual.filter((x) => x !== id) : [...actual, id];
+        guardarCapas(yo?.id, siguiente);
+        return siguiente;
+      });
+    },
+    [yo?.id],
+  );
+
+  const conteo = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const a of actividades) m.set(a.plan_id, (m.get(a.plan_id) ?? 0) + 1);
+    return m;
+  }, [actividades]);
+  const visibles = useMemo(() => capasVisibles(planes, encendidos, activo?.id ?? null), [planes, encendidos, activo?.id]);
+  const items = useMemo(() => itemsDeCapas(planes, actividades, visibles), [planes, actividades, visibles]);
+  const actividadPorId = useMemo(() => new Map(actividades.map((a) => [a.id, a])), [actividades]);
+
+  if (okQ.isLoading || (habilitado && (planesQ.isLoading || itemsQ.isLoading))) {
+    return (
+      <div className="grid place-items-center py-24 text-ink-muted">
+        <Spinner className="h-6 w-6" />
+      </div>
+    );
+  }
+  if (!habilitado) {
+    return (
+      <EmptyState
+        icon={<CalendarClock className="h-5 w-5" />}
+        title="Preparación aún no está activa"
+        hint="Falta aplicar la migración 0011 (calendarios en preparación) en la base de datos. En cuanto se aplique, esta pestaña se enciende sola."
+      />
+    );
+  }
+
+  const ahora = new Date();
+  const periodoInicial = periodoDe(activo ? inicioDelPeriodo(activo.periodo) : new Date());
+  const delActivo = activo ? actividadesDe(actividades, activo.id) : [];
+  const resumen = resumenPlan(delActivo);
+  const editable = !!activo && puedeEditarPlan(activo);
+  const personas = activo ? perfiles.filter((p) => p.activo && p.rol_principal === activo.area).length : 0;
+  const actPlan = actModal ? planes.find((p) => p.id === actModal.planId) ?? null : null;
+
+  /** Para «+ Actividad» sin elegir día: hoy si cae en el mes del calendario; si no, su primer día. */
+  function diaPorDefecto(plan: CalPlan): Date {
+    const hoy = startOfDay(new Date());
+    return dentroDelMes(plan.periodo, hoy) ? hoy : inicioDelPeriodo(plan.periodo);
+  }
+
+  function mover(dir: -1 | 1) {
+    setAnchor((a) => new Date(a.getFullYear(), a.getMonth() + dir, 1));
+  }
+
+  function abrirItem(item: CalItem) {
+    const a = actividadPorId.get(item.refId);
+    if (!a) return;
+    // Pulsar una actividad de otro calendario superpuesto lo vuelve el calendario abierto.
+    if (a.plan_id !== activo?.id) elegir(a.plan_id);
+    setActModal({ planId: a.plan_id, actividad: a });
+  }
+
+  function nuevaEnDia(dia: Date) {
+    if (!activo || !puedeEditarPlan(activo)) return;
+    if (!dentroDelMes(activo.periodo, dia)) {
+      notify(`Este calendario es de ${fmtMonthYear(inicioDelPeriodo(activo.periodo))}: elige un día de ese mes.`, 'info');
+      return;
+    }
+    setActModal({ planId: activo.id, actividad: null, dia });
+  }
+
+  async function quitarProgramacion() {
+    if (!activo) return;
+    try {
+      await quitar.mutateAsync(activo.id);
+      notify('Programación quitada: el calendario volvió a «en espera».', 'success');
+    } catch {
+      /* el aviso de error ya lo muestra el hook */
+    }
+  }
+
+  async function eliminar() {
+    if (!activo) return;
+    try {
+      await borrar.mutateAsync(activo.id);
+      notify('Calendario eliminado.', 'success');
+      setConfirmar(null);
+    } catch {
+      setConfirmar(null);
+    }
+  }
+
+  async function retirarDelCalendario() {
+    if (!activo) return;
+    try {
+      const n = await retirar.mutateAsync(activo.id);
+      notify(`Retirado: se quitaron ${textoActividades(n)} del Calendario. El calendario volvió a «en espera».`, 'success');
+      setConfirmar(null);
+    } catch {
+      setConfirmar(null);
+    }
+  }
+
+  const borrarMensaje = activo
+    ? `Se borrará «${activo.nombre}»${resumen.total > 0 ? ` con ${textoActividades(resumen.total)}` : ''}.${activo.estado === 'PROGRAMADO' ? ' También se cancela su envío programado.' : ''} Aún no se envió a nadie.`
+    : '';
+
+  return (
+    <>
+      {planes.length === 0 ? (
+        <EmptyState
+          icon={<CalendarPlus className="h-5 w-5" />}
+          title="Arma el calendario de un área"
+          hint="Crea un calendario para Diseño, Redes, Marketing, RR. HH., Ventas o Sistemas, ponle las actividades del mes y déjalo en espera. Cuando quieras, lo envías (ya o con fecha) y el área lo recibe en su Calendario, con un aviso."
+          action={
+            <Button onClick={() => setPlanModal({ plan: null })}>
+              <CalendarPlus className="h-4 w-4" /> Crear el primer calendario
+            </Button>
+          }
+        />
+      ) : (
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-[300px_minmax(0,1fr)]">
+          <aside className="min-w-0">
+            <PlanesLista
+              planes={planes}
+              conteo={conteo}
+              activoId={activo?.id ?? null}
+              visibles={visibles}
+              ahora={ahora}
+              mostrarEnviados={mostrarEnviados}
+              onMostrarEnviados={setMostrarEnviados}
+              onElegir={elegir}
+              onAlternar={alternar}
+              onNuevo={() => setPlanModal({ plan: null })}
+            />
+          </aside>
+
+          <div className="min-w-0 space-y-4">
+            {activo && (
+              <PlanCabecera
+                plan={activo}
+                resumen={resumen}
+                personas={personas}
+                ahora={ahora}
+                ocupado={quitar.isPending}
+                onNuevaActividad={() => nuevaEnDia(diaPorDefecto(activo))}
+                onEnviar={() => setEnvio('ahora')}
+                onProgramar={() => setEnvio('programar')}
+                onQuitarProgramacion={() => void quitarProgramacion()}
+                onEditar={() => setPlanModal({ plan: activo })}
+                onEliminar={() => setConfirmar('borrar')}
+                onRetirar={() => setConfirmar('retirar')}
+                onVerEnCalendario={() => navigate(`/calendario?mes=${activo.periodo}`)}
+              />
+            )}
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button variant="secondary" size="sm" onClick={() => setAnchor(activo ? inicioDelPeriodo(activo.periodo) : startOfDay(new Date()))}>
+                {activo ? 'Mes del calendario' : 'Hoy'}
+              </Button>
+              <button onClick={() => mover(-1)} className="rounded-md border border-line-strong p-1.5 text-ink-secondary transition-colors hover:border-accent/45 hover:text-ink-primary" aria-label="Mes anterior">
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <button onClick={() => mover(1)} className="rounded-md border border-line-strong p-1.5 text-ink-secondary transition-colors hover:border-accent/45 hover:text-ink-primary" aria-label="Mes siguiente">
+                <ChevronRight className="h-4 w-4" />
+              </button>
+              <h3 className="ml-2 min-w-[150px] font-heading text-[17px] font-semibold text-ink-primary">{fmtMonthYear(anchor)}</h3>
+              {visibles.size > 1 && <span className="text-xs text-ink-muted">· viendo {visibles.size} calendarios superpuestos</span>}
+            </div>
+
+            <MonthView anchor={anchor} items={items} canCreate={editable} onCreate={nuevaEnDia} onOpen={abrirItem} onMore={setDiaAbierto} minWidth="min-w-[640px]" />
+          </div>
+        </div>
+      )}
+
+      <PlanFormModal
+        open={!!planModal}
+        onClose={() => setPlanModal(null)}
+        plan={planModal?.plan ?? null}
+        planes={planes}
+        periodoInicial={periodoInicial}
+        onGuardado={(p) => {
+          elegir(p.id);
+        }}
+      />
+
+      {actPlan && (
+        <ActividadModal open onClose={() => setActModal(null)} plan={actPlan} actividad={actModal?.actividad ?? null} dia={actModal?.dia} />
+      )}
+
+      {activo && envio && <EnvioModal open modo={envio} onClose={() => setEnvio(null)} plan={activo} actividades={resumen.total} personas={personas} />}
+
+      <ConfirmModal
+        open={confirmar === 'borrar'}
+        title="Eliminar el calendario"
+        message={borrarMensaje}
+        loading={borrar.isPending}
+        onConfirm={() => void eliminar()}
+        onClose={() => setConfirmar(null)}
+      />
+      <ConfirmModal
+        open={confirmar === 'retirar'}
+        title="Retirar del Calendario"
+        message={
+          activo
+            ? `Se quitarán ${textoActividades(resumen.total)} del Calendario de ${AREA_PLAN_LABEL[activo.area]} y se retirarán sus avisos. «${activo.nombre}» vuelve a «en espera» para corregirlo y volver a enviarlo.`
+            : ''
+        }
+        confirmLabel="Retirar"
+        loading={retirar.isPending}
+        onConfirm={() => void retirarDelCalendario()}
+        onClose={() => setConfirmar(null)}
+      />
+
+      {/* Todo lo de un día («+N más») */}
+      <Modal open={!!diaAbierto} onClose={() => setDiaAbierto(null)} title={diaAbierto ? fmtWeekdayLong(diaAbierto) : ''} size="md">
+        <ul className="space-y-1.5">
+          {diaAbierto &&
+            itemsOnDay(items, diaAbierto).map((it) => {
+              const plan = planes.find((p) => p.id === actividadPorId.get(it.refId)?.plan_id);
+              return (
+                <li key={it.key}>
+                  <button
+                    onClick={() => {
+                      setDiaAbierto(null);
+                      abrirItem(it);
+                    }}
+                    className={`flex w-full items-center gap-3 rounded-md border-l-[3px] bg-veil/[0.05] px-3 py-2.5 text-left transition-colors hover:bg-veil/[0.1] ${it.barra ?? ''}`}
+                  >
+                    <span className="num shrink-0 text-[11px] text-ink-muted">{fmtTime(it.inicio)}</span>
+                    <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium text-ink-primary">{it.titulo}</span>
+                    {plan && (
+                      <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-ink-muted">
+                        <span className={`h-2 w-2 rounded-full ${PLAN_COLOR_STYLE[plan.color % PLAN_COLOR_STYLE.length].dot}`} />
+                        {plan.nombre}
+                      </span>
+                    )}
+                  </button>
+                </li>
+              );
+            })}
+        </ul>
+      </Modal>
+    </>
+  );
+}

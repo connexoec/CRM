@@ -13,17 +13,19 @@ interface MonthViewProps {
   onCreate: (day: Date) => void;
   onOpen: (item: CalItem) => void;
   onMore: (day: Date) => void;
+  /** Ancho mínimo de la cuadrícula (una clase de Tailwind completa); más angosto cuando comparte la fila con una lista lateral. */
+  minWidth?: string;
 }
 
 /** Cuadrícula mensual (lunes a domingo, 6 semanas). */
-export function MonthView({ anchor, items, canCreate, onCreate, onOpen, onMore }: MonthViewProps) {
+export function MonthView({ anchor, items, canCreate, onCreate, onOpen, onMore, minWidth = 'min-w-[860px]' }: MonthViewProps) {
   const today = new Date();
   const days = monthGrid(anchor);
 
   return (
     <div className="glass-panel overflow-hidden rounded-lg">
       <div className="overflow-x-auto">
-        <div className="min-w-[860px]" role="grid" aria-label="Calendario mensual">
+        <div className={minWidth} role="grid" aria-label="Calendario mensual">
           <div className="grid grid-cols-7 border-b border-line-strong bg-surface-base/60" role="row">
             {DIAS.map((d) => (
               <div key={d} role="columnheader" className="eyebrow px-3 py-2.5">

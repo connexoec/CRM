@@ -1,6 +1,9 @@
 import { canDo } from '@/lib/permissions';
+import { fmtMonthYear } from '@/lib/format';
 import { ESTADO_TAREA_LABEL, ESTADO_TAREA_SISTEMAS_LABEL, MODULO_LABEL } from '@/lib/labels';
+import { AREA_PLAN_LABEL, inicioDelPeriodo, textoActividades } from '@/lib/planes';
 import type {
+  CalPlan,
   DatosNotificacion,
   EntidadNotificacion,
   ModulePermission,
@@ -177,6 +180,15 @@ export function avisosDeComentarioTarea(
   return out;
 }
 
+/**
+ * Espejo de la parte de avisos de `cal__enviar` (0011): al enviar un calendario desde «Preparación», cada cuenta ACTIVA cuyo rol
+ * principal sea el área recibe un aviso (nunca quien envía). `cantidad` = las actividades que se cargaron.
+ */
+export function avisosDePlan(plan: Pick<CalPlan, 'id' | 'nombre' | 'area' | 'periodo'>, cantidad: number, actor: string, perfiles: Profile[]): NuevoAviso[] {
+  const datos: DatosNotificacion = { titulo: recortar(plan.nombre, TITULO_AVISO_MAX), rol: plan.area, periodo: plan.periodo, cantidad };
+  return perfiles.filter((p) => p.activo && p.rol_principal === plan.area && p.id !== actor).map((p) => aviso(p.id, 'CALENDARIO_CARGADO', 'PLAN', plan.id, actor, datos));
+}
+
 /** Espejo de `task_mencionables`: las personas activas que ven ese requerimiento (sin contar a quien escribe). */
 export function mencionablesDeArea(area: TaskArea, yo: string, perfiles: Profile[], permisos: ModulePermission[]): Profile[] {
   return perfiles.filter((p) => p.activo && p.id !== yo && veArea(p, permisos, area));
@@ -249,6 +261,14 @@ export function textoAviso(n: Notificacion, perfiles: Profile[]): TextoAviso {
       return { titulo: `${actor} comentó ${cosa}`, detalle: titulo, extracto };
     case 'MENCION':
       return { titulo: `${actor} te mencionó`, detalle: titulo, extracto };
+    case 'CALENDARIO_CARGADO': {
+      const mes = d.periodo ? fmtMonthYear(inicioDelPeriodo(d.periodo)) : '';
+      const cuantas = typeof d.cantidad === 'number' ? textoActividades(d.cantidad) : '';
+      return {
+        titulo: `Se ha cargado un calendario${d.rol ? ` en ${AREA_PLAN_LABEL[d.rol]}` : ''}`,
+        detalle: [titulo, mes, cuantas].filter(Boolean).join(' · '),
+      };
+    }
   }
 }
 
@@ -257,6 +277,8 @@ export function textoAviso(n: Notificacion, perfiles: Profile[]): TextoAviso {
  * tablero; quien la pidió y no tiene permiso en ese módulo la ve en «Mi espacio → Solicitudes».
  */
 export function enlaceAviso(n: Pick<Notificacion, 'entidad_tipo' | 'entidad_id' | 'datos'>, opciones: { veSistemas?: boolean } = {}): string {
+  // Un calendario enviado: quien lo recibe no ve el calendario (es de Dirección), ve sus actividades en el Calendario de ese mes.
+  if (n.entidad_tipo === 'PLAN') return n.datos.periodo ? `/calendario?mes=${n.datos.periodo}` : '/calendario';
   if (n.entidad_tipo === 'MI_TAREA') return `/mi-espacio?tarea=${n.entidad_id}`;
   if (n.datos.area === 'SISTEMAS') {
     return opciones.veSistemas === false ? `/mi-espacio?tab=solicitudes&solicitud=${n.entidad_id}` : `/sistemas?tab=tareas&tarea=${n.entidad_id}`;

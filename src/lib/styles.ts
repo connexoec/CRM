@@ -52,8 +52,24 @@ export const TIPO_EVENTO_STYLE: Record<TipoEvento, { dot: string; chip: string; 
   CAMPANA: { dot: 'bg-violet', chip: 'border-violet/30 bg-violet/10 text-violet', bar: 'border-l-violet' },
   CAPACITACION: { dot: 'bg-success', chip: 'border-success/30 bg-success/10 text-success', bar: 'border-l-success' },
   SISTEMAS: { dot: 'bg-warning', chip: 'border-warning/30 bg-warning/10 text-warning', bar: 'border-l-warning' },
+  MARKETING: { dot: 'bg-rose', chip: 'border-rose/30 bg-rose/10 text-rose', bar: 'border-l-rose' },
+  RRHH: { dot: 'bg-teal', chip: 'border-teal/30 bg-teal/10 text-teal', bar: 'border-l-teal' },
+  VENTAS: { dot: 'bg-lime', chip: 'border-lime/30 bg-lime/10 text-lime', bar: 'border-l-lime' },
   GENERAL: { dot: 'bg-ink-muted', chip: 'border-line-strong bg-veil/[0.06] text-ink-secondary', bar: 'border-l-ink-muted' },
 };
+
+/**
+ * Color de capa de cada calendario en preparación (índice 0–5 = `CalPlan.color`). Dentro de un área cada calendario tiene el suyo
+ * para poder superponerlos; el nombre y el estado siempre van en texto, nunca solo el color.
+ */
+export const PLAN_COLOR_STYLE: { dot: string; bar: string; chip: string }[] = [
+  { dot: 'bg-accent', bar: 'border-l-accent', chip: 'border-accent/30 bg-accent/10 text-accent-text' },
+  { dot: 'bg-info', bar: 'border-l-info', chip: 'border-info/30 bg-info/10 text-info' },
+  { dot: 'bg-violet', bar: 'border-l-violet', chip: 'border-violet/30 bg-violet/10 text-violet' },
+  { dot: 'bg-success', bar: 'border-l-success', chip: 'border-success/30 bg-success/10 text-success' },
+  { dot: 'bg-warning', bar: 'border-l-warning', chip: 'border-warning/30 bg-warning/10 text-warning' },
+  { dot: 'bg-rose', bar: 'border-l-rose', chip: 'border-rose/30 bg-rose/10 text-rose' },
+];
 
 export const ESTADO_CAMPANA_BADGE: Record<CampanaEstado, BadgeVariant> = {
   BORRADOR: 'default',

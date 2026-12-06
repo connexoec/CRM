@@ -199,7 +199,8 @@ export interface NuevaSolicitud {
 
 // ── Calendario ──────────────────────────────────────────────────────────────
 
-export const TIPOS_EVENTO = ['DISENO', 'REDES', 'CAMPANA', 'CAPACITACION', 'SISTEMAS', 'GENERAL'] as const;
+/** Capas del Calendario. MARKETING, RRHH y VENTAS llegan con la migración 0011 (las usan los calendarios en preparación). */
+export const TIPOS_EVENTO = ['DISENO', 'REDES', 'CAMPANA', 'CAPACITACION', 'SISTEMAS', 'MARKETING', 'RRHH', 'VENTAS', 'GENERAL'] as const;
 export type TipoEvento = (typeof TIPOS_EVENTO)[number];
 
 export const VISIBILIDADES = ['GLOBAL', 'AREA', 'PRIVADO'] as const;
@@ -217,6 +218,8 @@ export interface CalendarEvent {
   creado_por: string;
   visibilidad: Visibilidad;
   creado_en: string;
+  /** De qué calendario en preparación salió (0011). Solo lo escribe el servidor al enviar; nulo en los eventos hechos a mano. */
+  plan_id?: string | null;
 }
 
 export interface CalendarEventAccess {
@@ -1209,11 +1212,15 @@ export const TIPOS_NOTIFICACION = [
   'REQ_ESTADO',
   'REQ_COMENTARIO',
   'MENCION',
+  'CALENDARIO_CARGADO',
 ] as const;
 export type TipoNotificacion = (typeof TIPOS_NOTIFICACION)[number];
 
-/** A qué apunta `entidad_id`: una tarea de «Mi espacio» (`user_tasks`) o un requerimiento de área (`tasks`). */
-export type EntidadNotificacion = 'MI_TAREA' | 'TAREA';
+/**
+ * A qué apunta `entidad_id`: una tarea de «Mi espacio» (`user_tasks`), un requerimiento de área (`tasks`) o un calendario
+ * enviado desde «Preparación» (`cal_planes`, 0011; quien recibe el aviso no ve el calendario, solo sus eventos).
+ */
+export type EntidadNotificacion = 'MI_TAREA' | 'TAREA' | 'PLAN';
 
 /** Lo justo para pintar el aviso. Los textos en español los arma el cliente (`lib/notificaciones.ts`). */
 export interface DatosNotificacion {
@@ -1222,6 +1229,10 @@ export interface DatosNotificacion {
   estado?: TaskEstado;
   /** Principio del comentario. */
   fragmento?: string;
+  /** CALENDARIO_CARGADO: el área que recibió el calendario (es un rol), el mes (YYYY-MM) y cuántas actividades se cargaron. */
+  rol?: AreaPlan;
+  periodo?: string;
+  cantidad?: number;
 }
 
 /** Un aviso para UNA persona. Solo lo ve su destinataria o destinatario; nace de los triggers, no del cliente. */
@@ -1237,4 +1248,75 @@ export interface Notificacion {
   creado_en: string;
   /** Nulo = sin leer. La hora la pone el servidor. */
   leido_en: string | null;
+}
+
+// ── Calendarios en preparación (migración 0011; «Mi espacio → Preparación», solo Dirección General) ─────────
+
+/** Las áreas a las que se puede enviar un calendario. Coinciden con el rol que verá los eventos y con la capa del Calendario. */
+export const AREAS_PLAN = ['DISENO', 'REDES', 'MARKETING', 'RRHH', 'VENTAS', 'SISTEMAS'] as const;
+export type AreaPlan = (typeof AREAS_PLAN)[number];
+
+export const ESTADOS_PLAN = ['EN_ESPERA', 'PROGRAMADO', 'ENVIADO'] as const;
+export type EstadoPlan = (typeof ESTADOS_PLAN)[number];
+
+/** Cuántos colores de capa hay (índices 0 a 5): los usa la pantalla para distinguir calendarios de una misma área. */
+export const COLORES_PLAN = 6;
+
+/** Un calendario del mes de un área, armado en privado hasta que se envía. */
+export interface CalPlan {
+  id: string;
+  nombre: string;
+  descripcion: string | null;
+  /** Fija desde la creación. */
+  area: AreaPlan;
+  /** Mes que se arma (YYYY-MM), fijo desde la creación. */
+  periodo: string;
+  color: number;
+  estado: EstadoPlan;
+  /** Cuándo saldrá solo (PROGRAMADO) o cuándo estaba programado (ENVIADO desde un envío programado). */
+  programado_para: string | null;
+  enviado_en: string | null;
+  enviado_por: string | null;
+  /** Por qué falló el último envío programado, si falló. */
+  error_envio: string | null;
+  creado_por: string;
+  creado_en: string;
+  actualizado_en: string;
+}
+
+/** Una actividad del calendario (al enviar se vuelve un evento del Calendario general). */
+export interface CalPlanItem {
+  id: string;
+  plan_id: string;
+  titulo: string;
+  descripcion: string | null;
+  fecha_inicio: string;
+  fecha_fin: string;
+  creado_en: string;
+}
+
+export interface NewCalPlan {
+  nombre: string;
+  descripcion?: string | null;
+  area: AreaPlan;
+  periodo: string;
+  color: number;
+}
+
+export type CalPlanPatch = Partial<Pick<CalPlan, 'nombre' | 'descripcion' | 'color'>>;
+
+export interface NewCalPlanItem {
+  plan_id: string;
+  titulo: string;
+  descripcion?: string | null;
+  fecha_inicio: string;
+  fecha_fin: string;
+}
+
+export type CalPlanItemPatch = Partial<Pick<CalPlanItem, 'titulo' | 'descripcion' | 'fecha_inicio' | 'fecha_fin'>>;
+
+/** Lo que devuelve un envío: cuántos eventos se cargaron y a cuántas personas se avisó. */
+export interface EnvioPlan {
+  eventos: number;
+  avisados: number;
 }

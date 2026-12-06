@@ -39,6 +39,10 @@ html[data-theme='dark'] {
   --c-danger: 248 113 113;
   --c-info: 96 165 250;
   --c-violet: 167 139 250;
+  /* Capas del Calendario de Marketing, RR. HH. y Ventas (0011) */
+  --c-rose: 244 114 182;
+  --c-teal: 45 212 191;
+  --c-lime: 163 230 53;
 
   /* Gráficos — un color por canal de pauta (validados: separación CVD y contraste, ver CLAUDE.md) */
   --viz-meta: 51 140 237;
@@ -109,6 +113,9 @@ html[data-theme='light'] {
   --c-danger: 220 38 38;
   --c-info: 37 99 235;
   --c-violet: 124 58 237;
+  --c-rose: 219 39 119;
+  --c-teal: 13 148 136;
+  --c-lime: 77 124 15;
 
   --viz-meta: 37 125 224;
   --viz-google: 244 114 48;

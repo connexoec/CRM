@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ClipboardPlus, Headset, ListTodo, NotebookPen, Plus, Users } from 'lucide-react';
+import { CalendarRange, ClipboardPlus, Headset, ListTodo, NotebookPen, Plus, Users } from 'lucide-react';
 import { Button, Spinner, Tabs } from '@/components/ui';
 import { EmptyState, PageHeader } from '@/components/layout/PageHeader';
 import { EquipoTab } from '@/features/miEspacio/EquipoTab';
 import { NotaDrawer } from '@/features/miEspacio/NotaDrawer';
 import { NotasTab } from '@/features/miEspacio/NotasTab';
+import { PreparacionTab } from '@/features/preparacion/PreparacionTab';
 import { SolicitudDrawer } from '@/features/miEspacio/SolicitudDrawer';
 import { SolicitudFormModal } from '@/features/miEspacio/SolicitudFormModal';
 import { SolicitudesTab } from '@/features/miEspacio/SolicitudesTab';
@@ -14,11 +15,12 @@ import { TareaFormModal } from '@/features/miEspacio/TareaFormModal';
 import { TareasTab } from '@/features/miEspacio/TareasTab';
 import { useAuth } from '@/hooks/useAuth';
 import { useProfiles, useSolicitudesDisponibles, useTasks } from '@/hooks/useHub';
+import { usePlanes } from '@/hooks/usePlanes';
 import { useCreateMiNota, useMiEspacio, useMisNotas } from '@/hooks/useMiEspacio';
 import { esAsignada, estaAbierta, estaVencida, misTareas } from '@/lib/miEspacio';
 import { esSolicitud, estadoSolicitud, misSolicitudes } from '@/lib/solicitudes';
 
-type Tab = 'tareas' | 'notas' | 'solicitudes' | 'equipo';
+type Tab = 'tareas' | 'notas' | 'solicitudes' | 'preparacion' | 'equipo';
 /** Qué se abre en el cajón lateral: solo uno a la vez, y se puede enlazar (`?tab=tareas&tarea=<id>`). */
 type Foco = 'tarea' | 'nota' | 'solicitud';
 
@@ -40,7 +42,15 @@ export default function MiEspacio() {
   const notas = useMemo(() => notasQ.data ?? [], [notasQ.data]);
   const solicitudes = useMemo(() => misSolicitudes(tareasSistemas.data ?? [], yo).filter(esSolicitud), [tareasSistemas.data, yo]);
   const solicitudesAbiertas = solicitudes.filter((t) => estadoSolicitud(t).abierta).length;
-  const tabs: Tab[] = [...(['tareas', 'notas'] as Tab[]), ...(solicitudesOk ? (['solicitudes'] as Tab[]) : []), ...(isCeo ? (['equipo'] as Tab[]) : [])];
+  // «Preparación» (migración 0011): el taller de calendarios por área; solo Dirección General. Se muestra aunque falte la migración
+  // (la propia pestaña explica qué falta). El número = calendarios que aún no se han enviado.
+  const planesQ = usePlanes(isCeo);
+  const sinEnviar = (planesQ.data ?? []).filter((p) => p.estado !== 'ENVIADO').length;
+  const tabs: Tab[] = [
+    ...(['tareas', 'notas'] as Tab[]),
+    ...(solicitudesOk ? (['solicitudes'] as Tab[]) : []),
+    ...(isCeo ? (['preparacion', 'equipo'] as Tab[]) : []),
+  ];
   const tabParam = params.get('tab') as Tab | null;
   const tab: Tab = tabParam && tabs.includes(tabParam) ? tabParam : 'tareas';
   const tareaId = params.get('tarea');
@@ -58,6 +68,7 @@ export default function MiEspacio() {
           if (cambios.tab !== undefined) {
             if (cambios.tab === 'tareas') n.delete('tab');
             else n.set('tab', cambios.tab);
+            if (cambios.tab !== 'preparacion') n.delete('plan');
           }
           if (cambios.foco !== undefined) {
             n.delete('tarea');
@@ -148,6 +159,7 @@ export default function MiEspacio() {
               { value: 'tareas', label: 'Mis tareas', icon: <ListTodo className="h-3.5 w-3.5" />, count: abiertas > 0 ? abiertas : undefined },
               { value: 'notas', label: 'Mis notas', icon: <NotebookPen className="h-3.5 w-3.5" />, count: notas.length > 0 ? notas.length : undefined },
               ...(solicitudesOk ? [{ value: 'solicitudes' as const, label: 'Solicitudes', icon: <Headset className="h-3.5 w-3.5" />, count: solicitudesAbiertas > 0 ? solicitudesAbiertas : undefined }] : []),
+              ...(isCeo ? [{ value: 'preparacion' as const, label: 'Preparación', icon: <CalendarRange className="h-3.5 w-3.5" />, count: sinEnviar > 0 ? sinEnviar : undefined }] : []),
               ...(isCeo ? [{ value: 'equipo' as const, label: 'Equipo', icon: <Users className="h-3.5 w-3.5" />, count: vencidasEquipo > 0 ? vencidasEquipo : undefined }] : []),
             ]}
           />
@@ -169,6 +181,7 @@ export default function MiEspacio() {
             ) : (
               <SolicitudesTab solicitudes={solicitudes} perfiles={perfiles} onAbrir={(id) => ir({ foco: { tipo: 'solicitud', id } })} onNueva={() => setPidiendo(true)} />
             ))}
+          {tab === 'preparacion' && isCeo && <PreparacionTab perfiles={perfiles} yo={profile} />}
           {tab === 'equipo' && isCeo && (
             <EquipoTab tareas={tareas} perfiles={perfiles} yo={profile} onAbrir={(id) => ir({ foco: { tipo: 'tarea', id } })} onAsignar={(personaId) => setFormulario({ modo: 'asignar', personaId })} />
           )}

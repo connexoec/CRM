@@ -22,6 +22,27 @@ import {
   validarSalida,
 } from '@/lib/rrhh';
 import { aplicarCambioIdea, nuevaIdea, ordenarIdeas, validarIdea } from '@/lib/ideas';
+import {
+  ACTIVIDADES_POR_PLAN_MAX,
+  aplicarCambioActividad,
+  aplicarCambioPlan,
+  crearActividad,
+  crearPlan,
+  eventosDelPlan,
+  marcarEnviado,
+  marcarFalloEnvio,
+  marcarRetirado,
+  MENSAJE_ACTIVIDADES_SOLO_EN_ESPERA,
+  MENSAJE_PLAN_ENVIADO_NO_SE_BORRA,
+  motivoNoEnviable,
+  programarPlan as calcularProgramacion,
+  puedeBorrarPlan,
+  puedeEditarPlan,
+  quitarProgramacion,
+  validarActividad,
+  validarPlan,
+  vencidos,
+} from '@/lib/planes';
 import { esMiSolicitud, SOLICITUDES_MAX_24H, superaLimite, tareaDeSolicitud, validarSolicitud } from '@/lib/solicitudes';
 import { aplicarCambioLead, claveCliente, crearLead, elegirVendedor, validarCliente, type ContextoLead, type EventoNuevo } from '@/lib/crm';
 import { aplicarSync, type EstadoCrm } from '@/lib/crmSync';
@@ -34,12 +55,14 @@ import { avanzarDemo, ensureJornadas } from './seedJornadas';
 import { ensureMiEspacio } from './seedMiEspacio';
 import { ensureNotificaciones } from './seedNotificaciones';
 import { ensureMejorasRol } from './seedMejorasRol';
+import { ensurePlanes } from './seedPlanes';
 import { aplicarCambioTarea, COMENTARIO_MAX, crearTarea, marcarVista, NOTA_MAX, NOTA_TITULO_MAX, puedeComentar, puedeEliminarTarea, puedeVerTarea } from '@/lib/miEspacio';
 import {
   aplicarAvisos,
   avisosDeComentarioMiTarea,
   avisosDeComentarioTarea,
   avisosDeMiTarea,
+  avisosDePlan,
   avisosDeTarea,
   avisosSinEntidad,
   mencionablesDeArea,
@@ -52,6 +75,7 @@ import { CONCEPTOS_PAGO, MODOS_DISTRIBUCION, MODOS_PUENTE } from '@/types/domain
 import type {
   Accion,
   CalendarEvent,
+  CalPlan,
   Campaign,
   Candidate,
   CandidateEvent,
@@ -59,6 +83,7 @@ import type {
   ChecklistItem,
   Cliente,
   ConceptoPago,
+  EnvioPlan,
   IngestSource,
   Lead,
   LeadEvent,
@@ -102,7 +127,7 @@ function load(): DemoDB {
       if (parsed.version === DEMO_VERSION) {
         cache = parsed;
         // Una base guardada antes de existir Sistemas recibe esa área sin reiniciar el resto de la demo.
-        const nuevo = [ensureSistemas(cache), ensureJornadas(cache), ensureMiEspacio(cache), ensureNotificaciones(cache), ensureMejorasRol(cache)];
+        const nuevo = [ensureSistemas(cache), ensureJornadas(cache), ensureMiEspacio(cache), ensureNotificaciones(cache), ensureMejorasRol(cache), ensurePlanes(cache)];
         if (nuevo.some(Boolean)) persist();
         return cache;
       }
@@ -199,6 +224,56 @@ function notificar(db: DemoDB, nuevos: NuevoAviso[], retirar?: { entidad: string
   if (retirar) db.notificaciones = retirarAvisos(db.notificaciones, retirar.entidad, retirar.salvo);
   db.notificaciones = aplicarAvisos(db.notificaciones, nuevos, db.profiles, new Date(), uid);
   if (db.notificaciones !== antes) emitNotificaciones();
+}
+
+// ── Calendarios en preparación (migración 0011): apoyos ─────────────────────
+
+/**
+ * Lo que en Postgres hace `cal__enviar`: un evento por actividad (visible solo para el área, en solo lectura), el aviso a cada persona
+ * activa del área y el calendario pasa a ENVIADO. No guarda ni emite: quien llama persiste. Las reglas están en `lib/planes.ts`.
+ */
+function enviarPlanDemo(db: DemoDB, plan: CalPlan, actor: string): EnvioPlan {
+  const actividades = (db.planItems ?? []).filter((i) => i.plan_id === plan.id);
+  const imp = motivoNoEnviable(plan, actividades.length);
+  if (imp) throw new HubError(imp);
+  const ahora = nowIso();
+  const { eventos, acceso } = eventosDelPlan(plan, actividades, actor, ahora, uid);
+  db.events.push(...eventos);
+  db.access.push(...acceso);
+  const avisos = avisosDePlan(plan, eventos.length, actor, db.profiles);
+  notificar(db, avisos);
+  Object.assign(plan, marcarEnviado(plan, actor, ahora));
+  return { eventos: eventos.length, avisados: avisos.length };
+}
+
+/**
+ * El «cron» de la demo (en Postgres: `plan_enviar_vencidos`, cada 5 minutos): envía los calendarios programados cuya hora ya llegó.
+ * Si uno falla, vuelve a «en espera» con el motivo y los demás siguen. Se llama al leer calendarios, eventos y avisos.
+ */
+function procesarPlanesVencidos(db: DemoDB) {
+  const listos = vencidos(db.planes ?? [], new Date());
+  if (listos.length === 0) return;
+  for (const plan of listos) {
+    try {
+      enviarPlanDemo(db, plan, plan.creado_por);
+    } catch (e) {
+      Object.assign(plan, marcarFalloEnvio(plan, e instanceof Error ? e.message : 'No se pudo enviar.', nowIso()));
+    }
+  }
+  persist();
+}
+
+/** Todo lo de «Preparación» es de Dirección General (en Postgres: las políticas con `is_ceo()`). */
+function soloCeo(mensaje = 'Solo Dirección General arma y envía calendarios.'): Profile {
+  const p = me();
+  if (!isCeo(p)) throw new HubError(mensaje);
+  return p;
+}
+
+function planDe(db: DemoDB, id: string): CalPlan {
+  const plan = db.planes?.find((x) => x.id === id);
+  if (!plan) throw new HubError('Ese calendario ya no existe.');
+  return plan;
 }
 
 /**
@@ -633,6 +708,7 @@ export const demoRepo: Repo = {
   async listEvents() {
     const p = me();
     const db = load();
+    procesarPlanesVencidos(db);
     return db.events.filter((e) => canSeeEvent(p, e, db.access)).map((e) => ({ ...e }));
   },
   async listEventAccess() {
@@ -687,6 +763,133 @@ export const demoRepo: Repo = {
     db.events = db.events.filter((x) => x.id !== id);
     db.access = db.access.filter((a) => a.event_id !== id);
     persist();
+  },
+
+  // ── Calendarios en preparación (migración 0011) ───────────────────────────
+  async planesDisponible() {
+    return true;
+  },
+  async listPlanes() {
+    const p = me();
+    const db = load();
+    procesarPlanesVencidos(db);
+    if (!isCeo(p)) return []; // RLS: solo Dirección General los ve
+    return (db.planes ?? []).map((x) => ({ ...x }));
+  },
+  async listPlanItems() {
+    const p = me();
+    if (!isCeo(p)) return [];
+    return (load().planItems ?? []).map((x) => ({ ...x }));
+  },
+  async createPlan(input) {
+    const p = soloCeo();
+    const db = load();
+    const err = validarPlan(input);
+    if (err) throw new HubError(err);
+    const plan = crearPlan(input, p.id, uid(), nowIso());
+    (db.planes ??= []).push(plan);
+    persist();
+    return { ...plan };
+  },
+  async updatePlan(id, patch) {
+    soloCeo();
+    const db = load();
+    const plan = planDe(db, id);
+    const r = aplicarCambioPlan(plan, patch, nowIso());
+    if (!r.ok) throw new HubError(r.error);
+    Object.assign(plan, r.valor);
+    persist();
+    return { ...plan };
+  },
+  async deletePlan(id) {
+    soloCeo();
+    const db = load();
+    const plan = db.planes?.find((x) => x.id === id);
+    if (!plan) return;
+    if (!puedeBorrarPlan(plan)) throw new HubError(MENSAJE_PLAN_ENVIADO_NO_SE_BORRA);
+    db.planes = (db.planes ?? []).filter((x) => x.id !== id);
+    db.planItems = (db.planItems ?? []).filter((i) => i.plan_id !== id); // ON DELETE CASCADE
+    db.notificaciones = avisosSinEntidad(db.notificaciones, id); // trigger trg_cal_planes_notif_del
+    persist();
+  },
+  async createPlanItem(input) {
+    soloCeo();
+    const db = load();
+    const plan = planDe(db, input.plan_id);
+    if (!puedeEditarPlan(plan)) throw new HubError(MENSAJE_ACTIVIDADES_SOLO_EN_ESPERA);
+    const err = validarActividad(input);
+    if (err) throw new HubError(err);
+    if ((db.planItems ?? []).filter((i) => i.plan_id === plan.id).length >= ACTIVIDADES_POR_PLAN_MAX) {
+      throw new HubError(`Un calendario admite hasta ${ACTIVIDADES_POR_PLAN_MAX} actividades.`);
+    }
+    const item = crearActividad(input, uid(), nowIso());
+    (db.planItems ??= []).push(item);
+    persist();
+    return { ...item };
+  },
+  async updatePlanItem(id, patch) {
+    soloCeo();
+    const db = load();
+    const item = db.planItems?.find((x) => x.id === id);
+    if (!item) throw new HubError('Esa actividad ya no existe.');
+    if (!puedeEditarPlan(planDe(db, item.plan_id))) throw new HubError(MENSAJE_ACTIVIDADES_SOLO_EN_ESPERA);
+    const r = aplicarCambioActividad(item, patch);
+    if (!r.ok) throw new HubError(r.error);
+    Object.assign(item, r.valor);
+    persist();
+    return { ...item };
+  },
+  async deletePlanItem(id) {
+    soloCeo();
+    const db = load();
+    const item = db.planItems?.find((x) => x.id === id);
+    if (!item) return;
+    if (!puedeEditarPlan(planDe(db, item.plan_id))) throw new HubError(MENSAJE_ACTIVIDADES_SOLO_EN_ESPERA);
+    db.planItems = (db.planItems ?? []).filter((x) => x.id !== id);
+    persist();
+  },
+  async enviarPlan(id) {
+    const p = soloCeo('Solo Dirección General envía calendarios.');
+    const db = load();
+    const r = enviarPlanDemo(db, planDe(db, id), p.id);
+    persist();
+    return r;
+  },
+  async programarPlan(id, cuando) {
+    soloCeo('Solo Dirección General programa envíos.');
+    const db = load();
+    const plan = planDe(db, id);
+    const n = (db.planItems ?? []).filter((i) => i.plan_id === id).length;
+    const r = calcularProgramacion(plan, cuando, n, new Date(), nowIso());
+    if (!r.ok) throw new HubError(r.error);
+    Object.assign(plan, r.valor);
+    persist();
+    return { ...plan };
+  },
+  async quitarProgramacionPlan(id) {
+    soloCeo('Solo Dirección General cambia envíos.');
+    const db = load();
+    const plan = planDe(db, id);
+    const r = quitarProgramacion(plan, nowIso());
+    if (!r.ok) throw new HubError(r.error);
+    Object.assign(plan, r.valor);
+    persist();
+    return { ...plan };
+  },
+  async retirarPlan(id) {
+    soloCeo('Solo Dirección General retira calendarios.');
+    const db = load();
+    const plan = planDe(db, id);
+    const r = marcarRetirado(plan, nowIso());
+    if (!r.ok) throw new HubError(r.error);
+    const ids = new Set(db.events.filter((e) => e.plan_id === id).map((e) => e.id));
+    db.events = db.events.filter((e) => !ids.has(e.id));
+    db.access = db.access.filter((a) => !ids.has(a.event_id));
+    db.notificaciones = avisosSinEntidad(db.notificaciones, id);
+    Object.assign(plan, r.valor);
+    persist();
+    emitNotificaciones();
+    return ids.size;
   },
 
   // ── Marketing (Fase 2) ────────────────────────────────────────────────────
@@ -1985,7 +2188,9 @@ export const demoRepo: Repo = {
   },
   async listNotificaciones() {
     const p = me();
-    return load()
+    const db = load();
+    procesarPlanesVencidos(db);
+    return db
       .notificaciones.filter((n) => n.user_id === p.id)
       .sort((a, b) => b.creado_en.localeCompare(a.creado_en))
       .slice(0, 100)

@@ -116,6 +116,9 @@ export const TIPO_EVENTO_LABEL: Record<TipoEvento, string> = {
   CAMPANA: 'Campañas',
   CAPACITACION: 'Capacitación',
   SISTEMAS: 'Sistemas',
+  MARKETING: 'Marketing',
+  RRHH: 'RR. HH.',
+  VENTAS: 'Ventas',
   GENERAL: 'General',
 };
 

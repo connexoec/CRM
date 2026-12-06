@@ -7,6 +7,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useCampaigns, useEventAccess, useEvents, usePosts, useSysApps, useTasks } from '@/hooks/useHub';
 import { addDays, fmtDay, fmtMonthYear, fmtWeekdayLong, startOfDay, startOfWeek } from '@/lib/format';
 import { TIPO_EVENTO_LABEL } from '@/lib/labels';
+import { inicioDelPeriodo, RE_PERIODO } from '@/lib/planes';
 import { TIPO_EVENTO_STYLE } from '@/lib/styles';
 import { TIPOS_EVENTO } from '@/types/domain';
 import type { CalendarEvent, TipoEvento } from '@/types/domain';
@@ -72,6 +73,14 @@ export default function Calendario() {
     }
     setParams({}, { replace: true });
   }, [eventoId, events.isLoading, eventById, setParams]);
+
+  // Enlace profundo del aviso «Se ha cargado un calendario»: ?mes=YYYY-MM lleva a ese mes. Un valor raro se ignora y se limpia.
+  const mesParam = params.get('mes');
+  useEffect(() => {
+    if (!mesParam) return;
+    if (RE_PERIODO.test(mesParam)) setAnchor(inicioDelPeriodo(mesParam));
+    setParams({}, { replace: true });
+  }, [mesParam, setParams]);
 
   function abrir(item: CalItem) {
     if (item.origen === 'evento') {

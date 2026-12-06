@@ -1,0 +1,329 @@
+/**
+ * Calendarios en preparación («Mi espacio → Preparación», solo Dirección General). Lógica pura: las mismas reglas que
+ * `supabase/migrations/0011_hub_calendarios_preparacion.sql` (triggers `trg_cal_planes_guard` y `trg_cal_plan_items_guard`
+ * y las funciones `plan_enviar`, `plan_programar`, `plan_quitar_programacion`, `plan_retirar`, `plan_enviar_vencidos`), para
+ * pintar la pantalla y emular la base en modo demo. Si cambias una regla, cámbiala en los tres sitios (SQL, aquí y `demoRepo.ts`).
+ *
+ * Un calendario es del mes (`periodo`) de UN área (`area`), ambos fijos desde la creación. Estados:
+ *   EN_ESPERA ─programar→ PROGRAMADO ─(llega la fecha)→ ENVIADO        EN_ESPERA ─enviar→ ENVIADO
+ *   PROGRAMADO ─quitar programación→ EN_ESPERA                          ENVIADO ─retirar→ EN_ESPERA
+ * Solo EN_ESPERA se edita. Uno ENVIADO no se borra (primero se retira). Enviar exige al menos una actividad.
+ *
+ * Al enviar, cada actividad se vuelve un evento del Calendario general: visibilidad AREA, capa del área y una fila de acceso
+ * con el rol del área en solo lectura. El mes (`periodo`) es solo la ventana de edición de la pantalla: la base no limita fechas.
+ */
+import { AREAS_PLAN, COLORES_PLAN } from '@/types/domain';
+import type {
+  AreaPlan,
+  CalendarEvent,
+  CalendarEventAccess,
+  CalPlan,
+  CalPlanItem,
+  CalPlanItemPatch,
+  CalPlanPatch,
+  EstadoPlan,
+  NewCalPlan,
+  NewCalPlanItem,
+  TipoEvento,
+} from '@/types/domain';
+
+export const PLAN_NOMBRE_MAX = 80;
+export const PLAN_DESCRIPCION_MAX = 500;
+export const ACTIVIDAD_TITULO_MAX = 160;
+export const ACTIVIDAD_DESCRIPCION_MAX = 2000;
+/** Una actividad puede durar hasta 31 días (un tramo largo, no un evento permanente). */
+export const ACTIVIDAD_DURACION_MAX_MS = 31 * 86_400_000;
+export const ACTIVIDADES_POR_PLAN_MAX = 300;
+export const PROGRAMAR_MAX_DIAS = 400;
+
+const DIA = 86_400_000;
+
+export const AREA_PLAN_LABEL: Record<AreaPlan, string> = {
+  DISENO: 'Diseño',
+  REDES: 'Redes',
+  MARKETING: 'Marketing',
+  RRHH: 'RR. HH.',
+  VENTAS: 'Ventas',
+  SISTEMAS: 'Sistemas',
+};
+
+export const ESTADO_PLAN_LABEL: Record<EstadoPlan | 'ATRASADO', string> = {
+  EN_ESPERA: 'En espera',
+  PROGRAMADO: 'Programado',
+  ATRASADO: 'Envío atrasado',
+  ENVIADO: 'Enviado',
+};
+
+/** La capa del Calendario donde caen los eventos de cada área: los códigos coinciden con los del área. */
+export const TIPO_EVENTO_DE_AREA: Record<AreaPlan, TipoEvento> = {
+  DISENO: 'DISENO',
+  REDES: 'REDES',
+  MARKETING: 'MARKETING',
+  RRHH: 'RRHH',
+  VENTAS: 'VENTAS',
+  SISTEMAS: 'SISTEMAS',
+};
+
+/** Texto opcional: en blanco = nulo (como los triggers de Postgres). */
+const limpio = (v: string | null | undefined) => (v?.trim() ? v.trim() : null);
+
+export const textoActividades = (n: number) => `${n} ${n === 1 ? 'actividad' : 'actividades'}`;
+
+// ── El mes del calendario ───────────────────────────────────────────────────
+
+export const RE_PERIODO = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+/** `YYYY-MM` del día `d` (hora local). */
+export function periodoDe(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+/** Primer día del mes (hora local, medianoche). */
+export function inicioDelPeriodo(periodo: string): Date {
+  const [y, m] = periodo.split('-').map(Number);
+  return new Date(y, (m || 1) - 1, 1);
+}
+
+/** El mes `n` meses después (o antes, si es negativo). */
+export function sumarPeriodos(periodo: string, n: number): string {
+  const i = inicioDelPeriodo(periodo);
+  return periodoDe(new Date(i.getFullYear(), i.getMonth() + n, 1));
+}
+
+/** ¿La fecha cae dentro del mes del calendario? Solo lo usa la pantalla (la base no lo exige). */
+export const dentroDelMes = (periodo: string, iso: string | Date): boolean => periodoDe(new Date(iso)) === periodo;
+
+// ── Validación (espejo de los CHECK y del guard) ────────────────────────────
+
+export function validarPlan(i: { nombre?: string; descripcion?: string | null; area?: string; periodo?: string; color?: number }): string | null {
+  const n = (i.nombre ?? '').trim();
+  if (!n) return 'Ponle un nombre al calendario.';
+  if (n.length > PLAN_NOMBRE_MAX) return `El nombre admite hasta ${PLAN_NOMBRE_MAX} caracteres.`;
+  if ((i.descripcion ?? '').trim().length > PLAN_DESCRIPCION_MAX) return `La descripción admite hasta ${PLAN_DESCRIPCION_MAX} caracteres.`;
+  if (!i.area || !(AREAS_PLAN as readonly string[]).includes(i.area)) return 'Elige el área que recibirá el calendario.';
+  if (!i.periodo || !RE_PERIODO.test(i.periodo)) return 'Elige el mes del calendario.';
+  if (i.color !== undefined && (!Number.isInteger(i.color) || i.color < 0 || i.color >= COLORES_PLAN)) return 'El color no es válido.';
+  return null;
+}
+
+export function validarActividad(i: { titulo?: string; descripcion?: string | null; fecha_inicio?: string; fecha_fin?: string }): string | null {
+  const t = (i.titulo ?? '').trim();
+  if (!t) return 'Escribe qué actividad es.';
+  if (t.length > ACTIVIDAD_TITULO_MAX) return `El título admite hasta ${ACTIVIDAD_TITULO_MAX} caracteres.`;
+  if ((i.descripcion ?? '').trim().length > ACTIVIDAD_DESCRIPCION_MAX) return `El detalle admite hasta ${ACTIVIDAD_DESCRIPCION_MAX} caracteres.`;
+  const ini = i.fecha_inicio ? Date.parse(i.fecha_inicio) : NaN;
+  const fin = i.fecha_fin ? Date.parse(i.fecha_fin) : NaN;
+  if (Number.isNaN(ini)) return 'Elige cuándo empieza.';
+  if (Number.isNaN(fin)) return 'Elige cuándo termina.';
+  if (fin <= ini) return 'El fin debe ser posterior al inicio.';
+  if (fin - ini > ACTIVIDAD_DURACION_MAX_MS) return 'Una actividad dura hasta 31 días. Divídela en varias.';
+  return null;
+}
+
+export type Cambio<T> = { ok: true; valor: T } | { ok: false; error: string };
+
+// ── Calendario: crear y editar (espejo de `trg_cal_planes_guard`) ───────────
+
+/** Toda persona entra «en espera» y sin envío, venga lo que venga del cliente. */
+export function crearPlan(input: NewCalPlan, autor: string, id: string, ahora: string): CalPlan {
+  return {
+    id,
+    nombre: input.nombre.trim(),
+    descripcion: limpio(input.descripcion),
+    area: input.area,
+    periodo: input.periodo,
+    color: input.color,
+    estado: 'EN_ESPERA',
+    programado_para: null,
+    enviado_en: null,
+    enviado_por: null,
+    error_envio: null,
+    creado_por: autor,
+    creado_en: ahora,
+    actualizado_en: ahora,
+  };
+}
+
+export const MENSAJE_SOLO_EN_ESPERA = 'Solo se edita un calendario que está en espera (quita la programación o retíralo primero).';
+export const MENSAJE_ACTIVIDADES_SOLO_EN_ESPERA = 'Solo se editan las actividades de un calendario en espera (quita la programación o retíralo primero).';
+export const MENSAJE_PLAN_ENVIADO_NO_SE_BORRA = 'Un calendario enviado no se borra: primero retíralo del Calendario.';
+
+/** Solo un calendario en espera se edita (él y sus actividades). */
+export const puedeEditarPlan = (p: Pick<CalPlan, 'estado'>): boolean => p.estado === 'EN_ESPERA';
+/** Uno enviado no se borra: primero se retira del Calendario. */
+export const puedeBorrarPlan = (p: Pick<CalPlan, 'estado'>): boolean => p.estado !== 'ENVIADO';
+
+/** Lo único que una persona cambia de un calendario: nombre, descripción y color. */
+export function aplicarCambioPlan(previo: CalPlan, patch: CalPlanPatch, ahora: string): Cambio<CalPlan> {
+  if (!puedeEditarPlan(previo)) return { ok: false, error: MENSAJE_SOLO_EN_ESPERA };
+  const siguiente: CalPlan = {
+    ...previo,
+    nombre: patch.nombre !== undefined ? patch.nombre.trim() : previo.nombre,
+    descripcion: patch.descripcion !== undefined ? limpio(patch.descripcion) : previo.descripcion,
+    color: patch.color !== undefined ? patch.color : previo.color,
+    actualizado_en: ahora,
+  };
+  const err = validarPlan(siguiente);
+  return err ? { ok: false, error: err } : { ok: true, valor: siguiente };
+}
+
+// ── Actividades (espejo de `trg_cal_plan_items_guard`) ──────────────────────
+
+export function crearActividad(input: NewCalPlanItem, id: string, ahora: string): CalPlanItem {
+  return {
+    id,
+    plan_id: input.plan_id,
+    titulo: input.titulo.trim(),
+    descripcion: limpio(input.descripcion),
+    fecha_inicio: input.fecha_inicio,
+    fecha_fin: input.fecha_fin,
+    creado_en: ahora,
+  };
+}
+
+export function aplicarCambioActividad(previa: CalPlanItem, patch: CalPlanItemPatch): Cambio<CalPlanItem> {
+  const siguiente: CalPlanItem = {
+    ...previa,
+    titulo: patch.titulo !== undefined ? patch.titulo.trim() : previa.titulo,
+    descripcion: patch.descripcion !== undefined ? limpio(patch.descripcion) : previa.descripcion,
+    fecha_inicio: patch.fecha_inicio ?? previa.fecha_inicio,
+    fecha_fin: patch.fecha_fin ?? previa.fecha_fin,
+  };
+  const err = validarActividad(siguiente);
+  return err ? { ok: false, error: err } : { ok: true, valor: siguiente };
+}
+
+// ── Enviar, programar, quitar la programación y retirar ─────────────────────
+
+/** ¿Hay algo que impida enviar o programar? (espejo de las comprobaciones de `cal__enviar` y `plan_programar`). */
+export function motivoNoEnviable(plan: Pick<CalPlan, 'estado'>, actividades: number): string | null {
+  if (plan.estado === 'ENVIADO') return 'Ese calendario ya se envió.';
+  if (actividades === 0) return 'El calendario no tiene actividades: agrega al menos una antes de enviarlo.';
+  return null;
+}
+
+/** La fecha de envío debe ser futura y no pasar de 400 días (espejo de `plan_programar`). */
+export function validarProgramacion(cuando: string | Date | null | undefined, ahora: Date): string | null {
+  const t = cuando ? new Date(cuando).getTime() : NaN;
+  if (Number.isNaN(t)) return 'Elige la fecha y la hora del envío.';
+  if (t <= ahora.getTime()) return 'La fecha de envío debe ser futura (para enviar ya, usa «Enviar ahora»).';
+  if (t > ahora.getTime() + PROGRAMAR_MAX_DIAS * DIA) return `La fecha de envío es demasiado lejana (máximo ${PROGRAMAR_MAX_DIAS} días).`;
+  return null;
+}
+
+export function programarPlan(plan: CalPlan, cuando: string, actividades: number, ahora: Date, ahoraIso: string): Cambio<CalPlan> {
+  const imp = motivoNoEnviable(plan, actividades);
+  if (imp) return { ok: false, error: imp.replace('enviarlo', 'programarlo') };
+  const err = validarProgramacion(cuando, ahora);
+  if (err) return { ok: false, error: err };
+  return { ok: true, valor: { ...plan, estado: 'PROGRAMADO', programado_para: new Date(cuando).toISOString(), error_envio: null, actualizado_en: ahoraIso } };
+}
+
+export function quitarProgramacion(plan: CalPlan, ahoraIso: string): Cambio<CalPlan> {
+  if (plan.estado !== 'PROGRAMADO') return { ok: false, error: 'Ese calendario no está programado.' };
+  return { ok: true, valor: { ...plan, estado: 'EN_ESPERA', programado_para: null, actualizado_en: ahoraIso } };
+}
+
+export function marcarEnviado(plan: CalPlan, actor: string, ahoraIso: string): CalPlan {
+  return { ...plan, estado: 'ENVIADO', enviado_en: ahoraIso, enviado_por: actor, error_envio: null, actualizado_en: ahoraIso };
+}
+
+export function marcarRetirado(plan: CalPlan, ahoraIso: string): Cambio<CalPlan> {
+  if (plan.estado !== 'ENVIADO') return { ok: false, error: 'Ese calendario no se ha enviado.' };
+  return { ok: true, valor: { ...plan, estado: 'EN_ESPERA', programado_para: null, enviado_en: null, enviado_por: null, error_envio: null, actualizado_en: ahoraIso } };
+}
+
+/** Espejo del cuerpo de `plan_enviar_vencidos` cuando un envío falla: vuelve a «en espera» con el motivo. */
+export function marcarFalloEnvio(plan: CalPlan, motivo: string, ahoraIso: string): CalPlan {
+  return { ...plan, estado: 'EN_ESPERA', programado_para: null, error_envio: motivo.slice(0, 300), actualizado_en: ahoraIso };
+}
+
+/** Los calendarios programados cuya fecha ya llegó, del más antiguo al más reciente (lo que toma el cron). */
+export const vencidos = (planes: CalPlan[], ahora: Date): CalPlan[] =>
+  planes
+    .filter((p) => p.estado === 'PROGRAMADO' && !!p.programado_para && Date.parse(p.programado_para) <= ahora.getTime())
+    .sort((a, b) => Date.parse(a.programado_para!) - Date.parse(b.programado_para!));
+
+/**
+ * Espejo del `insert` de `cal__enviar`: un evento por actividad (visibilidad AREA, capa del área, creado por quien envía) y una
+ * fila de acceso con el rol del área en solo lectura. Salen en orden de fecha.
+ */
+export function eventosDelPlan(
+  plan: CalPlan,
+  actividades: CalPlanItem[],
+  actor: string,
+  ahoraIso: string,
+  id: () => string,
+): { eventos: CalendarEvent[]; acceso: CalendarEventAccess[] } {
+  const eventos: CalendarEvent[] = [];
+  const acceso: CalendarEventAccess[] = [];
+  const orden = [...actividades].filter((a) => a.plan_id === plan.id).sort((a, b) => Date.parse(a.fecha_inicio) - Date.parse(b.fecha_inicio) || a.creado_en.localeCompare(b.creado_en));
+  for (const a of orden) {
+    const evId = id();
+    eventos.push({
+      id: evId,
+      titulo: a.titulo,
+      descripcion: a.descripcion,
+      tipo_evento: TIPO_EVENTO_DE_AREA[plan.area],
+      fecha_inicio: a.fecha_inicio,
+      fecha_fin: a.fecha_fin,
+      creado_por: actor,
+      visibilidad: 'AREA',
+      creado_en: ahoraIso,
+      plan_id: plan.id,
+    });
+    acceso.push({ id: id(), event_id: evId, user_id: null, rol_permitido: plan.area, nivel_acceso: 'LECTURA' });
+  }
+  return { eventos, acceso };
+}
+
+// ── Lo que se ve ────────────────────────────────────────────────────────────
+
+/** El estado que se muestra: un programado cuya fecha ya pasó figura «atrasado» (nadie lo envió: p. ej. el cron no está activo). */
+export const estadoVisible = (p: Pick<CalPlan, 'estado' | 'programado_para'>, ahora: Date): EstadoPlan | 'ATRASADO' =>
+  p.estado === 'PROGRAMADO' && !!p.programado_para && Date.parse(p.programado_para) <= ahora.getTime() ? 'ATRASADO' : p.estado;
+
+/** Por área (en el orden de siempre), luego el mes más reciente primero y, a igual mes, el más antiguo primero. */
+export function ordenarPlanes(planes: CalPlan[]): CalPlan[] {
+  return [...planes].sort(
+    (a, b) =>
+      AREAS_PLAN.indexOf(a.area) - AREAS_PLAN.indexOf(b.area) || b.periodo.localeCompare(a.periodo) || a.creado_en.localeCompare(b.creado_en),
+  );
+}
+
+export interface GrupoArea {
+  area: AreaPlan;
+  planes: CalPlan[];
+}
+
+/** Los calendarios agrupados por área; las áreas sin calendarios no salen. */
+export function agruparPorArea(planes: CalPlan[]): GrupoArea[] {
+  const orden = ordenarPlanes(planes);
+  return AREAS_PLAN.map((area) => ({ area, planes: orden.filter((p) => p.area === area) })).filter((g) => g.planes.length > 0);
+}
+
+/** El primer color de capa que no usa otro calendario de la misma área (si están todos, se recicla). */
+export function colorLibre(planes: Pick<CalPlan, 'area' | 'color'>[], area: AreaPlan): number {
+  const usados = new Set(planes.filter((p) => p.area === area).map((p) => p.color));
+  for (let c = 0; c < COLORES_PLAN; c++) if (!usados.has(c)) return c;
+  return planes.filter((p) => p.area === area).length % COLORES_PLAN;
+}
+
+export interface ResumenPlan {
+  total: number;
+  primera: string | null;
+  ultima: string | null;
+  /** Días distintos con al menos una actividad. */
+  dias: number;
+}
+
+export function resumenPlan(actividades: Pick<CalPlanItem, 'fecha_inicio'>[]): ResumenPlan {
+  if (actividades.length === 0) return { total: 0, primera: null, ultima: null, dias: 0 };
+  const orden = actividades.map((a) => a.fecha_inicio).sort((a, b) => Date.parse(a) - Date.parse(b));
+  const dias = new Set(orden.map((iso) => new Date(iso).toDateString()));
+  return { total: actividades.length, primera: orden[0], ultima: orden[orden.length - 1], dias: dias.size };
+}
+
+/** Las actividades de un calendario, por fecha. */
+export const actividadesDe = (actividades: CalPlanItem[], planId: string): CalPlanItem[] =>
+  actividades.filter((a) => a.plan_id === planId).sort((a, b) => Date.parse(a.fecha_inicio) - Date.parse(b.fecha_inicio) || a.creado_en.localeCompare(b.creado_en));

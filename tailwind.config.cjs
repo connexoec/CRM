@@ -54,6 +54,10 @@ module.exports = {
         info: channel('info'),
         // Categoría extra (Campañas) — el resto de categorías reutiliza semánticos
         violet: channel('violet'),
+        // Capas del Calendario de Marketing, RR. HH. y Ventas
+        rose: channel('rose'),
+        teal: channel('teal'),
+        lime: channel('lime'),
       },
       fontFamily: {
         sans: ['Space Grotesk', 'system-ui', 'sans-serif'],

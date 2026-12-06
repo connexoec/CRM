@@ -150,6 +150,11 @@ export function useNotificacionesLive() {
     const nuevos = avisosNuevos(previa.current, datos, Date.now());
     previa.current = datos;
     if (nuevos.length === 0) return;
+    // Un calendario recién cargado: lo que ya está abierto en el Calendario se pone al día solo.
+    if (nuevos.some((n) => n.tipo === 'CALENDARIO_CARGADO')) {
+      void qc.invalidateQueries({ queryKey: qk.events });
+      void qc.invalidateQueries({ queryKey: qk.access });
+    }
     const ocultaPestana = document.visibilityState === 'hidden';
     const permitido = avisosNavegadorDisponibles() && Notification.permission === 'granted';
     if (nuevos.length > MAX_AVISOS_A_LA_VEZ) {
@@ -171,7 +176,7 @@ export function useNotificacionesLive() {
         }
       }
     }
-  }, [datos]);
+  }, [datos, qc]);
 
   // «(3) Connexo Hub»: se ve aunque la pestaña esté al fondo.
   useEffect(() => {

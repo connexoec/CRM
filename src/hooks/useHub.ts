@@ -97,6 +97,10 @@ export const qk = {
   ideasOk: ['ideas-ok'] as const,
   ideas: ['ideas'] as const,
   solicitudesOk: ['solicitudes-ok'] as const,
+  // Calendarios en preparación (migración 0011)
+  planesOk: ['planes-ok'] as const,
+  planes: ['planes'] as const,
+  planItems: ['plan-items'] as const,
 };
 
 // ── Lecturas ────────────────────────────────────────────────────────────────

@@ -6,6 +6,9 @@ import { HubError, type ClaveEmitida, type Repo } from '@/lib/data/api';
 import type {
   CalendarEvent,
   CalendarEventAccess,
+  CalPlan,
+  CalPlanItem,
+  EnvioPlan,
   Campaign,
   Candidate,
   CandidateCheck,
@@ -93,6 +96,11 @@ const RESTRICCIONES: [RegExp, string][] = [
   [/user_task_comments_contenido_check/, 'El comentario debe tener entre 1 y 2000 caracteres.'],
   [/user_notes_titulo_check/, 'El título de la nota es demasiado largo (máximo 200 caracteres).'],
   [/user_notes_contenido_check/, 'La nota es demasiado larga (máximo 20.000 caracteres).'],
+  [/cal_planes_nombre_check/, 'El nombre del calendario debe tener entre 1 y 80 caracteres.'],
+  [/cal_planes_descripcion_check/, 'La descripción del calendario es demasiado larga (máximo 500 caracteres).'],
+  [/cal_plan_items_titulo_check/, 'El título de la actividad debe tener entre 1 y 160 caracteres.'],
+  [/cal_plan_items_descripcion_check/, 'El detalle de la actividad es demasiado largo (máximo 2000 caracteres).'],
+  [/chk_plan_item_fechas/, 'El fin debe ser posterior al inicio, y una actividad dura hasta 31 días.'],
 ];
 
 /** La migración 0007 (jornadas) todavía no se aplicó: la tabla o la función no existen para PostgREST. */
@@ -510,6 +518,99 @@ export const supabaseRepo: Repo = {
   async deleteEvent(id) {
     const { error } = await sb().from('calendar_events').delete().eq('id', id);
     if (error) fail(error);
+  },
+
+  // ── Calendarios en preparación (migración 0011) ───────────────────────────
+  // Las reglas (solo en espera se edita, enviar exige actividades, retirar…) las imponen `trg_cal_planes_guard`,
+  // `trg_cal_plan_items_guard` y las funciones `plan_*`: aquí solo se envían datos y se traducen los errores.
+  async planesDisponible() {
+    const { error } = await sb().from('cal_planes').select('id', { head: true, count: 'exact' }).limit(1);
+    if (!error) return true;
+    if (esFaltaMigracion(error)) return false;
+    fail(error);
+  },
+  async listPlanes() {
+    const { data, error } = await sb().from('cal_planes').select('*').order('periodo', { ascending: false }).order('creado_en', { ascending: true });
+    if (error) {
+      if (esFaltaMigracion(error)) return [];
+      fail(error);
+    }
+    return (data ?? []) as CalPlan[];
+  },
+  async listPlanItems() {
+    const { data, error } = await sb().from('cal_plan_items').select('*').order('fecha_inicio', { ascending: true });
+    if (error) {
+      if (esFaltaMigracion(error)) return [];
+      fail(error);
+    }
+    return (data ?? []) as CalPlanItem[];
+  },
+  async createPlan(input) {
+    const creado_por = await uidOrThrow();
+    return must<CalPlan>(
+      sb()
+        .from('cal_planes')
+        .insert({
+          nombre: input.nombre.trim(),
+          descripcion: input.descripcion?.trim() || null,
+          area: input.area,
+          periodo: input.periodo,
+          color: input.color,
+          creado_por,
+        })
+        .select()
+        .single(),
+    );
+  },
+  async updatePlan(id, patch) {
+    return must<CalPlan>(sb().from('cal_planes').update(patch).eq('id', id).select().single());
+  },
+  async deletePlan(id) {
+    const { error } = await sb().from('cal_planes').delete().eq('id', id);
+    if (error) fail(error);
+  },
+  async createPlanItem(input) {
+    return must<CalPlanItem>(
+      sb()
+        .from('cal_plan_items')
+        .insert({
+          plan_id: input.plan_id,
+          titulo: input.titulo.trim(),
+          descripcion: input.descripcion?.trim() || null,
+          fecha_inicio: input.fecha_inicio,
+          fecha_fin: input.fecha_fin,
+        })
+        .select()
+        .single(),
+    );
+  },
+  async updatePlanItem(id, patch) {
+    return must<CalPlanItem>(sb().from('cal_plan_items').update(patch).eq('id', id).select().single());
+  },
+  async deletePlanItem(id) {
+    const { error } = await sb().from('cal_plan_items').delete().eq('id', id);
+    if (error) fail(error);
+  },
+  async enviarPlan(id) {
+    const { data, error } = await sb().rpc('plan_enviar', { p_plan: id });
+    if (error) fail(error);
+    const r = (data ?? {}) as Partial<EnvioPlan>;
+    return { eventos: Number(r.eventos ?? 0), avisados: Number(r.avisados ?? 0) };
+  },
+  async programarPlan(id, cuando) {
+    const { data, error } = await sb().rpc('plan_programar', { p_plan: id, p_cuando: cuando });
+    if (error) fail(error);
+    return data as CalPlan;
+  },
+  async quitarProgramacionPlan(id) {
+    const { data, error } = await sb().rpc('plan_quitar_programacion', { p_plan: id });
+    if (error) fail(error);
+    return data as CalPlan;
+  },
+  async retirarPlan(id) {
+    const { data, error } = await sb().rpc('plan_retirar', { p_plan: id });
+    if (error) fail(error);
+    return Number(data ?? 0);
   },
 
   // ── Marketing (Fase 2) ────────────────────────────────────────────────────
