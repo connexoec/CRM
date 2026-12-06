@@ -8,7 +8,7 @@ import { addDays, toDateTimeInput } from '@/lib/format';
 import { ESTADO_POST_LABEL, FORMATOS_PIEZA, RED_LABEL, ROL_CORTO } from '@/lib/labels';
 import { notify } from '@/store/uiStore';
 import { ESTADOS_POST, REDES_SOCIALES } from '@/types/domain';
-import type { PostEstado, RedSocial, SocialPost } from '@/types/domain';
+import type { NewPost, PostEstado, RedSocial, SocialPost } from '@/types/domain';
 
 export const PILARES = ['Producto', 'Educación', 'Prueba social', 'Comunidad', 'Causa'];
 
@@ -51,13 +51,31 @@ function fromPost(p: SocialPost): FormValues {
   };
 }
 
+/** Una publicación nueva que arranca con datos ya llenos (p. ej. al convertir una idea del banco). */
+function fromBorrador(b: NewPost, meId: string): FormValues {
+  return {
+    red_social: b.red_social,
+    titulo: b.titulo,
+    formato: b.formato ?? '',
+    pilar_contenido: b.pilar_contenido ?? '',
+    copy: b.copy,
+    fecha: toDateTimeInput(b.fecha_publicacion),
+    estado: b.estado ?? 'IDEA',
+    responsable_id: b.responsable_id ?? meId,
+  };
+}
+
 interface PostFormModalProps {
   open: boolean;
   post: SocialPost | null; // null = nueva publicación
   onClose: () => void;
+  /** Solo para una publicación nueva: los datos con los que arranca el formulario. */
+  borrador?: NewPost | null;
+  /** Se llama con la publicación recién creada (no al editar), antes de cerrar. */
+  onCreada?: (post: SocialPost) => void | Promise<void>;
 }
 
-export function PostFormModal({ open, post, onClose }: PostFormModalProps) {
+export function PostFormModal({ open, post, onClose, borrador, onCreada }: PostFormModalProps) {
   const { profile, can } = useAuth();
   const { data: profiles = [] } = useProfiles();
   const create = useCreatePost();
@@ -70,7 +88,7 @@ export function PostFormModal({ open, post, onClose }: PostFormModalProps) {
 
   useEffect(() => {
     if (!open) return;
-    setV(post ? fromPost(post) : defaults(profile?.id ?? ''));
+    setV(post ? fromPost(post) : borrador ? fromBorrador(borrador, profile?.id ?? '') : defaults(profile?.id ?? ''));
     setError(undefined);
     // se inicializa solo al abrir
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -99,7 +117,10 @@ export function PostFormModal({ open, post, onClose }: PostFormModalProps) {
     };
     try {
       if (post) await update.mutateAsync({ id: post.id, patch: payload });
-      else await create.mutateAsync(payload);
+      else {
+        const creada = await create.mutateAsync(payload);
+        await onCreada?.(creada);
+      }
       notify(post ? 'Publicación actualizada.' : 'Publicación creada.', 'success');
       onClose();
     } catch {

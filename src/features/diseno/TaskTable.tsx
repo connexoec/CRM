@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, ChevronsUpDown } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronsUpDown, ListChecks } from 'lucide-react';
 import { Avatar, AvatarEmpty } from '@/components/ui';
 import { DeadlineChip, PrioridadBadge } from '@/components/shared';
+import { checklistDe, progresoChecklist } from '@/lib/checklist';
 import { ESTADOS_TAREA } from '@/types/domain';
 import { ESTADO_TAREA_LABEL, PRIORIDAD_PESO } from '@/lib/labels';
 import { ESTADO_TAREA_STYLE, PRIORIDAD_BAR } from '@/lib/styles';
@@ -75,6 +76,7 @@ export function TaskTable({ tasks, profiles, onOpen }: TaskTableProps) {
           {rows.map((t) => {
             const a = t.asignado_a ? profiles.get(t.asignado_a) : undefined;
             const est = ESTADO_TAREA_STYLE[t.estado];
+            const lista = progresoChecklist(checklistDe(t));
             return (
               <tr
                 key={t.id}
@@ -89,7 +91,19 @@ export function TaskTable({ tasks, profiles, onOpen }: TaskTableProps) {
                 </td>
                 <td className="px-4 py-3">
                   <p className="max-w-[420px] truncate text-[13.5px] font-medium text-ink-primary">{t.titulo}</p>
-                  {t.etiquetas.length > 0 && <p className="mt-0.5 truncate text-[11.5px] text-ink-muted">{t.etiquetas.map((x) => `#${x}`).join('  ')}</p>}
+                  {(t.etiquetas.length > 0 || lista.total > 0) && (
+                    <p className="mt-0.5 flex items-center gap-2 truncate text-[11.5px] text-ink-muted">
+                      {lista.total > 0 && (
+                        <span title="Lista de verificación" className={`inline-flex shrink-0 items-center gap-1 ${lista.completa ? 'text-success' : ''}`}>
+                          <ListChecks className="h-3 w-3" aria-hidden />
+                          <span className="num">
+                            {lista.hechos}/{lista.total}
+                          </span>
+                        </span>
+                      )}
+                      {t.etiquetas.length > 0 && <span className="truncate">{t.etiquetas.map((x) => `#${x}`).join('  ')}</span>}
+                    </p>
+                  )}
                 </td>
                 <td className="px-4 py-3">
                   <span className="inline-flex items-center gap-2 text-[12.5px] text-ink-secondary">

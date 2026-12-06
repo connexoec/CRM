@@ -56,6 +56,64 @@ export function estaEstancado(c: Pick<Candidate, 'etapa_desde' | 'etapa' | 'esta
   return umbral != null && diasEnEtapa(c, ahora) > umbral;
 }
 
+// ── Próxima acción (migración 0010) ─────────────────────────────────────────
+
+export const ACCION_MAX = 200;
+
+/** ¿La base ya tiene las columnas de próxima acción? Sin la migración 0010 el campo ni siquiera viene en la fila. */
+export const soportaAccion = (c: Pick<Candidate, 'proxima_accion'>) => 'proxima_accion' in c;
+
+/**
+ * Espejo de `trg_candidates_zaccion`: el texto se recorta (en blanco = sin acción), una fecha sin texto no tiene sentido y
+ * quien salió del proceso (descartado o dado de baja) no tiene acción pendiente.
+ */
+export function normalizarAccion(
+  texto: string | null | undefined,
+  cuando: string | null | undefined,
+  estado: CandidatoEstado,
+): { proxima_accion: string | null; proxima_accion_en: string | null } {
+  const t = texto?.trim() ? texto.trim() : null;
+  if (!t || estado !== 'EN_CURSO') return { proxima_accion: null, proxima_accion_en: null };
+  return { proxima_accion: t, proxima_accion_en: cuando || null };
+}
+
+export const validarAccion = (texto: string | null | undefined): string | null =>
+  texto && texto.trim().length > ACCION_MAX ? `La próxima acción admite hasta ${ACCION_MAX} caracteres.` : null;
+
+/**
+ * La persona elige un DÍA (sin hora): la acción vence al terminar ese día, hora local. Así «para hoy» no aparece vencida a las 00:01.
+ * Devuelve el instante ISO que se guarda; `diaDeAccion` hace el camino inverso para el campo de fecha.
+ */
+export function fechaDeAccion(dia: string | null | undefined): string | null {
+  if (!dia) return null;
+  const [y, m, d] = dia.split('-').map(Number);
+  if (!y || !m || !d) return null;
+  return new Date(y, m - 1, d, 23, 59, 0, 0).toISOString();
+}
+
+export function diaDeAccion(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const f = new Date(iso);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${f.getFullYear()}-${p(f.getMonth() + 1)}-${p(f.getDate())}`;
+}
+
+/** ¿Hay una acción pendiente (con o sin fecha)? Solo para quien sigue en el proceso. */
+export const tieneAccion = (c: Pick<Candidate, 'estado' | 'proxima_accion'>) => c.estado === 'EN_CURSO' && !!c.proxima_accion;
+
+/** La acción tenía fecha y ya pasó (solo para quien sigue en el proceso). */
+export function accionVencida(c: Pick<Candidate, 'estado' | 'proxima_accion' | 'proxima_accion_en'>, ahora: Date = new Date()): boolean {
+  return c.estado === 'EN_CURSO' && !!c.proxima_accion && !!c.proxima_accion_en && new Date(c.proxima_accion_en).getTime() < ahora.getTime();
+}
+
+/** La acción es para hoy (a cualquier hora) o ya venció: lo que RR.HH. tiene que mirar hoy. */
+export function accionParaHoy(c: Pick<Candidate, 'estado' | 'proxima_accion' | 'proxima_accion_en'>, ahora: Date = new Date()): boolean {
+  if (c.estado !== 'EN_CURSO' || !c.proxima_accion || !c.proxima_accion_en) return false;
+  const finDelDia = new Date(ahora);
+  finDelDia.setHours(23, 59, 59, 999);
+  return new Date(c.proxima_accion_en).getTime() <= finDelDia.getTime();
+}
+
 // ── RUC y datos de contacto ─────────────────────────────────────────────────
 
 export const soloDigitos = (s: string) => s.replace(/\D/g, '');

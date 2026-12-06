@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, Bug, ChevronsUpDown, KanbanSquare, List, Plus, Search, Server } from 'lucide-react';
+import { ArrowDown, ArrowUp, Bug, ChevronsUpDown, Headset, KanbanSquare, List, Plus, Search, Server } from 'lucide-react';
 import { Avatar, AvatarEmpty, Button, Input, Select, Tabs } from '@/components/ui';
 import { DeadlineChip, PrioridadBadge } from '@/components/shared';
 import { VistasGuardadas } from '@/components/VistasGuardadas';
@@ -76,9 +76,16 @@ export function TareasTab({ tareas, activos, onAbrir }: TareasTabProps) {
   const renderMeta = (t: Task) => {
     const c = t.metadata_json.categoria;
     const nombre = t.metadata_json.activo_id ? nombreApp.get(t.metadata_json.activo_id) : undefined;
-    if (!c && !nombre && !t.metadata_json.error_id) return null;
+    const pidio = t.metadata_json.solicitud ? (profiles.get(t.creado_por)?.nombre ?? 'alguien del equipo') : null;
+    if (!c && !nombre && !t.metadata_json.error_id && !pidio) return null;
     return (
       <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
+        {pidio && (
+          <span title={`Solicitud de ${pidio}`} className="inline-flex min-w-0 items-center gap-1 rounded-sm border border-accent/30 bg-accent/10 px-1.5 py-px text-[10.5px] font-medium text-accent-text">
+            <Headset className="h-3 w-3 shrink-0" aria-hidden />
+            <span className="truncate">Pide {pidio.split(/\s+/)[0]}</span>
+          </span>
+        )}
         {c && <span className="rounded-sm border border-line bg-veil/[0.05] px-1.5 py-px text-[10.5px] text-ink-secondary">{CATEGORIA_SISTEMAS_LABEL[c]}</span>}
         {nombre && (
           <span className="inline-flex min-w-0 items-center gap-1 text-[10.5px] text-ink-muted">
@@ -283,7 +290,14 @@ function TablaTareas({ tareas, profiles, nombreApp, onAbrir }: { tareas: Task[];
                 </td>
                 <td className="px-4 py-3">
                   <p className="max-w-[420px] truncate text-[13.5px] font-medium text-ink-primary">{t.titulo}</p>
-                  <p className="mt-0.5 truncate text-[11.5px] text-ink-muted">{[cat ? CATEGORIA_SISTEMAS_LABEL[cat] : null, ...t.etiquetas.map((x) => `#${x}`)].filter(Boolean).join('  ')}</p>
+                  <p className="mt-0.5 truncate text-[11.5px] text-ink-muted">
+                    {t.metadata_json.solicitud && (
+                      <span className="mr-2 inline-flex items-center gap-1 font-medium text-accent-text">
+                        <Headset className="h-3 w-3" aria-hidden /> Solicitud de {profiles.get(t.creado_por)?.nombre.split(/\s+/)[0] ?? 'alguien'}
+                      </span>
+                    )}
+                    {[cat ? CATEGORIA_SISTEMAS_LABEL[cat] : null, ...t.etiquetas.map((x) => `#${x}`)].filter(Boolean).join('  ')}
+                  </p>
                 </td>
                 <td className="px-4 py-3">
                   <span className="inline-flex items-center gap-2 text-[12.5px] text-ink-secondary">

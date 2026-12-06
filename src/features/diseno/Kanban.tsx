@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from 'react';
-import { Link2, Share2 } from 'lucide-react';
+import { Link2, ListChecks, Share2 } from 'lucide-react';
 import { Avatar, AvatarEmpty } from '@/components/ui';
 import { DeadlineChip } from '@/components/shared';
+import { checklistDe, progresoChecklist } from '@/lib/checklist';
 import { ESTADO_TAREA_LABEL, PRIORIDAD_LABEL, PRIORIDAD_PESO } from '@/lib/labels';
 import { ESTADO_TAREA_STYLE, PRIORIDAD_BAR } from '@/lib/styles';
 import { ESTADOS_TAREA } from '@/types/domain';
@@ -116,6 +117,7 @@ interface CardProps {
 function Card({ task: t, assignee, draggable, dragging, renderMeta, onOpen, onDragStart, onDragEnd }: CardProps) {
   const done = t.estado === 'APROBADO';
   const entregables = t.metadata_json.entregables?.length ?? 0;
+  const lista = progresoChecklist(checklistDe(t));
   return (
     <article
       data-dragging={dragging}
@@ -159,6 +161,14 @@ function Card({ task: t, assignee, draggable, dragging, renderMeta, onOpen, onDr
       <div className="mt-3 flex items-center justify-between gap-2">
         <DeadlineChip iso={t.fecha_limite} done={done} />
         <div className="flex items-center gap-1.5">
+          {lista.total > 0 && (
+            <span title={`Lista de verificación: ${lista.hechos} de ${lista.total}`} className={`inline-flex items-center gap-0.5 text-[11px] ${lista.completa ? 'text-success' : 'text-ink-muted'}`}>
+              <ListChecks className="h-3 w-3" aria-hidden />
+              <span className="num">
+                {lista.hechos}/{lista.total}
+              </span>
+            </span>
+          )}
           {entregables > 0 && (
             <span title={`${entregables} enlace(s) de entregable`} className="inline-flex items-center gap-0.5 text-[11px] text-ink-muted">
               <Link2 className="h-3 w-3" />

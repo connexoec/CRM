@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ArrowRight, Palette, Plus, Search, Sparkles } from 'lucide-react';
+import { ArrowRight, CalendarDays, Lightbulb, Palette, Plus, Search, Sparkles } from 'lucide-react';
 import { Avatar, Badge, Button, Input, Select, Spinner } from '@/components/ui';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { RedChip } from '@/components/shared';
@@ -16,6 +16,7 @@ import type { PostEstado, RedSocial, SocialPost } from '@/types/domain';
 import { TaskFormModal } from '@/features/diseno/TaskFormModal';
 import type { TaskFormValues } from '@/features/diseno/TaskForm';
 import { PostFormModal } from '@/features/redes/PostFormModal';
+import { IdeasPanel } from '@/features/redes/IdeasPanel';
 
 /** Los filtros guardables de esta pantalla, sin filtrar (la búsqueda de texto no se guarda). */
 const VISTA_BASE = { red: 'todas', estado: 'todos' };
@@ -47,6 +48,14 @@ export default function Redes() {
   const { data: tasks = [] } = useTasks('DISENO', verDiseno);
   const requestDesign = useRequestDesign();
   const [params, setParams] = useSearchParams();
+  // Parrilla (por defecto) o Banco de ideas (`?vista=ideas`).
+  const vista: 'parrilla' | 'ideas' = params.get('vista') === 'ideas' && !params.get('publicacion') ? 'ideas' : 'parrilla';
+  const cambiarVista = (v: 'parrilla' | 'ideas') => {
+    const sig = new URLSearchParams(params);
+    if (v === 'ideas') sig.set('vista', 'ideas');
+    else sig.delete('vista');
+    setParams(sig, { replace: true });
+  };
 
   const [red, setRed] = useState<'todas' | RedSocial>('todas');
   const [estado, setEstado] = useState<'todos' | PostEstado>('todos');
@@ -99,6 +108,7 @@ export default function Redes() {
         title="Redes sociales"
         description="Planifica cada publicación por canal. Si necesita una pieza gráfica, pídesela a Diseño desde aquí y queda enlazada."
         actions={
+          vista === 'parrilla' &&
           can('REDES_SOCIALES', 'crear') && (
             <Button
               onClick={() => {
@@ -112,6 +122,29 @@ export default function Redes() {
         }
       />
 
+      <div className="mb-5 flex items-center gap-1.5" role="group" aria-label="Sección de Redes">
+        <button
+          type="button"
+          onClick={() => cambiarVista('parrilla')}
+          aria-pressed={vista === 'parrilla'}
+          className={`inline-flex h-9 items-center gap-2 rounded-md border px-3.5 text-[13px] font-medium transition-colors ${vista === 'parrilla' ? 'border-accent/50 bg-accent/10 text-ink-primary' : 'border-line bg-surface-base/60 text-ink-secondary hover:border-line-strong hover:text-ink-primary'}`}
+        >
+          <CalendarDays className="h-3.5 w-3.5" aria-hidden /> Parrilla
+        </button>
+        <button
+          type="button"
+          onClick={() => cambiarVista('ideas')}
+          aria-pressed={vista === 'ideas'}
+          className={`inline-flex h-9 items-center gap-2 rounded-md border px-3.5 text-[13px] font-medium transition-colors ${vista === 'ideas' ? 'border-accent/50 bg-accent/10 text-ink-primary' : 'border-line bg-surface-base/60 text-ink-secondary hover:border-line-strong hover:text-ink-primary'}`}
+        >
+          <Lightbulb className="h-3.5 w-3.5" aria-hidden /> Banco de ideas
+        </button>
+      </div>
+
+      {vista === 'ideas' ? (
+        <IdeasPanel />
+      ) : (
+        <>
       {/* Embudo editorial: Idea → Guion → Esperando diseño → Programado → Publicado */}
       <ol className="mb-5 grid grid-cols-2 gap-2 sm:grid-cols-5" aria-label="Embudo editorial">
         {ESTADOS_POST.map((e, i) => {
@@ -260,6 +293,8 @@ export default function Redes() {
             </p>
           )}
         </div>
+      )}
+        </>
       )}
 
       <PostFormModal open={modalPost} post={editando} onClose={() => setModalPost(false)} />

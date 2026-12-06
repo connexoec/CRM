@@ -42,9 +42,13 @@ import type {
   NewEvent,
   NewMetric,
   NewPost,
+  NewSocialIdea,
   NewTask,
   NewUtmLink,
   NewWorkSchedule,
+  NuevaSolicitud,
+  SocialIdea,
+  SocialIdeaPatch,
   Onboarding,
   EstadoActividad,
   OrigenEntrada,
@@ -145,6 +149,21 @@ export interface Repo {
   deletePost(id: string): Promise<void>;
   /** Crea la tarea en Diseño y la enlaza con la publicación (atómico). */
   requestDesign(postId: string, input: NewTask): Promise<{ task: Task; post: SocialPost }>;
+
+  // ── Redes: banco de ideas (migración 0010) ────────────────────────────────
+  /** ¿Está aplicada la migración 0010 (tabla `social_ideas`)? Si no, la pestaña de ideas explica qué falta. */
+  ideasDisponible(): Promise<boolean>;
+  listIdeas(): Promise<SocialIdea[]>;
+  createIdea(input: NewSocialIdea): Promise<SocialIdea>;
+  /** «Usada» exige enlazar la publicación (`post_id`); una idea usada ya no se edita (ver lib/ideas.ts). */
+  updateIdea(id: string, patch: SocialIdeaPatch): Promise<SocialIdea>;
+  deleteIdea(id: string): Promise<void>;
+
+  // ── Solicitar a Sistemas (migración 0010) ─────────────────────────────────
+  /** ¿Está aplicada la migración 0010 (RPC `sistemas_solicitar`)? */
+  solicitudesDisponibles(): Promise<boolean>;
+  /** Crea una tarea de Sistemas a nombre de quien llama, aunque no tenga permiso en ese módulo. Ver lib/solicitudes.ts. */
+  solicitarSistemas(input: NuevaSolicitud): Promise<Task>;
 
   // ── Calendario ────────────────────────────────────────────────────────────
   listEvents(): Promise<CalendarEvent[]>;

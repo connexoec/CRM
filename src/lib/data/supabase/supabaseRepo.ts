@@ -26,6 +26,7 @@ import type {
   PrivacyAcceptance,
   Profile,
   Sede,
+  SocialIdea,
   SocialPost,
   SyncRun,
   SysApp,
@@ -395,6 +396,69 @@ export const supabaseRepo: Repo = {
     );
     const post = await must<SocialPost>(client.from('social_posts').select('*').eq('id', postId).single());
     return { task, post };
+  },
+
+  // ── Redes: banco de ideas (migración 0010) ────────────────────────────────
+  // La tabla la gobierna `trg_social_ideas_guard` (nace ABIERTA, «usada» exige publicación y es historial). Aquí solo se envían datos.
+  async ideasDisponible() {
+    const { error } = await sb().from('social_ideas').select('id', { head: true, count: 'exact' }).limit(1);
+    if (!error) return true;
+    if (esFaltaMigracion(error)) return false;
+    fail(error);
+  },
+  async listIdeas() {
+    const { data, error } = await sb().from('social_ideas').select('*').order('creado_en', { ascending: false });
+    if (error) {
+      if (esFaltaMigracion(error)) return [];
+      fail(error);
+    }
+    return (data ?? []) as SocialIdea[];
+  },
+  async createIdea(input) {
+    const creado_por = await uidOrThrow();
+    return must<SocialIdea>(
+      sb()
+        .from('social_ideas')
+        .insert({
+          titulo: input.titulo.trim(),
+          nota: input.nota?.trim() || null,
+          red_social: input.red_social ?? null,
+          formato: input.formato?.trim() || null,
+          creado_por,
+        })
+        .select()
+        .single(),
+    );
+  },
+  async updateIdea(id, patch) {
+    return must<SocialIdea>(sb().from('social_ideas').update(patch).eq('id', id).select().single());
+  },
+  async deleteIdea(id) {
+    const { error } = await sb().from('social_ideas').delete().eq('id', id);
+    if (error) fail(error);
+  },
+
+  // ── Solicitar a Sistemas (migración 0010) ─────────────────────────────────
+  // Una solicitud es una tarea de Sistemas creada por el RPC `sistemas_solicitar` (SECURITY DEFINER): quien pide no necesita permiso
+  // en el módulo, pero solo puede VER su solicitud y comentarla (política `tasks_select_solicitante`).
+  async solicitudesDisponibles() {
+    const { data, error } = await sb().rpc('sistemas_solicitudes_disponible');
+    if (error) {
+      if (esFaltaMigracion(error)) return false;
+      fail(error);
+    }
+    return data === true;
+  },
+  async solicitarSistemas(input) {
+    return must<Task>(
+      sb().rpc('sistemas_solicitar', {
+        p_titulo: input.titulo.trim(),
+        p_descripcion: input.descripcion?.trim() || null,
+        p_prioridad: input.prioridad ?? 'MEDIA',
+        p_categoria: input.categoria ?? null,
+        p_fecha_limite: input.fecha_limite ?? null,
+      }),
+    );
   },
 
   // ── Calendario ────────────────────────────────────────────────────────────

@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react';
-import { Check, Clock, Lock } from 'lucide-react';
+import { CalendarClock, Check, CircleAlert, Clock, Lock } from 'lucide-react';
 import { Badge } from '@/components/ui';
+import { fmtDay } from '@/lib/format';
 import { ESTADO_CANDIDATO_LABEL, ETAPA_CORTA, ETAPA_LABEL } from '@/lib/labels';
-import { diasEnEtapa, estaEstancado, UMBRAL_ESTANCADO_DIAS } from '@/lib/rrhh';
+import { accionParaHoy, accionVencida, diasEnEtapa, estaEstancado, tieneAccion, UMBRAL_ESTANCADO_DIAS } from '@/lib/rrhh';
 import { ESTADO_CANDIDATO_BADGE, ETAPA_COLOR } from '@/lib/styles';
 import type { Candidate, CandidatoEstado, EtapaVendedor } from '@/types/domain';
 
@@ -41,6 +42,30 @@ export function TiempoEnEtapa({ c, ahora }: { c: Pick<Candidate, 'etapa_desde' |
     <span className="inline-flex items-center gap-1 text-[11.5px] text-ink-muted" title={`Lo habitual es resolver esta etapa en ${umbral} días.`}>
       <Clock className="h-3 w-3" aria-hidden />
       {d === 0 ? 'Hoy' : `${d} d`}
+    </span>
+  );
+}
+
+/**
+ * Próxima acción pendiente del candidato. El estado (vencida / hoy / con fecha) va siempre con icono y texto, nunca solo con color.
+ * No pinta nada sin acción o si la migración 0010 todavía no está aplicada.
+ */
+export function ProximaAccionChip({ c, ahora, lineas = 1 }: { c: Pick<Candidate, 'estado' | 'proxima_accion' | 'proxima_accion_en'>; ahora?: Date; lineas?: 1 | 2 }) {
+  if (!tieneAccion(c)) return null;
+  const ref = ahora ?? new Date();
+  const vencida = accionVencida(c, ref);
+  const hoy = !vencida && accionParaHoy(c, ref);
+  const cuando = c.proxima_accion_en ? fmtDay(c.proxima_accion_en) : null;
+  const Icono = vencida ? CircleAlert : hoy ? Clock : CalendarClock;
+  const tono = vencida ? 'text-danger' : hoy ? 'text-warning' : 'text-ink-muted';
+  const etiqueta = vencida ? 'Vencida' : hoy ? 'Hoy' : cuando;
+  return (
+    <span className={`flex items-start gap-1.5 text-[11.5px] leading-snug ${tono}`} title={`Próxima acción${cuando ? ` · ${cuando}` : ''}: ${c.proxima_accion}`}>
+      <Icono className="mt-px h-3 w-3 shrink-0" aria-hidden />
+      <span className={`min-w-0 ${lineas === 1 ? 'truncate' : 'line-clamp-2'}`}>
+        {etiqueta && <span className="font-medium">{etiqueta} · </span>}
+        <span className={vencida || hoy ? 'text-ink-secondary' : ''}>{c.proxima_accion}</span>
+      </span>
     </span>
   );
 }

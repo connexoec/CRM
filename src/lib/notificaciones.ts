@@ -62,6 +62,13 @@ const aviso = (
 /** Espejo de `notif__ve_area`: ¿esta persona (activa) puede VER el área? Dirección General siempre. */
 export const veArea = (p: Profile | null | undefined, permisos: ModulePermission[], area: TaskArea): boolean => !!p && canDo(p, permisos, area, 'ver');
 
+/**
+ * Espejo de `notif__ve_tarea_creador`: ¿la persona que creó el requerimiento lo ve? En Sistemas siempre (es su solicitud: la
+ * migración 0010 le deja leerla aunque no tenga permiso en el módulo); en las demás áreas, solo si ve el área.
+ */
+export const veTareaCreador = (p: Profile | null | undefined, permisos: ModulePermission[], area: TaskArea): boolean =>
+  veArea(p, permisos, area) || (area === 'SISTEMAS' && !!p && p.activo);
+
 export interface AvisosDeMiTarea {
   crear: NuevoAviso[];
   /** Si no es nulo: se retiran los avisos de esa tarea que pertenezcan a alguien fuera de esta lista (ya no la ve). */
@@ -130,7 +137,7 @@ export function avisosDeTarea(previa: Task | null, nueva: Task, actor: string | 
   }
   if (nueva.estado !== previa.estado && ESTADOS_QUE_AVISAN.includes(nueva.estado)) {
     const datos: DatosNotificacion = { ...base, estado: nueva.estado };
-    if (ve(nueva.creado_por)) out.push(nuevo(nueva.creado_por, 'REQ_ESTADO', actor, datos));
+    if (veTareaCreador(perfiles.find((p) => p.id === nueva.creado_por), permisos, nueva.area)) out.push(nuevo(nueva.creado_por, 'REQ_ESTADO', actor, datos));
     if (nueva.asignado_a !== nueva.creado_por && ve(nueva.asignado_a)) out.push(nuevo(nueva.asignado_a!, 'REQ_ESTADO', actor, datos));
   }
   return out;
@@ -161,7 +168,9 @@ export function avisosDeComentarioTarea(
   const datos: DatosNotificacion = { titulo: recortar(t.titulo, TITULO_AVISO_MAX), area: t.area, fragmento: recortar(contenido, FRAGMENTO_MAX) };
   const ve = (id: string | null) => !!id && veArea(perfiles.find((p) => p.id === id), permisos, t.area);
   const out: NuevoAviso[] = menciones.map((m) => aviso(m, 'MENCION', 'TAREA', t.id, autor, datos));
-  if (ve(t.creado_por) && !menciones.includes(t.creado_por)) out.push(aviso(t.creado_por, 'REQ_COMENTARIO', 'TAREA', t.id, autor, datos));
+  if (veTareaCreador(perfiles.find((p) => p.id === t.creado_por), permisos, t.area) && !menciones.includes(t.creado_por)) {
+    out.push(aviso(t.creado_por, 'REQ_COMENTARIO', 'TAREA', t.id, autor, datos));
+  }
   if (t.asignado_a && t.asignado_a !== t.creado_por && ve(t.asignado_a) && !menciones.includes(t.asignado_a)) {
     out.push(aviso(t.asignado_a, 'REQ_COMENTARIO', 'TAREA', t.id, autor, datos));
   }
@@ -243,10 +252,16 @@ export function textoAviso(n: Notificacion, perfiles: Profile[]): TextoAviso {
   }
 }
 
-/** A dónde lleva el aviso (los enlaces profundos que ya existen en cada módulo). */
-export function enlaceAviso(n: Pick<Notificacion, 'entidad_tipo' | 'entidad_id' | 'datos'>): string {
+/**
+ * A dónde lleva el aviso (los enlaces profundos que ya existen en cada módulo). Una solicitud a Sistemas la abre Sistemas en su
+ * tablero; quien la pidió y no tiene permiso en ese módulo la ve en «Mi espacio → Solicitudes».
+ */
+export function enlaceAviso(n: Pick<Notificacion, 'entidad_tipo' | 'entidad_id' | 'datos'>, opciones: { veSistemas?: boolean } = {}): string {
   if (n.entidad_tipo === 'MI_TAREA') return `/mi-espacio?tarea=${n.entidad_id}`;
-  return n.datos.area === 'SISTEMAS' ? `/sistemas?tab=tareas&tarea=${n.entidad_id}` : `/diseno?tarea=${n.entidad_id}`;
+  if (n.datos.area === 'SISTEMAS') {
+    return opciones.veSistemas === false ? `/mi-espacio?tab=solicitudes&solicitud=${n.entidad_id}` : `/sistemas?tab=tareas&tarea=${n.entidad_id}`;
+  }
+  return `/diseno?tarea=${n.entidad_id}`;
 }
 
 export type GrupoDia = 'HOY' | 'AYER' | 'ANTES';

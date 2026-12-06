@@ -1,6 +1,6 @@
-import { fmtDay, fmtMes, parseDia, startOfDay } from '@/lib/format';
+import { addDays, fmtDay, fmtMes, parseDia, startOfDay, toDateInput } from '@/lib/format';
 import { CANAL_LABEL } from '@/lib/labels';
-import { nivelPresupuesto, periodoDe, porCampana, ritmoCampana, enPeriodo } from '@/lib/marketing';
+import { diasSinResultados, nivelPresupuesto, periodoDe, porCampana, ritmoCampana, enPeriodo } from '@/lib/marketing';
 import type { Campaign, ChannelBudget, MarketingMetric } from '@/types/domain';
 import { CANALES_PAUTA } from '@/types/domain';
 
@@ -15,6 +15,8 @@ export interface Alerta {
   campanaId?: string;
   /** O lleva a esta pestaña. */
   tab?: TabMarketing;
+  /** Recordatorio de resultados: el día más viejo sin cargar de la campaña (`YYYY-MM-DD`), para abrir el registro directo. */
+  registrarDia?: string;
 }
 
 const ORDEN = { danger: 0, warning: 1, info: 2 } as const;
@@ -35,6 +37,7 @@ interface Entrada {
 export function calcularAlertas({ campanas, metricas, presupuestos, esCeo, puedeEditar, hoy = new Date() }: Entrada): Alerta[] {
   const out: Alerta[] = [];
   const hoyDia = startOfDay(hoy);
+  const ayer = toDateInput(addDays(hoyDia, -1));
   const porC = porCampana(metricas);
   const gastoDe = (id: string) => (porC.get(id) ?? []).reduce((s, m) => s + m.gasto, 0);
 
@@ -95,18 +98,18 @@ export function calcularAlertas({ campanas, metricas, presupuestos, esCeo, puede
     } else if (gastado > 0 && ritmoCampana(c, gastado, hoy).tono === 'rapido') {
       out.push({ id: `ritmo-${c.id}`, tono: 'warning', titulo: `${c.nombre} gasta más rápido de lo previsto`, detalle: 'A este ritmo se agotará antes de la fecha de fin.', campanaId: c.id });
     }
-    const ms = porC.get(c.id) ?? [];
-    const ultima = ms.reduce((mx, m) => (m.fecha > mx ? m.fecha : mx), '');
-    const dias = ultima ? Math.round((hoyDia.getTime() - parseDia(ultima).getTime()) / 86_400_000) : null;
-    // Si arranca hoy o más adelante todavía no hay nada que registrar.
-    const yaEmpezo = parseDia(c.fecha_inicio) < hoyDia;
-    if (puedeEditar && yaEmpezo && (dias == null || dias >= 3)) {
+    // Recordatorio: los resultados se cargan a mano, así que se avisa desde el primer día que falte (ayer), no a los 3.
+    const faltan = diasSinResultados(c, porC.get(c.id) ?? [], hoy);
+    if (puedeEditar && faltan.length > 0) {
+      const dias = faltan.map((d) => fmtDay(parseDia(d)));
       out.push({
         id: `sin-datos-${c.id}`,
-        tono: 'info',
-        titulo: `${c.nombre}: faltan resultados`,
-        detalle: dias == null ? 'Aún no se registra ningún día.' : `El último día registrado fue el ${fmtDay(parseDia(ultima))} (hace ${dias} d).`,
+        // Un día suelto es un recordatorio; si se acumulan, ya es un hueco en los datos que mueve CPA y ROAS.
+        tono: faltan.length >= 3 ? 'warning' : 'info',
+        titulo: faltan.length === 1 ? `${c.nombre}: falta cargar los resultados ${faltan[0] === ayer ? 'de ayer' : `del ${dias[0]}`}` : `${c.nombre}: faltan los resultados de ${faltan.length} días`,
+        detalle: faltan.length === 1 ? 'Cópialos del administrador de anuncios para que el gasto y el CPA estén al día.' : `Sin cargar: ${dias.length > 4 ? `${dias.slice(0, 3).join(', ')} … ${dias[dias.length - 1]}` : dias.join(', ')}.`,
         campanaId: c.id,
+        registrarDia: faltan[0],
       });
     }
   }

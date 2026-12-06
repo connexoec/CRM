@@ -28,6 +28,8 @@ interface Props {
   puedeEditar: boolean;
   onAbrirCampana: (id: string) => void;
   onIrA: (tab: TabMarketing) => void;
+  /** Abre el registro de resultados de una campaña en un día (el recordatorio «falta cargar»). */
+  onRegistrarDia?: (campanaId: string, fecha: string) => void;
 }
 
 const RANGOS = [
@@ -42,7 +44,7 @@ type MedidaId = 'gasto' | 'clics' | 'leads' | 'conversiones' | 'ingresos';
 
 const usd = (n: number | null, centavos = true) => (n == null ? '—' : fmtUsd(n, centavos));
 
-export function ResumenTab({ campanas, metricas, presupuestos, esCeo, puedeEditar, onAbrirCampana, onIrA }: Props) {
+export function ResumenTab({ campanas, metricas, presupuestos, esCeo, puedeEditar, onAbrirCampana, onIrA, onRegistrarDia }: Props) {
   const [rango, setRango] = useState<RangoId>('30');
   const [canal, setCanal] = useState<'todos' | CanalPauta>('todos');
   const [objetivo, setObjetivo] = useState<'todos' | ObjetivoCampana>('todos');
@@ -257,7 +259,7 @@ export function ResumenTab({ campanas, metricas, presupuestos, esCeo, puedeEdita
           )}
         </ChartCard>
 
-        <PanelAlertas alertas={alertas} onAbrirCampana={onAbrirCampana} onIrA={onIrA} />
+        <PanelAlertas alertas={alertas} onAbrirCampana={onAbrirCampana} onIrA={onIrA} onRegistrarDia={onRegistrarDia} />
       </div>
 
       {/* Embudos de adquisición */}
@@ -433,7 +435,7 @@ function FilaRendimiento({ nombre, t, total }: { nombre: React.ReactNode; t: Tot
 const ICONO = { danger: OctagonAlert, warning: AlertTriangle, info: Info } as const;
 const TONO = { danger: 'text-danger', warning: 'text-warning', info: 'text-info' } as const;
 
-function PanelAlertas({ alertas, onAbrirCampana, onIrA }: { alertas: Alerta[]; onAbrirCampana: (id: string) => void; onIrA: (t: TabMarketing) => void }) {
+function PanelAlertas({ alertas, onAbrirCampana, onIrA, onRegistrarDia }: { alertas: Alerta[]; onAbrirCampana: (id: string) => void; onIrA: (t: TabMarketing) => void; onRegistrarDia?: (campanaId: string, fecha: string) => void }) {
   const visibles = alertas.slice(0, 6);
   return (
     <section className="glass-panel flex flex-col rounded-lg">
@@ -453,18 +455,23 @@ function PanelAlertas({ alertas, onAbrirCampana, onIrA }: { alertas: Alerta[]; o
           {visibles.map((a) => {
             const Icono = ICONO[a.tono];
             return (
-              <li key={a.id}>
-                <button
-                  type="button"
-                  onClick={() => (a.campanaId ? onAbrirCampana(a.campanaId) : a.tab && onIrA(a.tab))}
-                  className="flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-veil/[0.04]"
-                >
+              <li key={a.id} className="flex items-start transition-colors hover:bg-veil/[0.04]">
+                <button type="button" onClick={() => (a.campanaId ? onAbrirCampana(a.campanaId) : a.tab && onIrA(a.tab))} className="flex min-w-0 flex-1 items-start gap-3 px-4 py-3 text-left">
                   <Icono className={`mt-0.5 h-4 w-4 shrink-0 ${TONO[a.tono]}`} aria-hidden />
                   <span className="min-w-0">
                     <span className="block text-[13px] font-medium leading-snug text-ink-primary">{a.titulo}</span>
                     <span className="mt-0.5 block text-[12px] leading-snug text-ink-muted">{a.detalle}</span>
                   </span>
                 </button>
+                {a.campanaId && a.registrarDia && onRegistrarDia && (
+                  <button
+                    type="button"
+                    onClick={() => onRegistrarDia(a.campanaId as string, a.registrarDia as string)}
+                    className="mr-3 mt-2.5 shrink-0 rounded-md border border-line-strong px-2.5 py-1 text-[12px] font-medium text-ink-secondary transition-colors hover:border-accent/45 hover:text-ink-primary"
+                  >
+                    Cargar
+                  </button>
+                )}
               </li>
             );
           })}

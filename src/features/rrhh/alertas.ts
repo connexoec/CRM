@@ -1,5 +1,5 @@
 import { ETAPA_LABEL } from '@/lib/labels';
-import { diasEnEtapa, enProceso, estaEstancado, hechosDe, pendientesParaAvanzar, progresoEtapa, retencion, UMBRAL_ESTANCADO_DIAS } from '@/lib/rrhh';
+import { accionParaHoy, accionVencida, diasEnEtapa, enProceso, estaEstancado, hechosDe, pendientesParaAvanzar, progresoEtapa, retencion, UMBRAL_ESTANCADO_DIAS } from '@/lib/rrhh';
 import type { Candidate, CandidateCheck, ChecklistItem } from '@/types/domain';
 
 export type TabRrhh = 'resumen' | 'pipeline' | 'formacion' | 'guia';
@@ -58,6 +58,30 @@ export function calcularAlertasRrhh({ candidatos, items, checks, hoy = new Date(
       tono: 'warning',
       titulo: `${estancados.length - MAX_ESTANCADOS} candidatos más están estancados`,
       detalle: 'Revisa el tablero: las tarjetas con reloj ámbar pasaron el tiempo esperado.',
+      tab: 'pipeline',
+    });
+  }
+
+  // 1b. Próximas acciones (0010): las que ya vencieron y las que tocan hoy. Sin la migración el campo no existe y no sale nada.
+  const vencidas = activos.filter((c) => accionVencida(c, hoy)).sort((x, y) => (x.proxima_accion_en ?? '').localeCompare(y.proxima_accion_en ?? ''));
+  if (vencidas.length > 0) {
+    out.push({
+      id: 'acciones-vencidas',
+      tono: 'danger',
+      titulo: vencidas.length === 1 ? `Acción vencida con ${vencidas[0].nombre}` : `${vencidas.length} acciones pendientes ya vencieron`,
+      detalle: vencidas.length === 1 ? `«${vencidas[0].proxima_accion}»` : vencidas.slice(0, 2).map((c) => c.nombre).join(' · ') + (vencidas.length > 2 ? ' …' : ''),
+      candidatoId: vencidas.length === 1 ? vencidas[0].id : undefined,
+      tab: 'pipeline',
+    });
+  }
+  const paraHoy = activos.filter((c) => accionParaHoy(c, hoy) && !accionVencida(c, hoy));
+  if (paraHoy.length > 0) {
+    out.push({
+      id: 'acciones-hoy',
+      tono: 'info',
+      titulo: paraHoy.length === 1 ? `Hoy toca: ${paraHoy[0].nombre}` : `${paraHoy.length} acciones para hoy`,
+      detalle: paraHoy.length === 1 ? `«${paraHoy[0].proxima_accion}»` : paraHoy.slice(0, 2).map((c) => c.nombre).join(' · ') + (paraHoy.length > 2 ? ' …' : ''),
+      candidatoId: paraHoy.length === 1 ? paraHoy[0].id : undefined,
       tab: 'pipeline',
     });
   }

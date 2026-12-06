@@ -7,13 +7,13 @@ import { Button } from '@/components/ui';
 import { useUpdateCandidate } from '@/hooks/useHub';
 import { fmtDate } from '@/lib/format';
 import { ETAPA_CORTA, ETAPA_LABEL, MOTIVO_SALIDA_LABEL, ORIGEN_LABEL } from '@/lib/labels';
-import { diasEnEtapa, estaEstancado, evaluarCambioEtapa, hechosDe, idxEtapa, progresoEtapa, UMBRAL_ESTANCADO_DIAS } from '@/lib/rrhh';
+import { accionParaHoy, diasEnEtapa, estaEstancado, evaluarCambioEtapa, hechosDe, idxEtapa, progresoEtapa, soportaAccion, tieneAccion, UMBRAL_ESTANCADO_DIAS } from '@/lib/rrhh';
 import { ETAPA_COLOR } from '@/lib/styles';
 import { notify } from '@/store/uiStore';
 import { ETAPAS_VENDEDOR, ORIGENES_CANDIDATO } from '@/types/domain';
 import type { Candidate, CandidateCheck, ChecklistItem, EtapaVendedor, OrigenCandidato, Profile } from '@/types/domain';
 import { BarraFiltros, Pastilla } from '@/features/marketing/parts';
-import { EstadoCandidatoBadge, EtapaChip, ProgresoMini, TiempoEnEtapa } from './parts';
+import { EstadoCandidatoBadge, EtapaChip, ProgresoMini, ProximaAccionChip, TiempoEnEtapa } from './parts';
 
 interface Props {
   candidatos: Candidate[];
@@ -29,7 +29,7 @@ interface Props {
 type Vista = 'tablero' | 'lista';
 
 /** Los filtros guardables del pipeline, sin filtrar (la búsqueda de texto y «Ver salidas» no se guardan). */
-const VISTA_BASE = { responsable: 'todos', origen: 'todos', estancados: 'no', vista: 'tablero' };
+const VISTA_BASE = { responsable: 'todos', origen: 'todos', estancados: 'no', accion: 'no', vista: 'tablero' };
 
 const norm = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
@@ -40,6 +40,7 @@ export function PipelineTab({ candidatos, items, checks, perfiles, puedeCrear, p
   const [responsable, setResponsable] = useState<'todos' | 'sin' | string>('todos');
   const [origen, setOrigen] = useState<'todos' | OrigenCandidato>('todos');
   const [soloEstancados, setSoloEstancados] = useState(false);
+  const [soloAccion, setSoloAccion] = useState(false);
   const [conSalidas, setConSalidas] = useState(false);
   const [dragId, setDragId] = useState<string | null>(null);
   const [overCol, setOverCol] = useState<EtapaVendedor | null>(null);
@@ -55,14 +56,17 @@ export function PipelineTab({ candidatos, items, checks, perfiles, puedeCrear, p
       if (responsable === 'sin' ? !!c.responsable_id : responsable !== 'todos' && c.responsable_id !== responsable) return false;
       if (origen !== 'todos' && c.origen !== origen) return false;
       if (soloEstancados && !estaEstancado(c, hoy)) return false;
+      if (soloAccion && !accionParaHoy(c, hoy)) return false;
       return true;
     });
-  }, [candidatos, busqueda, responsable, origen, soloEstancados, hoy]);
+  }, [candidatos, busqueda, responsable, origen, soloEstancados, soloAccion, hoy]);
 
   const abiertos = filtrados.filter((c) => c.estado === 'EN_CURSO');
   const cerrados = filtrados.filter((c) => c.estado !== 'EN_CURSO').sort((a, b) => (b.salida_en ?? '').localeCompare(a.salida_en ?? ''));
   const nEstancados = candidatos.filter((c) => estaEstancado(c, hoy)).length;
-  const hayFiltros = busqueda !== '' || responsable !== 'todos' || origen !== 'todos' || soloEstancados;
+  const hayAccion = candidatos.some(soportaAccion);
+  const nAccion = candidatos.filter((c) => accionParaHoy(c, hoy)).length;
+  const hayFiltros = busqueda !== '' || responsable !== 'todos' || origen !== 'todos' || soloEstancados || soloAccion;
 
   const infoCard = (c: Candidate) => {
     const hechos = hechosDe(c.id, checks);
@@ -130,23 +134,30 @@ export function PipelineTab({ candidatos, items, checks, perfiles, puedeCrear, p
         <Pastilla activa={soloEstancados} onClick={() => setSoloEstancados((v) => !v)} conteo={nEstancados}>
           Estancados
         </Pastilla>
+        {hayAccion && (
+          <Pastilla activa={soloAccion} onClick={() => setSoloAccion((v) => !v)} conteo={nAccion}>
+            Acción hoy
+          </Pastilla>
+        )}
         <Pastilla activa={conSalidas} onClick={() => setConSalidas((v) => !v)} conteo={candidatos.filter((c) => c.estado !== 'EN_CURSO').length}>
           Ver salidas
         </Pastilla>
         <VistasGuardadas
           clave="rrhh-pipeline"
-          actuales={{ responsable, origen, estancados: soloEstancados ? 'si' : 'no', vista }}
+          actuales={{ responsable, origen, estancados: soloEstancados ? 'si' : 'no', accion: soloAccion ? 'si' : 'no', vista }}
           porDefecto={VISTA_BASE}
           opciones={{
             responsable: ['todos', 'sin', ...responsables.map((p) => p.id)],
             origen: ['todos', ...ORIGENES_CANDIDATO],
             estancados: ['no', 'si'],
+            accion: ['no', 'si'],
             vista: ['tablero', 'lista'],
           }}
           onAplicar={(v) => {
             setResponsable(v.responsable);
             setOrigen(v.origen as 'todos' | OrigenCandidato);
             setSoloEstancados(v.estancados === 'si');
+            setSoloAccion(v.accion === 'si');
             setVista(v.vista as Vista);
           }}
         />
@@ -320,6 +331,11 @@ function TarjetaCandidato({ c, hoy, progreso, responsable, draggable, dragging, 
           <TiempoEnEtapa c={c} ahora={hoy} />
         </div>
       )}
+      {tieneAccion(c) && (
+        <div className="mt-2 border-t border-line pt-2">
+          <ProximaAccionChip c={c} ahora={hoy} />
+        </div>
+      )}
     </article>
   );
 }
@@ -338,13 +354,16 @@ function ListaCandidatos({ candidatos, items, checks, perfilDe, hoy, onAbrir }: 
 
   if (orden.length === 0) return <p className="glass-panel rounded-lg px-4 py-10 text-center text-sm text-ink-muted">Ningún candidato coincide con los filtros.</p>;
 
+  // Sin la migración 0010 la columna no existe (el campo ni siquiera viene en la fila).
+  const conAccion = candidatos.some(soportaAccion);
+
   return (
     <section className="glass-panel overflow-hidden rounded-lg">
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[820px] border-collapse text-left">
+        <table className={`w-full border-collapse text-left ${conAccion ? 'min-w-[1020px]' : 'min-w-[820px]'}`}>
           <thead>
             <tr className="border-b border-line-strong">
-              {['Candidato', 'Etapa', 'Avance', 'En la etapa', 'Responsable', 'Origen'].map((h) => (
+              {['Candidato', 'Etapa', 'Avance', 'En la etapa', ...(conAccion ? ['Próxima acción'] : []), 'Responsable', 'Origen'].map((h) => (
                 <th key={h} scope="col" className="eyebrow px-4 py-2.5">
                   {h}
                 </th>
@@ -378,6 +397,7 @@ function ListaCandidatos({ candidatos, items, checks, perfilDe, hoy, onAbrir }: 
                   </td>
                   <td className="px-4 py-3">{c.estado === 'EN_CURSO' && c.etapa !== 'ACTIVO' ? <ProgresoMini hechos={prog.hechos} total={prog.total} /> : <span className="text-[12px] text-ink-muted">—</span>}</td>
                   <td className="px-4 py-3">{c.estado === 'EN_CURSO' ? <TiempoEnEtapa c={c} ahora={hoy} /> : <span className="num text-[12px] text-ink-muted">{c.salida_en ? fmtDate(c.salida_en) : '—'}</span>}</td>
+                  {conAccion && <td className="max-w-[240px] px-4 py-3">{tieneAccion(c) ? <ProximaAccionChip c={c} ahora={hoy} /> : <span className="text-[12px] text-ink-muted">—</span>}</td>}
                   <td className="px-4 py-3">
                     {r ? (
                       <span className="inline-flex items-center gap-2 text-[12.5px] text-ink-secondary">

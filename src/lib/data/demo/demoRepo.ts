@@ -14,11 +14,15 @@ import {
 import {
   evaluarCambioEtapa,
   hechosDe,
+  normalizarAccion,
   RE_CODIGO_UTM,
+  validarAccion,
   validarCandidato,
   validarItem,
   validarSalida,
 } from '@/lib/rrhh';
+import { aplicarCambioIdea, nuevaIdea, ordenarIdeas, validarIdea } from '@/lib/ideas';
+import { esMiSolicitud, SOLICITUDES_MAX_24H, superaLimite, tareaDeSolicitud, validarSolicitud } from '@/lib/solicitudes';
 import { aplicarCambioLead, claveCliente, crearLead, elegirVendedor, validarCliente, type ContextoLead, type EventoNuevo } from '@/lib/crm';
 import { aplicarSync, type EstadoCrm } from '@/lib/crmSync';
 import { avanzarSellers, leerSellers } from './sellersFuente';
@@ -29,6 +33,7 @@ import { ensureSistemas, PLANTILLAS_ERROR } from './seedSistemas';
 import { avanzarDemo, ensureJornadas } from './seedJornadas';
 import { ensureMiEspacio } from './seedMiEspacio';
 import { ensureNotificaciones } from './seedNotificaciones';
+import { ensureMejorasRol } from './seedMejorasRol';
 import { aplicarCambioTarea, COMENTARIO_MAX, crearTarea, marcarVista, NOTA_MAX, NOTA_TITULO_MAX, puedeComentar, puedeEliminarTarea, puedeVerTarea } from '@/lib/miEspacio';
 import {
   aplicarAvisos,
@@ -97,7 +102,7 @@ function load(): DemoDB {
       if (parsed.version === DEMO_VERSION) {
         cache = parsed;
         // Una base guardada antes de existir Sistemas recibe esa área sin reiniciar el resto de la demo.
-        const nuevo = [ensureSistemas(cache), ensureJornadas(cache), ensureMiEspacio(cache), ensureNotificaciones(cache)];
+        const nuevo = [ensureSistemas(cache), ensureJornadas(cache), ensureMiEspacio(cache), ensureNotificaciones(cache), ensureMejorasRol(cache)];
         if (nuevo.some(Boolean)) persist();
         return cache;
       }
@@ -178,6 +183,11 @@ function guard(modulo: Modulo, accion: Accion, mensaje?: string): Profile {
 
 function moduloDeArea(area: TaskArea): Modulo {
   return area; // los códigos de área y de módulo coinciden
+}
+
+/** Espejo de las políticas `tasks_select` + `tasks_select_solicitante` (0010): ve el área, o es una solicitud que pidió esa persona. */
+function veTarea(p: Profile, db: DemoDB, t: Task): boolean {
+  return canDo(p, db.permissions, moduloDeArea(t.area), 'ver') || esMiSolicitud(t, p.id);
 }
 
 /**
@@ -419,9 +429,7 @@ export const demoRepo: Repo = {
   async listTasks(area) {
     const p = me();
     const db = load();
-    return db.tasks
-      .filter((t) => (!area || t.area === area) && canDo(p, db.permissions, moduloDeArea(t.area), 'ver'))
-      .map((t) => ({ ...t }));
+    return db.tasks.filter((t) => (!area || t.area === area) && veTarea(p, db, t)).map((t) => ({ ...t }));
   },
   async createTask(input) {
     const p = guard(moduloDeArea(input.area), 'crear');
@@ -480,14 +488,15 @@ export const demoRepo: Repo = {
     const db = load();
     const t = db.tasks.find((x) => x.id === taskId);
     if (!t) return [];
-    guard(moduloDeArea(t.area), 'ver');
+    if (!veTarea(me(), db, t)) throw new HubError('No tienes permiso para hacer esto.');
     return db.comments.filter((c) => c.task_id === taskId).sort((a, b) => a.creado_en.localeCompare(b.creado_en));
   },
   async addComment(taskId, contenido, menciones) {
     const db = load();
     const t = db.tasks.find((x) => x.id === taskId);
     if (!t) throw new HubError('La tarea ya no existe.');
-    const p = guard(moduloDeArea(t.area), 'ver');
+    const p = me();
+    if (!veTarea(p, db, t)) throw new HubError('No tienes permiso para hacer esto.');
     const texto = contenido.trim();
     // Como el trigger `trg_task_comments_menciones`: solo quedan las menciones válidas.
     const validas = sanearMenciones(texto, menciones ?? [], p.id, t.area, db.profiles, db.permissions);
@@ -501,7 +510,9 @@ export const demoRepo: Repo = {
     const db = load();
     const t = db.tasks.find((x) => x.id === taskId);
     if (!t) return [];
-    const p = guard(moduloDeArea(t.area), 'ver');
+    const p = me();
+    // Como `task_mencionables`: solo responde a quien ve el ÁREA (quien únicamente pidió la tarea no puede mencionar a nadie).
+    if (!canDo(p, db.permissions, moduloDeArea(t.area), 'ver')) return [];
     return mencionablesDeArea(t.area, p.id, db.profiles, db.permissions).map((x) => x.id);
   },
 
@@ -541,6 +552,7 @@ export const demoRepo: Repo = {
     guard('REDES_SOCIALES', 'eliminar', 'No tienes permiso para eliminar publicaciones.');
     const db = load();
     db.posts = db.posts.filter((x) => x.id !== id);
+    for (const idea of db.ideas ?? []) if (idea.post_id === id) idea.post_id = null; // ON DELETE SET NULL (la idea sigue «usada»)
     persist();
   },
   async requestDesign(postId, input: NewTask) {
@@ -558,6 +570,63 @@ export const demoRepo: Repo = {
     post.estado = 'ESPERANDO_DISENO';
     persist();
     return { task, post: { ...post } };
+  },
+
+  // ── Redes: banco de ideas (migración 0010) ────────────────────────────────
+  async ideasDisponible() {
+    return true;
+  },
+  async listIdeas() {
+    guard('REDES_SOCIALES', 'ver');
+    return ordenarIdeas(load().ideas ?? []).map((i) => ({ ...i }));
+  },
+  async createIdea(input) {
+    const p = guard('REDES_SOCIALES', 'crear');
+    const err = validarIdea(input);
+    if (err) throw new HubError(err);
+    const db = load();
+    const idea = nuevaIdea(input, p.id, uid(), nowIso());
+    (db.ideas ??= []).unshift(idea);
+    persist();
+    return { ...idea };
+  },
+  async updateIdea(id, patch) {
+    guard('REDES_SOCIALES', 'editar');
+    const db = load();
+    const idea = db.ideas?.find((x) => x.id === id);
+    if (!idea) throw new HubError('La idea ya no existe.');
+    if (patch.estado === 'USADA' && patch.post_id && !db.posts.some((x) => x.id === patch.post_id)) throw new HubError('La publicación ya no existe.');
+    const r = aplicarCambioIdea(idea, patch, nowIso());
+    if (!r.ok) throw new HubError(r.error);
+    Object.assign(idea, r.idea);
+    persist();
+    return { ...idea };
+  },
+  async deleteIdea(id) {
+    guard('REDES_SOCIALES', 'eliminar', 'No tienes permiso para eliminar ideas.');
+    const db = load();
+    db.ideas = (db.ideas ?? []).filter((x) => x.id !== id);
+    persist();
+  },
+
+  // ── Solicitar a Sistemas (migración 0010) ─────────────────────────────────
+  async solicitudesDisponibles() {
+    return true;
+  },
+  async solicitarSistemas(input) {
+    const p = me();
+    const err = validarSolicitud(input);
+    if (err) throw new HubError(err);
+    const db = load();
+    if (superaLimite(db.tasks, p.id, isCeo(p))) {
+      throw new HubError(`Ya hiciste ${SOLICITUDES_MAX_24H} solicitudes en las últimas 24 horas. Espera a que Sistemas las atienda o agrégalas a una existente.`);
+    }
+    const t = tareaDeSolicitud(input, p.id, uid(), nowIso());
+    db.tasks.unshift(t);
+    notificar(db, avisosDeTarea(null, t, p.id, db.profiles, db.permissions)); // trigger trg_tasks_notif: REQ_NUEVO a quienes editan Sistemas
+    persist();
+    emitSistemas();
+    return { ...t };
   },
 
   // ── Calendario ────────────────────────────────────────────────────────────
@@ -839,12 +908,13 @@ export const demoRepo: Repo = {
   },
   async createCandidate(input) {
     const p = guard('RRHH', 'crear');
-    const err = validarCandidato(input);
+    const err = validarCandidato(input) ?? validarAccion(input.proxima_accion);
     if (err) throw new HubError(err);
     const db = load();
     const ahora = nowIso();
     const c: Candidate = {
       id: uid(),
+      ...normalizarAccion(input.proxima_accion, input.proxima_accion_en, 'EN_CURSO'),
       nombre: input.nombre.trim(),
       telefono: limpio(input.telefono),
       email: limpio(input.email),
@@ -900,7 +970,7 @@ export const demoRepo: Repo = {
       utm_campaign: limpio(datos.utm_campaign !== undefined ? datos.utm_campaign : c.utm_campaign),
     };
     if (next.origen !== 'CAMPANA') next.utm_campaign = null;
-    const errDatos = validarCandidato(next);
+    const errDatos = validarCandidato(next) ?? validarAccion(next.proxima_accion);
     if (errDatos) throw new HubError(errDatos);
 
     const ahora = nowIso();
@@ -938,6 +1008,8 @@ export const demoRepo: Repo = {
       }
     }
 
+    // Como el trigger trg_candidates_zaccion (corre después del guard): recorta, quita la fecha huérfana y borra la acción de quien salió.
+    Object.assign(next, normalizarAccion(next.proxima_accion, next.proxima_accion_en, next.estado));
     next.actualizado_en = ahora;
     Object.assign(c, next);
     if (evento) db.candEvents.push({ id: uid(), candidate_id: c.id, tipo: 'ETAPA', por: p.id, ...evento });

@@ -115,7 +115,19 @@ export default function Marketing() {
       ) : (
         <>
           {tab === 'resumen' && (
-            <ResumenTab campanas={campanas} metricas={metricas} presupuestos={presupuestos} esCeo={isCeo} puedeEditar={puedeEditar} onAbrirCampana={abrirCampana} onIrA={irA} />
+            <ResumenTab
+              campanas={campanas}
+              metricas={metricas}
+              presupuestos={presupuestos}
+              esCeo={isCeo}
+              puedeEditar={puedeEditar}
+              onAbrirCampana={abrirCampana}
+              onIrA={irA}
+              onRegistrarDia={(id, fecha) => {
+                const campana = campanas.find((c) => c.id === id);
+                if (campana) setDia({ campana, fecha });
+              }}
+            />
           )}
           {tab === 'campanas' && (
             <CampanasTab

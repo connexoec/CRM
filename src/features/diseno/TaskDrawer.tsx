@@ -11,7 +11,9 @@ import { ESTADO_TAREA_LABEL } from '@/lib/labels';
 import { ESTADO_TAREA_STYLE } from '@/lib/styles';
 import { hostOf, safeUrl } from '@/lib/url';
 import { Field } from '@/components/shared';
-import type { Task } from '@/types/domain';
+import { checklistDe, conChecklist } from '@/lib/checklist';
+import type { ItemChecklist, Task } from '@/types/domain';
+import { ChecklistTarea } from './Checklist';
 import { TaskFields, taskToValues, valuesToNewTask, type TaskFormValues } from './TaskForm';
 
 interface TaskDrawerProps {
@@ -28,7 +30,11 @@ export function TaskDrawer({ task, onClose }: TaskDrawerProps) {
   const remove = useDeleteTask();
   useLeerAvisosDe(task?.id); // lo que la campana avisaba de esta tarea ya se está viendo
 
-  const initial = useMemo(() => (task ? taskToValues(task) : null), [task]);
+  // Los valores del formulario se recalculan solo si cambia algo que el formulario muestra: si se marca la lista de verificación (o llega
+  // una recarga con los mismos datos), lo que la persona estaba escribiendo no se borra.
+  const initialJson = task ? JSON.stringify(taskToValues(task)) : '';
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const initial = useMemo(() => (task ? taskToValues(task) : null), [initialJson]);
   const [values, setValues] = useState<TaskFormValues | null>(initial);
   const [confirmDel, setConfirmDel] = useState(false);
 
@@ -57,6 +63,13 @@ export function TaskDrawer({ task, onClose }: TaskDrawerProps) {
         metadata_json: n.metadata_json,
       },
     });
+  }
+
+  // La lista de verificación se guarda sola con cada cambio (no espera a «Guardar cambios») y solo toca su parte del JSON.
+  const checklist = useMemo(() => (task ? checklistDe(task) : []), [task]);
+  function guardarChecklist(items: ItemChecklist[]) {
+    if (!task) return;
+    update.mutate({ id: task.id, patch: { metadata_json: conChecklist(task.metadata_json, items) } });
   }
 
   const entregables = (task?.metadata_json.entregables ?? []).filter((e) => safeUrl(e.url));
@@ -138,6 +151,8 @@ export function TaskDrawer({ task, onClose }: TaskDrawerProps) {
               <p className="-mt-3 text-xs text-ink-muted">Tu rol puede consultar este requerimiento y comentar, pero no editarlo.</p>
             )}
 
+            {(canEdit || checklist.length > 0) && <ChecklistTarea items={checklist} readOnly={!canEdit} onChange={guardarChecklist} />}
+
             {entregables.length > 0 && (
               <div>
                 <p className="eyebrow mb-2">Entregables</p>
@@ -183,7 +198,7 @@ export function TaskDrawer({ task, onClose }: TaskDrawerProps) {
 }
 
 /** Hilo de comentarios de una tarea (lo reutilizan los requerimientos de Diseño y las tareas de Sistemas). */
-export function Comments({ taskId, meId }: { taskId: string; meId?: string }) {
+export function Comments({ taskId, meId, vacio, placeholder }: { taskId: string; meId?: string; vacio?: string; placeholder?: string }) {
   const { data: comments = [], isLoading } = useComments(taskId);
   const { data: profiles = [] } = useProfiles();
   const add = useAddComment(taskId);
@@ -199,8 +214,8 @@ export function Comments({ taskId, meId }: { taskId: string; meId?: string }) {
       onEnviar={(texto, menciones) => add.mutateAsync({ contenido: texto, menciones })}
       enviando={add.isPending}
       mencionables={mencionables}
-      vacio="Sin comentarios. Aquí se registran las observaciones de revisión y ajustes."
-      placeholder="Escribe una observación… (Ctrl + Enter para enviar)"
+      vacio={vacio ?? 'Sin comentarios. Aquí se registran las observaciones de revisión y ajustes.'}
+      placeholder={placeholder ?? 'Escribe una observación… (Ctrl + Enter para enviar)'}
     />
   );
 }

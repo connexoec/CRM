@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ArrowRightLeft, AtSign, Bell, BellRing, CheckCheck, CircleCheck, Inbox, ListTodo, MessageSquare, UserRoundCheck, X } from 'lucide-react';
 import { Avatar, Tabs } from '@/components/ui';
+import { useAuth } from '@/hooks/useAuth';
 import { useProfiles } from '@/hooks/useHub';
 import {
   avisosNavegadorDisponibles,
@@ -95,6 +96,7 @@ export function Campana() {
 
 function PanelAvisos({ avisos, sinLeer, cargando, onCerrar }: { avisos: Notificacion[]; sinLeer: number; cargando: boolean; onCerrar: () => void }) {
   const navigate = useNavigate();
+  const { can } = useAuth();
   const { data: perfiles = [] } = useProfiles();
   const marcar = useMarcarNotificaciones();
   const marcarTodas = useMarcarTodasLeidas();
@@ -108,7 +110,7 @@ function PanelAvisos({ avisos, sinLeer, cargando, onCerrar }: { avisos: Notifica
   function abrir(n: Notificacion) {
     if (!n.leido_en) marcar.mutate({ ids: [n.id], leida: true });
     onCerrar();
-    navigate(enlaceAviso(n));
+    navigate(enlaceAviso(n, { veSistemas: can('SISTEMAS', 'ver') }));
   }
 
   async function activarNavegador() {

@@ -19,6 +19,8 @@ import { enProceso, esActivo, estaEstancado } from '@/lib/rrhh';
 import { PanelMisTareasSistemas, PanelSistemas, StatSistemas } from '@/features/sistemas/DashboardPanel';
 import { PanelMiDia, StatMisTareas } from '@/features/miEspacio/MiDiaPanel';
 import { calcularAlertasCrm } from '@/features/crm/alertas';
+import { PanelVentasDia } from '@/features/crm/MiDiaVentas';
+import { PanelBandeja, PanelCarga } from '@/features/bandeja/BandejaCeo';
 import { horasSinContacto, periodoDe as periodoCrm, totalesVentas } from '@/lib/crm';
 import { ordenInicio, type PanelId, type StatId } from '@/lib/inicio';
 
@@ -154,7 +156,12 @@ export default function Dashboard() {
   };
 
   const paneles: Record<PanelId, ReactNode> = {
+    // Solo Dirección General: lo que espera su decisión y cuánto trabajo tiene cada persona.
+    BANDEJA: isCeo && <PanelBandeja />,
+    CARGA: isCeo && <PanelCarga />,
     MI_DIA: <PanelMiDia />,
+    // La cola de trabajo de quien opera ventas (el CEO tiene su bandeja y el resto de roles con «solo ver» no actúa sobre prospectos).
+    VENTAS_DIA: verVentas && !isCeo && can('VENTAS', 'editar') && <PanelVentasDia />,
     MARKETING: verMkt && (
       <Panel
         title="Marketing"

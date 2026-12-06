@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, ChevronDown, CircleAlert, ExternalLink, Mail, MessageCircle, Pencil, Phone, RotateCcw, Send, Trash2, UserX } from 'lucide-react';
-import { Badge, Button, ConfirmModal, Drawer, Textarea } from '@/components/ui';
+import { Badge, Button, ConfirmModal, Drawer, Input, Textarea } from '@/components/ui';
 import { Field } from '@/components/shared';
 import { useAuth } from '@/hooks/useAuth';
 import { Link } from 'react-router-dom';
@@ -8,11 +8,11 @@ import { useAddCandidateNote, useCrmVentas, useDeleteCandidate, useProfiles, use
 import { esDePago } from '@/lib/crm';
 import { fmtDate, relativeTime } from '@/lib/format';
 import { ESTADO_CANDIDATO_LABEL, ETAPA_AYUDA, ETAPA_CORTA, ETAPA_LABEL, FORMATO_MATERIAL_LABEL, MOTIVO_SALIDA_LABEL, ORIGEN_LABEL } from '@/lib/labels';
-import { diasEnEtapa, estaEstancado, etapaAnterior, evaluarCambioEtapa, hechosDe, idxEtapa, itemsDeEtapa, pendientesParaAvanzar, siguienteEtapa, UMBRAL_ESTANCADO_DIAS } from '@/lib/rrhh';
+import { ACCION_MAX, diaDeAccion, diasEnEtapa, estaEstancado, etapaAnterior, evaluarCambioEtapa, fechaDeAccion, hechosDe, idxEtapa, itemsDeEtapa, normalizarAccion, pendientesParaAvanzar, siguienteEtapa, soportaAccion, UMBRAL_ESTANCADO_DIAS, validarAccion } from '@/lib/rrhh';
 import { notify } from '@/store/uiStore';
 import { ETAPAS_VENDEDOR } from '@/types/domain';
 import type { Candidate, CandidateCheck, CandidateEvent, ChecklistItem, EtapaVendedor } from '@/types/domain';
-import { Aviso, EstadoCandidatoBadge, enlaceWhatsApp } from './parts';
+import { Aviso, EstadoCandidatoBadge, enlaceWhatsApp, ProximaAccionChip } from './parts';
 
 interface Props {
   candidato: Candidate | null;
@@ -250,6 +250,9 @@ export function CandidateDrawer({ candidato, items, checks, eventos, onClose, on
             </section>
           )}
 
+          {/* Próxima acción (0010): quién hace qué y para cuándo */}
+          {abierto && soportaAccion(c) && <SeccionAccion key={`${c.id}|${c.proxima_accion ?? ''}|${c.proxima_accion_en ?? ''}`} c={c} editable={puedeEditar} />}
+
           {/* Lista de la etapa actual */}
           <section aria-labelledby="h-lista">
             <div className="mb-2 flex items-baseline justify-between gap-3">
@@ -426,6 +429,103 @@ export function CandidateDrawer({ candidato, items, checks, eventos, onClose, on
         onClose={() => setConfirmarBorrar(false)}
       />
     </>
+  );
+}
+
+// ── Próxima acción ──────────────────────────────────────────────────────────
+
+/**
+ * Lo siguiente que hay que hacer con este candidato («llamar el jueves para confirmar el RUC»). Un texto corto y, si se quiere, el
+ * día. Se vuelve a montar (por `key`) cada vez que cambia lo guardado, así los campos nunca quedan con valores viejos.
+ */
+function SeccionAccion({ c, editable }: { c: Candidate; editable: boolean }) {
+  const update = useUpdateCandidate();
+  const addNota = useAddCandidateNote();
+  const [texto, setTexto] = useState(c.proxima_accion ?? '');
+  const [dia, setDia] = useState(diaDeAccion(c.proxima_accion_en));
+  const guardada = c.proxima_accion ?? '';
+  const sucio = texto.trim() !== guardada || (texto.trim() !== '' && dia !== diaDeAccion(c.proxima_accion_en));
+  const ocupado = update.isPending || addNota.isPending;
+
+  async function guardar() {
+    const error = validarAccion(texto);
+    if (error) return notify(error, 'warning');
+    try {
+      await update.mutateAsync({ id: c.id, patch: normalizarAccion(texto, fechaDeAccion(dia), c.estado) });
+      notify(texto.trim() ? 'Próxima acción guardada.' : 'Se quitó la próxima acción.', 'success');
+    } catch {
+      /* el aviso lo muestra la mutación */
+    }
+  }
+
+  async function quitar() {
+    try {
+      await update.mutateAsync({ id: c.id, patch: { proxima_accion: null, proxima_accion_en: null } });
+    } catch {
+      /* el aviso lo muestra la mutación */
+    }
+  }
+
+  /** «Hecha»: se quita de pendientes y queda una nota en la actividad para no perder el rastro de lo que se hizo. */
+  async function hecha() {
+    const que = c.proxima_accion;
+    if (!que) return;
+    try {
+      await update.mutateAsync({ id: c.id, patch: { proxima_accion: null, proxima_accion_en: null } });
+    } catch {
+      return;
+    }
+    try {
+      await addNota.mutateAsync({ candidateId: c.id, contenido: `Acción hecha: ${que}` });
+    } catch {
+      /* la acción ya se quitó; si la nota falla, el aviso lo muestra la mutación */
+    }
+    notify('Acción marcada como hecha.', 'success');
+  }
+
+  return (
+    <section aria-labelledby="h-accion">
+      <h3 id="h-accion" className="eyebrow mb-2">
+        Próxima acción
+      </h3>
+      {!editable ? (
+        c.proxima_accion ? (
+          <div className="rounded-md border border-line px-3.5 py-3">
+            <ProximaAccionChip c={c} lineas={2} />
+          </div>
+        ) : (
+          <p className="text-[12.5px] text-ink-muted">Sin acción pendiente.</p>
+        )
+      ) : (
+        <div className="space-y-3">
+          <div className="grid gap-3 sm:grid-cols-[1fr_168px]">
+            <Input id="h-accion-texto" label="¿Qué sigue?" value={texto} maxLength={ACCION_MAX} onChange={(e) => setTexto(e.target.value)} placeholder="Ej.: llamar para confirmar su RUC" />
+            <Input id="h-accion-dia" type="date" label="Para el día" value={dia} onChange={(e) => setDia(e.target.value)} disabled={!texto.trim()} />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" loading={update.isPending && sucio} disabled={!sucio || ocupado} onClick={() => void guardar()}>
+              <Check className="h-3.5 w-3.5" /> Guardar
+            </Button>
+            {c.proxima_accion && !sucio && (
+              <>
+                <Button size="sm" variant="secondary" loading={ocupado} onClick={() => void hecha()}>
+                  <Check className="h-3.5 w-3.5" /> Marcar como hecha
+                </Button>
+                <Button size="sm" variant="ghost" disabled={ocupado} onClick={() => void quitar()}>
+                  Quitar
+                </Button>
+              </>
+            )}
+            {c.proxima_accion && (
+              <span className="ml-auto min-w-0 max-w-full">
+                <ProximaAccionChip c={c} />
+              </span>
+            )}
+          </div>
+          {!c.proxima_accion && <p className="text-[11.5px] leading-snug text-ink-muted">Anota lo siguiente que hay que hacer con esta persona; aparecerá en el tablero y en el Resumen cuando llegue el día.</p>}
+        </div>
+      )}
+    </section>
   );
 }
 

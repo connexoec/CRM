@@ -325,6 +325,27 @@ export function diasDeRango(desde: string, hasta: string): string[] {
   return out;
 }
 
+/** Cuántos días hacia atrás se le recuerda a Marketing que cargue resultados (más viejo que eso ya no se persigue). */
+export const DIAS_RECORDATORIO_METRICAS = 7;
+
+/**
+ * Los días (`YYYY-MM-DD`, del más viejo al más reciente) en que una campaña en curso todavía no tiene resultados cargados.
+ *
+ * Los resultados se copian a mano del administrador de anuncios, y un día no está completo hasta que termina: por eso se
+ * recuerda desde AYER (nunca hoy) hacia atrás, sin salirse de las fechas de la campaña ni de la ventana de `atras` días.
+ * Solo cuentan las campañas ACTIVA (una pausada o finalizada ya no genera gasto que registrar).
+ */
+export function diasSinResultados(c: Pick<Campaign, 'estado' | 'fecha_inicio' | 'fecha_fin'>, ms: Pick<MarketingMetric, 'fecha'>[], hoy = new Date(), atras = DIAS_RECORDATORIO_METRICAS): string[] {
+  if (c.estado !== 'ACTIVA') return [];
+  const ayer = toDateInput(addDays(startOfDay(hoy), -1));
+  const hasta = ayer < c.fecha_fin ? ayer : c.fecha_fin;
+  const ventana = toDateInput(addDays(startOfDay(hoy), -atras));
+  const desde = ventana > c.fecha_inicio ? ventana : c.fecha_inicio;
+  if (desde > hasta) return [];
+  const cargados = new Set(ms.map((m) => m.fecha));
+  return diasDeRango(desde, hasta).filter((d) => !cargados.has(d));
+}
+
 /** Variación porcentual frente a un periodo anterior (`null` si no hay base de comparación). */
 export const variacion = (actual: number | null, previo: number | null): number | null =>
   actual == null || previo == null || previo === 0 ? null : (actual - previo) / previo;

@@ -14,9 +14,9 @@ export const STATS_INICIO = ['MIS_TAREAS', 'DISENO_CURSO', 'DISENO_VENCEN', 'RED
 export type StatId = (typeof STATS_INICIO)[number];
 
 /** Paneles de la columna principal en su orden de siempre (el del CEO). */
-export const PANELES_PRINCIPAL = ['MI_DIA', 'MARKETING', 'CRM', 'RRHH', 'SISTEMAS', 'SISTEMAS_MIS', 'MIS_REQ', 'TABLERO_DISENO'] as const;
+export const PANELES_PRINCIPAL = ['BANDEJA', 'MI_DIA', 'VENTAS_DIA', 'MARKETING', 'CRM', 'RRHH', 'SISTEMAS', 'SISTEMAS_MIS', 'MIS_REQ', 'TABLERO_DISENO'] as const;
 /** Paneles de la columna lateral en su orden de siempre. */
-export const PANELES_LATERAL = ['EVENTOS', 'PUBLICACIONES'] as const;
+export const PANELES_LATERAL = ['CARGA', 'EVENTOS', 'PUBLICACIONES'] as const;
 
 export type PanelId = (typeof PANELES_PRINCIPAL)[number] | (typeof PANELES_LATERAL)[number];
 
@@ -56,7 +56,7 @@ const POR_ROL: Partial<Record<Rol, Preferencia>> = {
   },
   VENTAS: {
     stats: ['PROSPECTOS', 'MIS_TAREAS', 'CAMPANAS', 'EVENTOS'],
-    principal: ['CRM', 'MI_DIA', 'MARKETING'],
+    principal: ['VENTAS_DIA', 'CRM', 'MI_DIA', 'MARKETING'],
     lateral: ['EVENTOS'],
   },
   SISTEMAS: {

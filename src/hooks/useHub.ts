@@ -26,14 +26,17 @@ import type {
   NewLead,
   NewMetric,
   NewPost,
+  NewSocialIdea,
   NewSysApp,
   NewSysErrorReport,
   NewTask,
   NewUtmLink,
   NewWorkSchedule,
+  NuevaSolicitud,
   OrigenEntrada,
   PostPatch,
   Rol,
+  SocialIdeaPatch,
   SysAppPatch,
   TipoInteraccion,
   VendedorPatch,
@@ -90,6 +93,10 @@ export const qk = {
   notifOk: ['notificaciones-ok'] as const,
   notificaciones: ['notificaciones'] as const,
   mencionables: (taskId: string) => ['mencionables', taskId] as const,
+  // Mejoras por rol (migración 0010)
+  ideasOk: ['ideas-ok'] as const,
+  ideas: ['ideas'] as const,
+  solicitudesOk: ['solicitudes-ok'] as const,
 };
 
 // ── Lecturas ────────────────────────────────────────────────────────────────
@@ -296,6 +303,57 @@ export function useRequestDesign() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk.posts });
       void qc.invalidateQueries({ queryKey: ['tasks'] });
+    },
+  });
+}
+
+// ── Redes: banco de ideas (migración 0010) ──────────────────────────────────
+
+/** ¿Está aplicada la 0010? Si no, la pestaña de ideas explica qué falta en vez de fallar. */
+export const useIdeasDisponible = (enabled = true) =>
+  useQuery({ queryKey: qk.ideasOk, queryFn: () => repo.ideasDisponible(), staleTime: 5 * 60_000, enabled });
+export const useIdeas = (enabled = true) => useQuery({ queryKey: qk.ideas, queryFn: () => repo.listIdeas(), enabled });
+
+export function useCreateIdea() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: NewSocialIdea) => repo.createIdea(input),
+    onError,
+    onSuccess: () => void qc.invalidateQueries({ queryKey: qk.ideas }),
+  });
+}
+
+export function useUpdateIdea() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, patch }: { id: string; patch: SocialIdeaPatch }) => repo.updateIdea(id, patch),
+    onError,
+    onSuccess: () => void qc.invalidateQueries({ queryKey: qk.ideas }),
+  });
+}
+
+export function useDeleteIdea() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => repo.deleteIdea(id),
+    onError,
+    onSuccess: () => void qc.invalidateQueries({ queryKey: qk.ideas }),
+  });
+}
+
+// ── Solicitar a Sistemas (migración 0010) ───────────────────────────────────
+
+export const useSolicitudesDisponibles = () =>
+  useQuery({ queryKey: qk.solicitudesOk, queryFn: () => repo.solicitudesDisponibles(), staleTime: 5 * 60_000 });
+
+export function useSolicitarSistemas() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: NuevaSolicitud) => repo.solicitarSistemas(input),
+    onError,
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['tasks'] });
+      void qc.invalidateQueries({ queryKey: qk.notificaciones });
     },
   });
 }

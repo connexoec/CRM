@@ -53,9 +53,21 @@ export interface Entregable {
 }
 
 /** Contenido de `tasks.metadata_json` para el área de Diseño. */
+/** Un paso de la lista de verificación de un requerimiento de Diseño (`tasks.metadata_json.checklist`). */
+export interface ItemChecklist {
+  /** Distingue la fila dentro de su lista; no es un id de base de datos. */
+  id: string;
+  texto: string;
+  hecho: boolean;
+}
+
 export interface TaskMeta {
   /** Dimensiones / formato de salida, p. ej. "1080×1350" o "Reel 9:16". */
   formato?: string;
+  /** Diseño: lista de verificación del requerimiento (guía, no bloquea nada). */
+  checklist?: ItemChecklist[];
+  /** Sistemas: la tarea nació de una solicitud de otra persona (migración 0010), no la creó el equipo de Sistemas. */
+  solicitud?: boolean;
   /** Enlaces externos de entregables (Figma, Drive, S3). */
   entregables?: Entregable[];
   /** Publicación de Redes que originó el requerimiento (inverso de task_id_relacionada). */
@@ -145,6 +157,45 @@ export interface NewPost {
 }
 
 export type PostPatch = Partial<Omit<SocialPost, 'id' | 'creado_en'>>;
+
+// ── Redes: banco de ideas (migración 0010) ──────────────────────────────────
+
+export const ESTADOS_IDEA = ['ABIERTA', 'USADA', 'DESCARTADA'] as const;
+export type EstadoIdea = (typeof ESTADOS_IDEA)[number];
+
+/** Una idea suelta de contenido. Se convierte en publicación cuando se decide usarla. */
+export interface SocialIdea {
+  id: string;
+  titulo: string;
+  nota: string | null;
+  red_social: RedSocial | null;
+  formato: string | null;
+  estado: EstadoIdea;
+  /** La publicación en la que se convirtió (solo si está «usada»; nulo si esa publicación se borró). */
+  post_id: string | null;
+  creado_por: string;
+  creado_en: string;
+  actualizado_en: string;
+}
+
+export interface NewSocialIdea {
+  titulo: string;
+  nota?: string | null;
+  red_social?: RedSocial | null;
+  formato?: string | null;
+}
+
+/** El estado «usada» solo se alcanza con una publicación enlazada (ver lib/ideas.ts). */
+export type SocialIdeaPatch = Partial<Pick<SocialIdea, 'titulo' | 'nota' | 'red_social' | 'formato' | 'estado' | 'post_id'>>;
+
+/** Lo que una persona pide a Sistemas desde cualquier módulo (migración 0010). */
+export interface NuevaSolicitud {
+  titulo: string;
+  descripcion?: string | null;
+  prioridad?: Prioridad;
+  categoria?: CategoriaSistemas | null;
+  fecha_limite?: string | null;
+}
 
 // ── Calendario ──────────────────────────────────────────────────────────────
 
@@ -374,6 +425,12 @@ export interface Candidate {
   /** Primera vez que llegó a «Vendedor activo»: base de la retención. */
   activado_en: string | null;
   salida_en: string | null;
+  /**
+   * Lo próximo que hay que hacer con esta persona («Llamar para pedir el RUC») y cuándo (migración 0010). Mismo sentido que en
+   * los prospectos del CRM. Se borra solo al descartar o dar de baja. **Ausente** (no `null`) si la migración aún no está aplicada.
+   */
+  proxima_accion?: string | null;
+  proxima_accion_en?: string | null;
   creado_por: string;
   creado_en: string;
   actualizado_en: string;
@@ -389,13 +446,29 @@ export interface NewCandidate {
   utm_campaign?: string | null;
   lider?: string | null;
   responsable_id?: string | null;
+  proxima_accion?: string | null;
+  proxima_accion_en?: string | null;
 }
 
 /** `etapa`, `estado` y los motivos pasan por las reglas del pipeline (ver lib/rrhh.ts). */
 export type CandidatePatch = Partial<
   Pick<
     Candidate,
-    'nombre' | 'telefono' | 'email' | 'ciudad' | 'ruc' | 'origen' | 'utm_campaign' | 'lider' | 'responsable_id' | 'etapa' | 'estado' | 'motivo_salida' | 'detalle_salida'
+    | 'nombre'
+    | 'telefono'
+    | 'email'
+    | 'ciudad'
+    | 'ruc'
+    | 'origen'
+    | 'utm_campaign'
+    | 'lider'
+    | 'responsable_id'
+    | 'etapa'
+    | 'estado'
+    | 'motivo_salida'
+    | 'detalle_salida'
+    | 'proxima_accion'
+    | 'proxima_accion_en'
   >
 >;
 

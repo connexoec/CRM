@@ -7,6 +7,7 @@ import { ensureSistemas } from './seedSistemas';
 import { ensureJornadas } from './seedJornadas';
 import { ensureMiEspacio } from './seedMiEspacio';
 import { ensureNotificaciones } from './seedNotificaciones';
+import { ensureMejorasRol } from './seedMejorasRol';
 import { WIKI_RRHH_INDICADORES, WIKI_RRHH_PIPELINE, WIKI_RRHH_RUC } from './seedWikiRrhh';
 import { WIKI_MKT_APROBACION, WIKI_MKT_METRICAS, WIKI_MKT_UTM } from './seedWikiMarketing';
 import { WIKI_VENTAS_LEADS, WIKI_VENTAS_PUENTE, WIKI_VENTAS_REPARTO } from './seedWikiVentas';
@@ -26,6 +27,7 @@ import type {
   WorkSession,
   ModulePermission,
   Profile,
+  SocialIdea,
   SocialPost,
   SysApp,
   SysError,
@@ -89,6 +91,9 @@ export interface DemoDB {
   misNotas: UserNote[];
   // Notificaciones: la campana de cada persona (las agrega `ensureNotificaciones`; ver seedNotificaciones.ts)
   notificaciones: Notificacion[];
+  // Mejoras por rol (paso 4; las agrega `ensureMejorasRol`; ver seedMejorasRol.ts): banco de ideas de Redes.
+  // (La próxima acción de los candidatos vive en `candidates`; las solicitudes a Sistemas, en `tasks`.)
+  ideas: SocialIdea[];
 }
 
 /** Súbelo cuando cambie la forma o el contenido de la semilla: fuerza a re-sembrar la demo. */
@@ -600,5 +605,6 @@ export function buildSeed(): DemoDB {
   ensureJornadas(db);
   ensureMiEspacio(db);
   ensureNotificaciones(db);
+  ensureMejorasRol(db);
   return db;
 }

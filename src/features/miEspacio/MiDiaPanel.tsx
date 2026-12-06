@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowUpRight, CheckCircle2, Pin, Plus } from 'lucide-react';
+import { ArrowUpRight, CheckCircle2, Headset, Pin, Plus } from 'lucide-react';
 import { Button, Input } from '@/components/ui';
 import { Panel, Stat } from '@/components/shared';
 import { useAuth } from '@/hooks/useAuth';
-import { useProfiles } from '@/hooks/useHub';
+import { useProfiles, useSolicitudesDisponibles, useTasks } from '@/hooks/useHub';
 import { useCreateMiTarea, useMiEspacio, useMisNotas, useUpdateMiTarea } from '@/hooks/useMiEspacio';
 import { TITULO_MAX, estaAbierta, ordenarNotas, resumenEquipo, resumenMiDia, tituloDeNota } from '@/lib/miEspacio';
+import { esSolicitud, estadoSolicitud, misSolicitudes } from '@/lib/solicitudes';
 import { TareaFila } from './parts';
 
 const MAX_FILAS = 5;
@@ -30,6 +31,14 @@ export function PanelMiDia() {
   const crear = useCreateMiTarea();
   const actualizar = useUpdateMiTarea();
   const [texto, setTexto] = useState('');
+
+  // Lo que pedí a Sistemas (0010): un acceso directo para pedir y para ver cuántas siguen abiertas.
+  const { data: solicitudesOk = false } = useSolicitudesDisponibles();
+  const tareasSistemas = useTasks('SISTEMAS', solicitudesOk);
+  const solicitudesAbiertas = useMemo(
+    () => misSolicitudes(tareasSistemas.data ?? [], yo).filter((t) => esSolicitud(t) && estadoSolicitud(t).abierta).length,
+    [tareasSistemas.data, yo],
+  );
 
   const r = useMemo(() => resumenMiDia(tareas, yo), [tareas, yo]);
   const equipo = useMemo(() => {
@@ -125,6 +134,22 @@ export function PanelMiDia() {
             </button>
           ))}
         </div>
+      )}
+
+      {solicitudesOk && (
+        <Link to="/mi-espacio?tab=solicitudes" className="flex items-center justify-between gap-3 border-t border-line px-4 py-3 text-[12.5px] transition-colors hover:bg-veil/[0.04]">
+          <span className="inline-flex items-center gap-2 text-ink-secondary">
+            <Headset className="h-3.5 w-3.5 text-ink-muted" aria-hidden />
+            {solicitudesAbiertas > 0 ? (
+              <>
+                Pediste a Sistemas: <strong className="num font-medium text-ink-primary">{solicitudesAbiertas}</strong> {solicitudesAbiertas === 1 ? 'solicitud abierta' : 'solicitudes abiertas'}
+              </>
+            ) : (
+              '¿Algo que Sistemas deba resolver? Pídelo aquí'
+            )}
+          </span>
+          <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-accent-text" aria-hidden />
+        </Link>
       )}
 
       {equipo && (

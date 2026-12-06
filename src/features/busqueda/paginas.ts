@@ -35,6 +35,7 @@ interface Subseccion {
 
 const SUBSECCIONES: Subseccion[] = [
   { padre: '/mi-espacio', to: '/mi-espacio?tab=notas', titulo: 'Mis notas', palabras: ['apuntes', 'notas privadas'] },
+  { padre: '/mi-espacio', to: '/mi-espacio?tab=solicitudes', titulo: 'Pedir a Sistemas (mis solicitudes)', palabras: ['solicitud', 'solicitar', 'soporte', 'ayuda', 'error', 'falla', 'ticket', 'sistemas'] },
   { padre: '/mi-espacio', to: '/mi-espacio?tab=equipo', titulo: 'Tareas del equipo', palabras: ['asignadas', 'carga', 'equipo'], regla: { ceoOnly: true } },
   { padre: '/marketing', to: '/marketing?tab=campanas', titulo: 'Campañas', palabras: ['aprobacion', 'pauta'] },
   { padre: '/marketing', to: '/marketing?tab=presupuestos', titulo: 'Presupuestos de Marketing', palabras: ['topes', 'gasto', 'canal'] },
