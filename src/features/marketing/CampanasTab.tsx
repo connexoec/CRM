@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Check, Megaphone, Plus, Search, X } from 'lucide-react';
 import { Button, Input, Select } from '@/components/ui';
 import { EmptyState } from '@/components/layout/PageHeader';
+import { VistasGuardadas } from '@/components/VistasGuardadas';
 import { fmtDay, fmtInt, fmtUsd, parseDia } from '@/lib/format';
 import { CANAL_LABEL, ESTADO_CAMPANA_LABEL, ETAPAS_EMBUDO, OBJETIVO_CORTO } from '@/lib/labels';
 import { nivelPresupuesto, porCampana, ratios, sumar } from '@/lib/marketing';
@@ -21,6 +22,10 @@ interface Props {
   onNueva: () => void;
   onDecidir: (c: Campaign, modo: 'APROBADA' | 'RECHAZADA') => void;
 }
+
+/** Los filtros guardables de esta pestaña, sin filtrar (la búsqueda de texto no se guarda). */
+const VISTA_BASE = { estado: 'todos', canal: 'todos' };
+const VISTA_OPCIONES = { estado: ['todos', ...ESTADOS_CAMPANA], canal: ['todos', ...CANALES_PAUTA] };
 
 /** Primero lo que pide una acción, luego lo que corre, al final lo cerrado. */
 const ORDEN: CampanaEstado[] = ['PENDIENTE_APROBACION', 'ACTIVA', 'PAUSADA', 'APROBADA', 'BORRADOR', 'RECHAZADA', 'FINALIZADA'];
@@ -89,6 +94,16 @@ export function CampanasTab({ campanas, metricas, estado, onEstado, esCeo, puede
               ))}
             </Select>
           </div>
+          <VistasGuardadas
+            clave="marketing-campanas"
+            actuales={{ estado, canal }}
+            porDefecto={VISTA_BASE}
+            opciones={VISTA_OPCIONES}
+            onAplicar={(v) => {
+              onEstado(v.estado as 'todos' | CampanaEstado);
+              setCanal(v.canal as 'todos' | CanalPauta);
+            }}
+          />
         </div>
       </BarraFiltros>
 

@@ -12,7 +12,10 @@ export interface Toast {
 interface UIState {
   theme: Theme;
   sidebarOpen: boolean;
+  /** El buscador global (Ctrl + K) está abierto. */
+  paletaAbierta: boolean;
   toasts: Toast[];
+  setPaletaAbierta: (abierta: boolean) => void;
   setTheme: (theme: Theme) => void;
   toggleTheme: () => void;
   toggleSidebar: () => void;
@@ -33,8 +36,10 @@ applyTheme(stored);
 export const useUIStore = create<UIState>((set, get) => ({
   theme: stored,
   sidebarOpen: false,
+  paletaAbierta: false,
   toasts: [],
 
+  setPaletaAbierta: (abierta) => set({ paletaAbierta: abierta }),
   setTheme: (theme) => {
     applyTheme(theme);
     localStorage.setItem(THEME_KEY, theme);

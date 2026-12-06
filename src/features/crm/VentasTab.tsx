@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, Download, Receipt } from 'lucide-react';
 import { Badge, Button, Select } from '@/components/ui';
 import { EmptyState } from '@/components/layout/PageHeader';
+import { VistasGuardadas } from '@/components/VistasGuardadas';
 import { Pastilla } from '@/features/marketing/parts';
 import { etiquetaPeriodo, periodoAnterior, periodoDe, periodoSiguiente, totalesVentas } from '@/lib/crm';
 import { fmtDate, fmtInt, fmtUsd } from '@/lib/format';
@@ -20,6 +21,9 @@ interface Props {
   onAbrirVendedor: (id: string) => void;
   onAbrirLead: (id: string) => void;
 }
+
+/** Los filtros guardables de Ventas, sin filtrar. El mes no se guarda: una vista siempre abre el mes en curso. */
+const VISTA_BASE = { vendedor: 'todos', plan: 'todos' };
 
 export function VentasTab({ ventas, clientes, vendedores, leads, onAbrirCliente, onAbrirVendedor, onAbrirLead }: Props) {
   const hoy = useMemo(() => new Date(), []);
@@ -96,6 +100,16 @@ export function VentasTab({ ventas, clientes, vendedores, leads, onAbrirCliente,
             ))}
           </Select>
         </div>
+        <VistasGuardadas
+          clave="crm-ventas"
+          actuales={{ vendedor, plan }}
+          porDefecto={VISTA_BASE}
+          opciones={{ vendedor: ['todos', ...vendedoresDelMes.map((v) => v.id)], plan: ['todos', ...PLANES] }}
+          onAplicar={(v) => {
+            setVendedor(v.vendedor);
+            setPlan(v.plan as 'todos' | PlanCrm);
+          }}
+        />
         {nAnuladas > 0 && (
           <Pastilla activa={conAnuladas} onClick={() => setConAnuladas((v) => !v)} conteo={nAnuladas}>
             Ver anuladas

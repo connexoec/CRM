@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, Bug, ChevronsUpDown, KanbanSquare, List, Plus, Search, Server } from 'lucide-react';
 import { Avatar, AvatarEmpty, Button, Input, Select, Tabs } from '@/components/ui';
 import { DeadlineChip, PrioridadBadge } from '@/components/shared';
+import { VistasGuardadas } from '@/components/VistasGuardadas';
 import { Kanban } from '@/features/diseno/Kanban';
 import { useAuth } from '@/hooks/useAuth';
 import { useProfiles, useUpdateTask } from '@/hooks/useHub';
@@ -13,6 +14,9 @@ import type { CategoriaSistemas, Prioridad, Profile, SysApp, Task, TaskEstado } 
 import { TareaFormModal } from './TareaForm';
 
 type Vista = 'tablero' | 'lista';
+
+/** Los filtros guardables de Tareas, sin filtrar (la búsqueda de texto no se guarda). */
+const VISTA_BASE = { quien: 'todos', prio: 'todas', cat: 'todas', app: 'todas' };
 
 interface TareasTabProps {
   tareas: Task[];
@@ -151,6 +155,23 @@ export function TareasTab({ tareas, activos, onAbrir }: TareasTabProps) {
                 ))}
             </Select>
           </div>
+          <VistasGuardadas
+            clave="sistemas-tareas"
+            actuales={{ quien, prio, cat, app }}
+            porDefecto={VISTA_BASE}
+            opciones={{
+              quien: ['todos', 'mios', 'sin', ...responsables.map((p) => p.id)],
+              prio: ['todas', ...PRIORIDADES],
+              cat: ['todas', ...CATEGORIAS_SISTEMAS],
+              app: ['todas', ...activos.filter((a) => !a.archivada).map((a) => a.id)],
+            }}
+            onAplicar={(v) => {
+              setQuien(v.quien);
+              setPrio(v.prio as 'todas' | Prioridad);
+              setCat(v.cat as 'todas' | CategoriaSistemas);
+              setApp(v.app);
+            }}
+          />
           {hayFiltros && (
             <Button
               variant="ghost"

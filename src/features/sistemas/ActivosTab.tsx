@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Plus, Search } from 'lucide-react';
 import { Avatar, Button, Input, Select } from '@/components/ui';
+import { VistasGuardadas } from '@/components/VistasGuardadas';
 import { useAuth } from '@/hooks/useAuth';
 import { ENTORNO_LABEL, ESTADO_ACTIVO_LABEL, TIPO_ACTIVO_LABEL } from '@/lib/labels';
 import { ORDEN_SALUD, esAbierto, saludActivo } from '@/lib/sistemas';
@@ -17,6 +18,10 @@ interface ActivosTabProps {
 }
 
 const PESO_CRITICIDAD: Record<Criticidad, number> = Object.fromEntries(CRITICIDADES.map((c, i) => [c, i])) as Record<Criticidad, number>;
+
+/** Los filtros guardables del inventario, sin filtrar (la búsqueda de texto no se guarda). */
+const VISTA_BASE = { tipo: 'todos', estado: 'todos' };
+const VISTA_OPCIONES = { tipo: ['todos', ...TIPOS_ACTIVO], estado: ['todos', ...ESTADOS_ACTIVO] };
 
 /** Inventario de aplicaciones, servicios, integraciones, dominios y licencias de todo Connexo. */
 export function ActivosTab({ activos, errores, profiles, onAbrir, onNueva }: ActivosTabProps) {
@@ -73,6 +78,16 @@ export function ActivosTab({ activos, errores, profiles, onAbrir, onNueva }: Act
             ))}
           </Select>
         </div>
+        <VistasGuardadas
+          clave="sistemas-aplicaciones"
+          actuales={{ tipo, estado }}
+          porDefecto={VISTA_BASE}
+          opciones={VISTA_OPCIONES}
+          onAplicar={(v) => {
+            setTipo(v.tipo as 'todos' | TipoActivo);
+            setEstado(v.estado as 'todos' | EstadoActivo);
+          }}
+        />
         {hayFiltros && (
           <Button
             variant="ghost"

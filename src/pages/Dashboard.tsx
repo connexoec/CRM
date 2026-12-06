@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { Fragment, useMemo, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { AlertTriangle, ArrowUpRight, CalendarDays, CheckCircle2, Inbox, Info, OctagonAlert } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
@@ -20,6 +20,7 @@ import { PanelMisTareasSistemas, PanelSistemas, StatSistemas } from '@/features/
 import { PanelMiDia, StatMisTareas } from '@/features/miEspacio/MiDiaPanel';
 import { calcularAlertasCrm } from '@/features/crm/alertas';
 import { horasSinContacto, periodoDe as periodoCrm, totalesVentas } from '@/lib/crm';
+import { ordenInicio, type PanelId, type StatId } from '@/lib/inicio';
 
 function saludo(): string {
   const h = new Date().getHours();
@@ -136,6 +137,322 @@ export default function Dashboard() {
     (verDiseno && tasksQ.isLoading) || (verRedes && postsQ.isLoading) || (verCal && eventsQ.isLoading) || (verMkt && (campanasQ.isLoading || metricasQ.isLoading || presupuestosQ.isLoading));
   const nombre = profile?.nombre.split(' ')[0] ?? '';
 
+
+  // Cada cifra y cada panel tiene su nombre; el orden en que salen depende del rol (ver `lib/inicio.ts`) y lo que se dibuja, del permiso.
+  const orden = useMemo(() => ordenInicio(profile?.rol_principal), [profile?.rol_principal]);
+
+  const cifras: Record<StatId, ReactNode> = {
+    MIS_TAREAS: <StatMisTareas />,
+    DISENO_CURSO: verDiseno && <Stat label="Piezas en curso" value={d.activas.length} hint="Requerimientos abiertos en Diseño" ember />,
+    DISENO_VENCEN: verDiseno && <Stat label="Vencen esta semana" value={d.vencenSemana.length} hint="Incluye las ya vencidas" />,
+    REDES: verRedes && <Stat label="Publicaciones · 7 días" value={d.postsSemana.length} hint="Programadas o por cerrar" />,
+    EVENTOS: verCal && <Stat label="Eventos · 7 días" value={d.eventosSemana.length} hint="Los que tienes permitido ver" />,
+    CAMPANAS: verMkt && <Stat label="Campañas activas" value={mkt.activas} hint="Con pauta en curso" />,
+    RRHH: verRrhh && <Stat label="Candidatos en proceso" value={rrhh.enProceso} hint={rrhh.estancados > 0 ? `${rrhh.estancados} estancados` : 'Ninguno estancado'} />,
+    PROSPECTOS: verVentas && <Stat label="Prospectos abiertos" value={crm.abiertos} hint={crm.sinContacto > 0 ? `${crm.sinContacto} sin contacto a tiempo` : 'Todos atendidos a tiempo'} />,
+    SISTEMAS: verSis && <StatSistemas />,
+  };
+
+  const paneles: Record<PanelId, ReactNode> = {
+    MI_DIA: <PanelMiDia />,
+    MARKETING: verMkt && (
+      <Panel
+        title="Marketing"
+        ember={isCeo && mkt.alertas.some((a) => a.id === 'por-aprobar')}
+        action={
+          <Link to="/marketing" className="inline-flex items-center gap-1 text-xs font-medium text-accent-text hover:underline">
+            Abrir Marketing <ArrowUpRight className="h-3 w-3" />
+          </Link>
+        }
+      >
+        <div className="border-b border-line px-4 py-4">
+          <div className="flex items-end justify-between gap-3">
+            <div>
+              <p className="eyebrow">Gasto de {fmtMes(parseDia(mkt.periodo)).toLowerCase()}</p>
+              <p className="mt-1.5 font-sans text-[26px] font-semibold leading-none tracking-tight text-ink-primary">{fmtUsd(mkt.gastado)}</p>
+            </div>
+            <p className="text-right text-[12.5px] text-ink-muted">
+              {mkt.tope > 0 ? (
+                <>
+                  de <span className="num text-ink-secondary">{fmtUsd(mkt.tope)}</span> · <span className="num text-ink-secondary">{fmtPct(mkt.gastado / mkt.tope, 0)}</span>
+                </>
+              ) : (
+                'Sin tope asignado'
+              )}
+            </p>
+          </div>
+          <div className="mt-3">
+            <Meter ratio={mkt.tope > 0 ? mkt.gastado / mkt.tope : 0} nivel={nivelPresupuesto(mkt.gastado, mkt.tope)} etiqueta="Gasto del mes frente al tope total" />
+          </div>
+          <p className={`mt-1.5 text-[11.5px] font-medium ${NIVEL_STYLE[nivelPresupuesto(mkt.gastado, mkt.tope)].text}`}>{NIVEL_STYLE[nivelPresupuesto(mkt.gastado, mkt.tope)].label}</p>
+        </div>
+        {mkt.alertas.length === 0 ? (
+          <div className="flex items-center justify-center gap-2 px-4 py-7 text-sm text-ink-muted">
+            <CheckCircle2 className="h-4 w-4 text-success" /> Nada pendiente en Marketing.
+          </div>
+        ) : (
+          <ul className="divide-hair">
+            {mkt.alertas.slice(0, 4).map((a) => {
+              const Icono = a.tono === 'danger' ? OctagonAlert : a.tono === 'warning' ? AlertTriangle : Info;
+              const color = a.tono === 'danger' ? 'text-danger' : a.tono === 'warning' ? 'text-warning' : 'text-info';
+              return (
+                <li key={a.id}>
+                  <button
+                    onClick={() => navigate(a.campanaId ? `/marketing?tab=campanas&campana=${a.campanaId}` : `/marketing?tab=${a.tab ?? 'campanas'}`)}
+                    className="flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-veil/[0.04]"
+                  >
+                    <Icono className={`mt-0.5 h-4 w-4 shrink-0 ${color}`} aria-hidden />
+                    <span className="min-w-0">
+                      <span className="block text-[13px] font-medium leading-snug text-ink-primary">{a.titulo}</span>
+                      <span className="mt-0.5 block truncate text-[12px] text-ink-muted">{a.detalle}</span>
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Panel>
+    ),
+    CRM: verVentas && (
+      <Panel
+        title="CRM de ventas"
+        ember={crm.alertas.some((a) => a.tono === 'danger')}
+        action={
+          <Link to="/crm" className="inline-flex items-center gap-1 text-xs font-medium text-accent-text hover:underline">
+            Abrir CRM <ArrowUpRight className="h-3 w-3" />
+          </Link>
+        }
+      >
+        <div className="grid grid-cols-3 divide-x divide-line border-b border-line">
+          {[
+            { etiqueta: 'Facturado del mes', valor: fmtUsd(crm.facturado) },
+            { etiqueta: 'Prospectos abiertos', valor: String(crm.abiertos) },
+            { etiqueta: 'Sin contacto', valor: String(crm.sinContacto) },
+          ].map((k) => (
+            <div key={k.etiqueta} className="px-4 py-4">
+              <p className="eyebrow">{k.etiqueta}</p>
+              <p className="num mt-1.5 text-[26px] font-medium leading-none text-ink-primary">{k.valor}</p>
+            </div>
+          ))}
+        </div>
+        {crm.alertas.length === 0 ? (
+          <div className="flex items-center justify-center gap-2 px-4 py-7 text-sm text-ink-muted">
+            <CheckCircle2 className="h-4 w-4 text-success" /> Todo en orden en el CRM.
+          </div>
+        ) : (
+          <ul className="divide-hair">
+            {crm.alertas.slice(0, 4).map((a) => {
+              const Icono = a.tono === 'danger' ? OctagonAlert : a.tono === 'warning' ? AlertTriangle : Info;
+              const color = a.tono === 'danger' ? 'text-danger' : a.tono === 'warning' ? 'text-warning' : 'text-info';
+              const destino = a.leadId ? `/crm?tab=leads&lead=${a.leadId}` : a.clienteId ? `/crm?tab=clientes&cliente=${a.clienteId}` : `/crm?tab=${a.tab ?? 'leads'}`;
+              return (
+                <li key={a.id}>
+                  <button onClick={() => navigate(destino)} className="flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-veil/[0.04]">
+                    <Icono className={`mt-0.5 h-4 w-4 shrink-0 ${color}`} aria-hidden />
+                    <span className="min-w-0">
+                      <span className="block text-[13px] font-medium leading-snug text-ink-primary">{a.titulo}</span>
+                      <span className="mt-0.5 block truncate text-[12px] text-ink-muted">{a.detalle}</span>
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Panel>
+    ),
+    RRHH: verRrhh && (
+      <Panel
+        title="RR.HH."
+        action={
+          <Link to="/rrhh" className="inline-flex items-center gap-1 text-xs font-medium text-accent-text hover:underline">
+            Abrir RR.HH. <ArrowUpRight className="h-3 w-3" />
+          </Link>
+        }
+      >
+        <div className="grid grid-cols-3 divide-x divide-line border-b border-line">
+          {[
+            { etiqueta: 'En proceso', valor: rrhh.enProceso },
+            { etiqueta: 'Vendedores activos', valor: rrhh.activos },
+            { etiqueta: 'Estancados', valor: rrhh.estancados },
+          ].map((k) => (
+            <div key={k.etiqueta} className="px-4 py-4">
+              <p className="eyebrow">{k.etiqueta}</p>
+              <p className="num mt-1.5 text-[26px] font-medium leading-none text-ink-primary">{k.valor}</p>
+            </div>
+          ))}
+        </div>
+        {rrhh.alertas.length === 0 ? (
+          <div className="flex items-center justify-center gap-2 px-4 py-7 text-sm text-ink-muted">
+            <CheckCircle2 className="h-4 w-4 text-success" /> Nadie estancado en el pipeline.
+          </div>
+        ) : (
+          <ul className="divide-hair">
+            {rrhh.alertas.slice(0, 4).map((a) => {
+              const Icono = a.tono === 'danger' ? OctagonAlert : a.tono === 'warning' ? AlertTriangle : Info;
+              const color = a.tono === 'danger' ? 'text-danger' : a.tono === 'warning' ? 'text-warning' : 'text-info';
+              return (
+                <li key={a.id}>
+                  <button
+                    onClick={() => navigate(a.candidatoId ? `/rrhh?tab=pipeline&candidato=${a.candidatoId}` : `/rrhh?tab=${a.tab ?? 'pipeline'}`)}
+                    className="flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-veil/[0.04]"
+                  >
+                    <Icono className={`mt-0.5 h-4 w-4 shrink-0 ${color}`} aria-hidden />
+                    <span className="min-w-0">
+                      <span className="block text-[13px] font-medium leading-snug text-ink-primary">{a.titulo}</span>
+                      <span className="mt-0.5 block truncate text-[12px] text-ink-muted">{a.detalle}</span>
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Panel>
+    ),
+    SISTEMAS: verSis && <PanelSistemas />,
+    SISTEMAS_MIS: verSis && <PanelMisTareasSistemas />,
+    MIS_REQ: verDiseno && (
+      <Panel
+        title="Mis requerimientos"
+        action={
+          <Link to="/diseno" className="inline-flex items-center gap-1 text-xs font-medium text-accent-text hover:underline">
+            Abrir tablero <ArrowUpRight className="h-3 w-3" />
+          </Link>
+        }
+      >
+        {d.mias.length === 0 ? (
+          <Vacio texto="No tienes requerimientos asignados." />
+        ) : (
+          <ul className="divide-hair">
+            {d.mias.slice(0, 6).map((t) => (
+              <li key={t.id}>
+                <button
+                  onClick={() => navigate(`/diseno?tarea=${t.id}`)}
+                  className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-veil/[0.04]"
+                >
+                  <span className={`h-9 w-[3px] shrink-0 rounded-full ${PRIORIDAD_BAR[t.prioridad]}`} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13.5px] font-medium text-ink-primary">{t.titulo}</span>
+                    <span className="mt-1 flex items-center gap-3">
+                      <DeadlineChip iso={t.fecha_limite} />
+                      <span className={`text-[11.5px] ${ESTADO_TAREA_STYLE[t.estado].text}`}>{ESTADO_TAREA_LABEL[t.estado]}</span>
+                    </span>
+                  </span>
+                  <PrioridadBadge prioridad={t.prioridad} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
+    ),
+    TABLERO_DISENO: verDiseno && (
+      <Panel title="Estado del tablero de Diseño">
+        <div className="px-4 py-4">
+          {d.tasks.length === 0 ? (
+            <Vacio texto="Aún no hay requerimientos." />
+          ) : (
+            <>
+              <div className="flex h-2 overflow-hidden rounded-full bg-surface-elevated">
+                {d.porEstado.map(({ estado, n }) =>
+                  n > 0 ? (
+                    <span
+                      key={estado}
+                      className={ESTADO_TAREA_STYLE[estado].bar}
+                      style={{ width: `${(n / d.tasks.length) * 100}%` }}
+                      title={`${ESTADO_TAREA_LABEL[estado]}: ${n}`}
+                    />
+                  ) : null,
+                )}
+              </div>
+              <ul className="mt-4 grid grid-cols-2 gap-x-6 gap-y-2.5 sm:grid-cols-3">
+                {d.porEstado.map(({ estado, n }) => (
+                  <li key={estado} className="flex items-center gap-2 text-[12.5px] text-ink-secondary">
+                    <span className={`h-2 w-2 rounded-full ${ESTADO_TAREA_STYLE[estado].dot}`} />
+                    <span className="flex-1 truncate">{ESTADO_TAREA_LABEL[estado]}</span>
+                    <span className="num text-ink-primary">{n}</span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
+      </Panel>
+    ),
+    EVENTOS: verCal && (
+      <Panel
+        title="Próximos eventos"
+        action={
+          <Link to="/calendario" className="inline-flex items-center gap-1 text-xs font-medium text-accent-text hover:underline">
+            Calendario <ArrowUpRight className="h-3 w-3" />
+          </Link>
+        }
+      >
+        {d.proxEventos.length === 0 ? (
+          <Vacio texto="No hay eventos próximos." icon={<CalendarDays className="h-4 w-4" />} />
+        ) : (
+          <ul className="divide-hair">
+            {d.proxEventos.slice(0, 5).map((e) => {
+              const s = TIPO_EVENTO_STYLE[e.tipo_evento];
+              const ini = new Date(e.fecha_inicio);
+              return (
+                <li key={e.id} className="flex items-center gap-3 px-4 py-3">
+                  <span className="w-11 shrink-0 rounded-md border border-line bg-surface-elevated py-1 text-center">
+                    <span className="num block text-[15px] leading-tight text-ink-primary">{ini.getDate()}</span>
+                    <span className="eyebrow block !text-[9px]">{fmtDay(ini).split(' ')[1]}</span>
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13px] font-medium text-ink-primary">{e.titulo}</span>
+                    <span className="mt-0.5 flex items-center gap-2 text-[11.5px] text-ink-muted">
+                      <span className="num">{fmtTime(e.fecha_inicio)}</span>
+                      <span className={`inline-flex items-center gap-1 rounded-sm border px-1.5 py-px text-[10.5px] ${s.chip}`}>
+                        {TIPO_EVENTO_LABEL[e.tipo_evento]}
+                      </span>
+                    </span>
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Panel>
+    ),
+    PUBLICACIONES: verRedes && (
+      <Panel
+        title="Publicaciones próximas"
+        action={
+          <Link to="/redes" className="inline-flex items-center gap-1 text-xs font-medium text-accent-text hover:underline">
+            Ver parrilla <ArrowUpRight className="h-3 w-3" />
+          </Link>
+        }
+      >
+        {d.proxPosts.length === 0 ? (
+          <Vacio texto="No hay publicaciones pendientes." />
+        ) : (
+          <ul className="divide-hair">
+            {d.proxPosts.slice(0, 5).map((p) => (
+              <li key={p.id} className="px-4 py-3">
+                <div className="flex items-center justify-between gap-2">
+                  <RedChip red={p.red_social} />
+                  <Badge variant={ESTADO_POST_BADGE[p.estado]}>{ESTADO_POST_LABEL[p.estado]}</Badge>
+                </div>
+                <p className="mt-1.5 truncate text-[13px] text-ink-primary">{p.titulo}</p>
+                <p className="num mt-0.5 text-[11.5px] text-ink-muted">
+                  {fmtDay(p.fecha_publicacion)} · {fmtTime(p.fecha_publicacion)}
+                </p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
+    ),
+  };
+
+  const hayLateral = orden.lateral.some((id) => Boolean(paneles[id]));
+  const sinModulos = !verDiseno && !verRedes && !verCal && !verMkt && !verRrhh && !verVentas && !verSis;
+
   return (
     <div>
       <PageHeader eyebrow={fmtWeekdayLong(new Date())} title={`${saludo()}, ${nombre}`} description="Esto es lo que está en movimiento en Connexo hoy." />
@@ -146,334 +463,31 @@ export default function Dashboard() {
         </div>
       ) : (
         <div className="space-y-6">
-          {/* Resumen */}
+          {/* Resumen: primero las cifras de tu área */}
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <StatMisTareas />
-            {verDiseno && (
-              <>
-                <Stat label="Piezas en curso" value={d.activas.length} hint="Requerimientos abiertos en Diseño" ember />
-                <Stat label="Vencen esta semana" value={d.vencenSemana.length} hint="Incluye las ya vencidas" />
-              </>
-            )}
-            {verRedes && <Stat label="Publicaciones · 7 días" value={d.postsSemana.length} hint="Programadas o por cerrar" />}
-            {verCal && <Stat label="Eventos · 7 días" value={d.eventosSemana.length} hint="Los que tienes permitido ver" />}
-            {verMkt && <Stat label="Campañas activas" value={mkt.activas} hint="Con pauta en curso" />}
-            {verRrhh && <Stat label="Candidatos en proceso" value={rrhh.enProceso} hint={rrhh.estancados > 0 ? `${rrhh.estancados} estancados` : 'Ninguno estancado'} />}
-            {verVentas && <Stat label="Prospectos abiertos" value={crm.abiertos} hint={crm.sinContacto > 0 ? `${crm.sinContacto} sin contacto a tiempo` : 'Todos atendidos a tiempo'} />}
-            {verSis && <StatSistemas />}
+            {orden.stats.map((id) => (
+              <Fragment key={id}>{cifras[id]}</Fragment>
+            ))}
           </div>
 
-          <div className="grid gap-6 lg:grid-cols-[1.35fr_1fr]">
+          <div className={`grid gap-6 ${hayLateral ? 'lg:grid-cols-[1.35fr_1fr]' : ''}`}>
             {/* Columna principal */}
-            <div className="space-y-6">
-              <PanelMiDia />
+            <div className="min-w-0 space-y-6">
+              {orden.principal.map((id) => (
+                <Fragment key={id}>{paneles[id]}</Fragment>
+              ))}
 
-              {verMkt && (
-                <Panel
-                  title="Marketing"
-                  ember={isCeo && mkt.alertas.some((a) => a.id === 'por-aprobar')}
-                  action={
-                    <Link to="/marketing" className="inline-flex items-center gap-1 text-xs font-medium text-accent-text hover:underline">
-                      Abrir Marketing <ArrowUpRight className="h-3 w-3" />
-                    </Link>
-                  }
-                >
-                  <div className="border-b border-line px-4 py-4">
-                    <div className="flex items-end justify-between gap-3">
-                      <div>
-                        <p className="eyebrow">Gasto de {fmtMes(parseDia(mkt.periodo)).toLowerCase()}</p>
-                        <p className="mt-1.5 font-sans text-[26px] font-semibold leading-none tracking-tight text-ink-primary">{fmtUsd(mkt.gastado)}</p>
-                      </div>
-                      <p className="text-right text-[12.5px] text-ink-muted">
-                        {mkt.tope > 0 ? (
-                          <>
-                            de <span className="num text-ink-secondary">{fmtUsd(mkt.tope)}</span> · <span className="num text-ink-secondary">{fmtPct(mkt.gastado / mkt.tope, 0)}</span>
-                          </>
-                        ) : (
-                          'Sin tope asignado'
-                        )}
-                      </p>
-                    </div>
-                    <div className="mt-3">
-                      <Meter ratio={mkt.tope > 0 ? mkt.gastado / mkt.tope : 0} nivel={nivelPresupuesto(mkt.gastado, mkt.tope)} etiqueta="Gasto del mes frente al tope total" />
-                    </div>
-                    <p className={`mt-1.5 text-[11.5px] font-medium ${NIVEL_STYLE[nivelPresupuesto(mkt.gastado, mkt.tope)].text}`}>{NIVEL_STYLE[nivelPresupuesto(mkt.gastado, mkt.tope)].label}</p>
-                  </div>
-                  {mkt.alertas.length === 0 ? (
-                    <div className="flex items-center justify-center gap-2 px-4 py-7 text-sm text-ink-muted">
-                      <CheckCircle2 className="h-4 w-4 text-success" /> Nada pendiente en Marketing.
-                    </div>
-                  ) : (
-                    <ul className="divide-hair">
-                      {mkt.alertas.slice(0, 4).map((a) => {
-                        const Icono = a.tono === 'danger' ? OctagonAlert : a.tono === 'warning' ? AlertTriangle : Info;
-                        const color = a.tono === 'danger' ? 'text-danger' : a.tono === 'warning' ? 'text-warning' : 'text-info';
-                        return (
-                          <li key={a.id}>
-                            <button
-                              onClick={() => navigate(a.campanaId ? `/marketing?tab=campanas&campana=${a.campanaId}` : `/marketing?tab=${a.tab ?? 'campanas'}`)}
-                              className="flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-veil/[0.04]"
-                            >
-                              <Icono className={`mt-0.5 h-4 w-4 shrink-0 ${color}`} aria-hidden />
-                              <span className="min-w-0">
-                                <span className="block text-[13px] font-medium leading-snug text-ink-primary">{a.titulo}</span>
-                                <span className="mt-0.5 block truncate text-[12px] text-ink-muted">{a.detalle}</span>
-                              </span>
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </Panel>
-              )}
-
-              {verVentas && (
-                <Panel
-                  title="CRM de ventas"
-                  ember={crm.alertas.some((a) => a.tono === 'danger')}
-                  action={
-                    <Link to="/crm" className="inline-flex items-center gap-1 text-xs font-medium text-accent-text hover:underline">
-                      Abrir CRM <ArrowUpRight className="h-3 w-3" />
-                    </Link>
-                  }
-                >
-                  <div className="grid grid-cols-3 divide-x divide-line border-b border-line">
-                    {[
-                      { etiqueta: 'Facturado del mes', valor: fmtUsd(crm.facturado) },
-                      { etiqueta: 'Prospectos abiertos', valor: String(crm.abiertos) },
-                      { etiqueta: 'Sin contacto', valor: String(crm.sinContacto) },
-                    ].map((k) => (
-                      <div key={k.etiqueta} className="px-4 py-4">
-                        <p className="eyebrow">{k.etiqueta}</p>
-                        <p className="num mt-1.5 text-[26px] font-medium leading-none text-ink-primary">{k.valor}</p>
-                      </div>
-                    ))}
-                  </div>
-                  {crm.alertas.length === 0 ? (
-                    <div className="flex items-center justify-center gap-2 px-4 py-7 text-sm text-ink-muted">
-                      <CheckCircle2 className="h-4 w-4 text-success" /> Todo en orden en el CRM.
-                    </div>
-                  ) : (
-                    <ul className="divide-hair">
-                      {crm.alertas.slice(0, 4).map((a) => {
-                        const Icono = a.tono === 'danger' ? OctagonAlert : a.tono === 'warning' ? AlertTriangle : Info;
-                        const color = a.tono === 'danger' ? 'text-danger' : a.tono === 'warning' ? 'text-warning' : 'text-info';
-                        const destino = a.leadId ? `/crm?tab=leads&lead=${a.leadId}` : a.clienteId ? `/crm?tab=clientes&cliente=${a.clienteId}` : `/crm?tab=${a.tab ?? 'leads'}`;
-                        return (
-                          <li key={a.id}>
-                            <button onClick={() => navigate(destino)} className="flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-veil/[0.04]">
-                              <Icono className={`mt-0.5 h-4 w-4 shrink-0 ${color}`} aria-hidden />
-                              <span className="min-w-0">
-                                <span className="block text-[13px] font-medium leading-snug text-ink-primary">{a.titulo}</span>
-                                <span className="mt-0.5 block truncate text-[12px] text-ink-muted">{a.detalle}</span>
-                              </span>
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </Panel>
-              )}
-
-              {verRrhh && (
-                <Panel
-                  title="RR.HH."
-                  action={
-                    <Link to="/rrhh" className="inline-flex items-center gap-1 text-xs font-medium text-accent-text hover:underline">
-                      Abrir RR.HH. <ArrowUpRight className="h-3 w-3" />
-                    </Link>
-                  }
-                >
-                  <div className="grid grid-cols-3 divide-x divide-line border-b border-line">
-                    {[
-                      { etiqueta: 'En proceso', valor: rrhh.enProceso },
-                      { etiqueta: 'Vendedores activos', valor: rrhh.activos },
-                      { etiqueta: 'Estancados', valor: rrhh.estancados },
-                    ].map((k) => (
-                      <div key={k.etiqueta} className="px-4 py-4">
-                        <p className="eyebrow">{k.etiqueta}</p>
-                        <p className="num mt-1.5 text-[26px] font-medium leading-none text-ink-primary">{k.valor}</p>
-                      </div>
-                    ))}
-                  </div>
-                  {rrhh.alertas.length === 0 ? (
-                    <div className="flex items-center justify-center gap-2 px-4 py-7 text-sm text-ink-muted">
-                      <CheckCircle2 className="h-4 w-4 text-success" /> Nadie estancado en el pipeline.
-                    </div>
-                  ) : (
-                    <ul className="divide-hair">
-                      {rrhh.alertas.slice(0, 4).map((a) => {
-                        const Icono = a.tono === 'danger' ? OctagonAlert : a.tono === 'warning' ? AlertTriangle : Info;
-                        const color = a.tono === 'danger' ? 'text-danger' : a.tono === 'warning' ? 'text-warning' : 'text-info';
-                        return (
-                          <li key={a.id}>
-                            <button
-                              onClick={() => navigate(a.candidatoId ? `/rrhh?tab=pipeline&candidato=${a.candidatoId}` : `/rrhh?tab=${a.tab ?? 'pipeline'}`)}
-                              className="flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-veil/[0.04]"
-                            >
-                              <Icono className={`mt-0.5 h-4 w-4 shrink-0 ${color}`} aria-hidden />
-                              <span className="min-w-0">
-                                <span className="block text-[13px] font-medium leading-snug text-ink-primary">{a.titulo}</span>
-                                <span className="mt-0.5 block truncate text-[12px] text-ink-muted">{a.detalle}</span>
-                              </span>
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </Panel>
-              )}
-
-              {verSis && <PanelSistemas />}
-              {verSis && <PanelMisTareasSistemas />}
-
-              {verDiseno && (
-                <Panel
-                  title="Mis requerimientos"
-                  action={
-                    <Link to="/diseno" className="inline-flex items-center gap-1 text-xs font-medium text-accent-text hover:underline">
-                      Abrir tablero <ArrowUpRight className="h-3 w-3" />
-                    </Link>
-                  }
-                >
-                  {d.mias.length === 0 ? (
-                    <Vacio texto="No tienes requerimientos asignados." />
-                  ) : (
-                    <ul className="divide-hair">
-                      {d.mias.slice(0, 6).map((t) => (
-                        <li key={t.id}>
-                          <button
-                            onClick={() => navigate(`/diseno?tarea=${t.id}`)}
-                            className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-veil/[0.04]"
-                          >
-                            <span className={`h-9 w-[3px] shrink-0 rounded-full ${PRIORIDAD_BAR[t.prioridad]}`} />
-                            <span className="min-w-0 flex-1">
-                              <span className="block truncate text-[13.5px] font-medium text-ink-primary">{t.titulo}</span>
-                              <span className="mt-1 flex items-center gap-3">
-                                <DeadlineChip iso={t.fecha_limite} />
-                                <span className={`text-[11.5px] ${ESTADO_TAREA_STYLE[t.estado].text}`}>{ESTADO_TAREA_LABEL[t.estado]}</span>
-                              </span>
-                            </span>
-                            <PrioridadBadge prioridad={t.prioridad} />
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </Panel>
-              )}
-
-              {verDiseno && (
-                <Panel title="Estado del tablero de Diseño">
-                  <div className="px-4 py-4">
-                    {d.tasks.length === 0 ? (
-                      <Vacio texto="Aún no hay requerimientos." />
-                    ) : (
-                      <>
-                        <div className="flex h-2 overflow-hidden rounded-full bg-surface-elevated">
-                          {d.porEstado.map(({ estado, n }) =>
-                            n > 0 ? (
-                              <span
-                                key={estado}
-                                className={ESTADO_TAREA_STYLE[estado].bar}
-                                style={{ width: `${(n / d.tasks.length) * 100}%` }}
-                                title={`${ESTADO_TAREA_LABEL[estado]}: ${n}`}
-                              />
-                            ) : null,
-                          )}
-                        </div>
-                        <ul className="mt-4 grid grid-cols-2 gap-x-6 gap-y-2.5 sm:grid-cols-3">
-                          {d.porEstado.map(({ estado, n }) => (
-                            <li key={estado} className="flex items-center gap-2 text-[12.5px] text-ink-secondary">
-                              <span className={`h-2 w-2 rounded-full ${ESTADO_TAREA_STYLE[estado].dot}`} />
-                              <span className="flex-1 truncate">{ESTADO_TAREA_LABEL[estado]}</span>
-                              <span className="num text-ink-primary">{n}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      </>
-                    )}
-                  </div>
-                </Panel>
-              )}
-
-              {!verDiseno && !verRedes && !verCal && !verMkt && !verRrhh && !verVentas && !verSis && <Vacio texto="Tu rol aún no tiene módulos activos. Pídele a Dirección General que active tus permisos." boxed />}
+              {sinModulos && <Vacio texto="Tu rol aún no tiene módulos activos. Pídele a Dirección General que active tus permisos." boxed />}
             </div>
 
             {/* Columna lateral */}
-            <div className="space-y-6">
-              {verCal && (
-                <Panel
-                  title="Próximos eventos"
-                  action={
-                    <Link to="/calendario" className="inline-flex items-center gap-1 text-xs font-medium text-accent-text hover:underline">
-                      Calendario <ArrowUpRight className="h-3 w-3" />
-                    </Link>
-                  }
-                >
-                  {d.proxEventos.length === 0 ? (
-                    <Vacio texto="No hay eventos próximos." icon={<CalendarDays className="h-4 w-4" />} />
-                  ) : (
-                    <ul className="divide-hair">
-                      {d.proxEventos.slice(0, 5).map((e) => {
-                        const s = TIPO_EVENTO_STYLE[e.tipo_evento];
-                        const ini = new Date(e.fecha_inicio);
-                        return (
-                          <li key={e.id} className="flex items-center gap-3 px-4 py-3">
-                            <span className="w-11 shrink-0 rounded-md border border-line bg-surface-elevated py-1 text-center">
-                              <span className="num block text-[15px] leading-tight text-ink-primary">{ini.getDate()}</span>
-                              <span className="eyebrow block !text-[9px]">{fmtDay(ini).split(' ')[1]}</span>
-                            </span>
-                            <span className="min-w-0 flex-1">
-                              <span className="block truncate text-[13px] font-medium text-ink-primary">{e.titulo}</span>
-                              <span className="mt-0.5 flex items-center gap-2 text-[11.5px] text-ink-muted">
-                                <span className="num">{fmtTime(e.fecha_inicio)}</span>
-                                <span className={`inline-flex items-center gap-1 rounded-sm border px-1.5 py-px text-[10.5px] ${s.chip}`}>
-                                  {TIPO_EVENTO_LABEL[e.tipo_evento]}
-                                </span>
-                              </span>
-                            </span>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </Panel>
-              )}
-
-              {verRedes && (
-                <Panel
-                  title="Publicaciones próximas"
-                  action={
-                    <Link to="/redes" className="inline-flex items-center gap-1 text-xs font-medium text-accent-text hover:underline">
-                      Ver parrilla <ArrowUpRight className="h-3 w-3" />
-                    </Link>
-                  }
-                >
-                  {d.proxPosts.length === 0 ? (
-                    <Vacio texto="No hay publicaciones pendientes." />
-                  ) : (
-                    <ul className="divide-hair">
-                      {d.proxPosts.slice(0, 5).map((p) => (
-                        <li key={p.id} className="px-4 py-3">
-                          <div className="flex items-center justify-between gap-2">
-                            <RedChip red={p.red_social} />
-                            <Badge variant={ESTADO_POST_BADGE[p.estado]}>{ESTADO_POST_LABEL[p.estado]}</Badge>
-                          </div>
-                          <p className="mt-1.5 truncate text-[13px] text-ink-primary">{p.titulo}</p>
-                          <p className="num mt-0.5 text-[11.5px] text-ink-muted">
-                            {fmtDay(p.fecha_publicacion)} · {fmtTime(p.fecha_publicacion)}
-                          </p>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </Panel>
-              )}
-            </div>
+            {hayLateral && (
+              <div className="min-w-0 space-y-6">
+                {orden.lateral.map((id) => (
+                  <Fragment key={id}>{paneles[id]}</Fragment>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}

@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { LayoutGrid, List, Plus, Search, Users } from 'lucide-react';
 import { Avatar, AvatarEmpty, Input, Select } from '@/components/ui';
 import { EmptyState } from '@/components/layout/PageHeader';
+import { VistasGuardadas } from '@/components/VistasGuardadas';
 import { Button } from '@/components/ui';
 import { useUpdateCandidate } from '@/hooks/useHub';
 import { fmtDate } from '@/lib/format';
@@ -26,6 +27,9 @@ interface Props {
 }
 
 type Vista = 'tablero' | 'lista';
+
+/** Los filtros guardables del pipeline, sin filtrar (la búsqueda de texto y «Ver salidas» no se guardan). */
+const VISTA_BASE = { responsable: 'todos', origen: 'todos', estancados: 'no', vista: 'tablero' };
 
 const norm = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
@@ -129,6 +133,23 @@ export function PipelineTab({ candidatos, items, checks, perfiles, puedeCrear, p
         <Pastilla activa={conSalidas} onClick={() => setConSalidas((v) => !v)} conteo={candidatos.filter((c) => c.estado !== 'EN_CURSO').length}>
           Ver salidas
         </Pastilla>
+        <VistasGuardadas
+          clave="rrhh-pipeline"
+          actuales={{ responsable, origen, estancados: soloEstancados ? 'si' : 'no', vista }}
+          porDefecto={VISTA_BASE}
+          opciones={{
+            responsable: ['todos', 'sin', ...responsables.map((p) => p.id)],
+            origen: ['todos', ...ORIGENES_CANDIDATO],
+            estancados: ['no', 'si'],
+            vista: ['tablero', 'lista'],
+          }}
+          onAplicar={(v) => {
+            setResponsable(v.responsable);
+            setOrigen(v.origen as 'todos' | OrigenCandidato);
+            setSoloEstancados(v.estancados === 'si');
+            setVista(v.vista as Vista);
+          }}
+        />
         <div className="flex items-center gap-1.5 sm:ml-auto" role="group" aria-label="Vista">
           <Pastilla activa={vista === 'tablero'} onClick={() => setVista('tablero')}>
             <LayoutGrid className="h-3.5 w-3.5" /> Tablero

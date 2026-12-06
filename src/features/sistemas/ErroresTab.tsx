@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Bell, BellOff, BellRing, FlaskConical, Plus, RotateCcw, Search } from 'lucide-react';
 import { Button, Input, Select, Switch } from '@/components/ui';
+import { VistasGuardadas } from '@/components/VistasGuardadas';
 import { useAuth } from '@/hooks/useAuth';
 import { avisosNavegadorDisponibles, pedirAvisosNavegador, setSimulacionActiva, useSimulacion } from '@/hooks/useSistemasLive';
 import { isDemo, repo } from '@/lib/data';
@@ -21,6 +22,9 @@ interface ErroresTabProps {
   loading?: boolean;
   onAbrir: (id: string) => void;
 }
+
+/** Los filtros guardables de Errores, sin filtrar (la búsqueda de texto no se guarda). */
+const VISTA_BASE = { estado: 'abiertos', nivel: 'todos', app: 'todas' };
 
 /** Abiertos primero (los graves sin atender arriba), luego por gravedad y por lo más reciente. */
 function porAtencion(a: SysError, b: SysError): number {
@@ -175,6 +179,17 @@ export function ErroresTab({ errores, activos, loading, onAbrir }: ErroresTabPro
             ))}
           </Select>
         </div>
+        <VistasGuardadas
+          clave="sistemas-errores"
+          actuales={{ estado, nivel, app }}
+          porDefecto={VISTA_BASE}
+          opciones={{ estado: ['abiertos', 'todos', ...ESTADOS_ERROR], nivel: ['todos', ...NIVELES_ERROR], app: ['todas', ...activos.map((a) => a.id)] }}
+          onAplicar={(v) => {
+            setEstado(v.estado as FiltroEstado);
+            setNivel(v.nivel as 'todos' | NivelError);
+            setApp(v.app);
+          }}
+        />
         {hayFiltros && (
           <Button
             variant="ghost"

@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { CalendarClock, CheckCircle2, LayoutGrid, List, Plus, Search, Shuffle, ThumbsDown, UserPlus } from 'lucide-react';
 import { Avatar, AvatarEmpty, Button, Input, Select } from '@/components/ui';
 import { EmptyState } from '@/components/layout/PageHeader';
+import { VistasGuardadas } from '@/components/VistasGuardadas';
 import { BarraFiltros, Pastilla } from '@/features/marketing/parts';
 import { useAutoassignPending, useUpdateLead } from '@/hooks/useHub';
 import { diasEnEtapaLead, horasSinContacto, idxEtapaLead, leadEstancado, seguimientoVencido } from '@/lib/crm';
@@ -26,6 +27,10 @@ interface Props {
 }
 
 type Vista = 'tablero' | 'lista';
+
+/** Los filtros guardables de Prospectos, sin filtrar (la búsqueda de texto y «Ver cerrados» no se guardan). */
+const VISTA_BASE = { vendedor: 'todos', origen: 'todos', sinContacto: 'no', estancados: 'no', seguimiento: 'no', vista: 'tablero' };
+const si = (b: boolean) => (b ? 'si' : 'no');
 
 export function LeadsTab({ leads, vendedores, config, puedeCrear, puedeEditar, onAbrir, onNuevo, onPerdido, onGanar }: Props) {
   const update = useUpdateLead();
@@ -166,6 +171,27 @@ export function LeadsTab({ leads, vendedores, config, puedeCrear, puedeEditar, o
         <Pastilla activa={conCerrados} onClick={() => setConCerrados((v) => !v)} conteo={leads.filter((l) => l.estado !== 'EN_CURSO').length}>
           Ver cerrados
         </Pastilla>
+        <VistasGuardadas
+          clave="crm-prospectos"
+          actuales={{ vendedor, origen, sinContacto: si(soloDesatendidos), estancados: si(soloEstancados), seguimiento: si(soloSeguimiento), vista }}
+          porDefecto={VISTA_BASE}
+          opciones={{
+            vendedor: ['todos', 'sin', ...conLeads.map((v) => v.id)],
+            origen: ['todos', ...ORIGENES_LEAD],
+            sinContacto: ['no', 'si'],
+            estancados: ['no', 'si'],
+            seguimiento: ['no', 'si'],
+            vista: ['tablero', 'lista'],
+          }}
+          onAplicar={(v) => {
+            setVendedor(v.vendedor);
+            setOrigen(v.origen as 'todos' | OrigenLead);
+            setSoloDesatendidos(v.sinContacto === 'si');
+            setSoloEstancados(v.estancados === 'si');
+            setSoloSeguimiento(v.seguimiento === 'si');
+            setVista(v.vista as Vista);
+          }}
+        />
         <div className="flex items-center gap-1.5 sm:ml-auto" role="group" aria-label="Vista">
           <Pastilla activa={vista === 'tablero'} onClick={() => setVista('tablero')}>
             <LayoutGrid className="h-3.5 w-3.5" /> Tablero

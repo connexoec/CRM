@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { BookOpen, KanbanSquare, List, Plus, Search } from 'lucide-react';
 import { Button, Input, Select, Spinner, Tabs } from '@/components/ui';
 import { PageHeader } from '@/components/layout/PageHeader';
+import { VistasGuardadas } from '@/components/VistasGuardadas';
 import { useAuth } from '@/hooks/useAuth';
 import { useCreateTask, useProfiles, useTasks, useUpdateTask } from '@/hooks/useHub';
 import { PRIORIDAD_LABEL } from '@/lib/labels';
@@ -16,6 +17,9 @@ import { TaskFormModal } from '@/features/diseno/TaskFormModal';
 import { BrandWiki } from '@/features/diseno/BrandWiki';
 
 type Vista = 'tablero' | 'lista' | 'wiki';
+
+/** Los filtros guardables de esta pantalla, sin filtrar (la búsqueda de texto no se guarda). */
+const VISTA_BASE = { quien: 'todos', prio: 'todas' };
 
 export default function Diseno() {
   const { can, profile } = useAuth();
@@ -65,6 +69,7 @@ export default function Diseno() {
 
   const designers = profilesList.filter((p) => p.activo && (p.rol_principal === 'DISENO' || p.rol_principal === 'CEO'));
   const hayFiltros = q || quien !== 'todos' || prio !== 'todas';
+  const opcionesVista = { quien: ['todos', 'mios', 'sin', ...designers.map((p) => p.id)], prio: ['todas', ...PRIORIDADES] };
 
   return (
     <div>
@@ -119,6 +124,16 @@ export default function Diseno() {
                 ))}
               </Select>
             </div>
+            <VistasGuardadas
+              clave="diseno"
+              actuales={{ quien, prio }}
+              porDefecto={VISTA_BASE}
+              opciones={opcionesVista}
+              onAplicar={(v) => {
+                setQuien(v.quien);
+                setPrio(v.prio as 'todas' | Prioridad);
+              }}
+            />
             {hayFiltros && (
               <Button
                 variant="ghost"

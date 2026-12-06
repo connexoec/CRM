@@ -8,6 +8,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { SistemasLive } from '@/features/sistemas/SistemasLive';
 import { JornadaLive } from '@/features/jornada/JornadaPill';
 import { NotificacionesLive } from '@/features/notificaciones/NotificacionesLive';
+import { PaletaBusqueda } from '@/features/busqueda/PaletaBusqueda';
 
 /** Shell autenticado: sidebar fija + topbar + contenido. El fondo atmosférico vive en <body>. */
 export function AppLayout() {
@@ -21,6 +22,8 @@ export function AppLayout() {
       <JornadaLive />
       {/* La campana: escucha los avisos de cada persona en tiempo real y los anuncia desde cualquier pantalla. */}
       <NotificacionesLive />
+      {/* El buscador global: Ctrl + K (o «/») desde cualquier pantalla. Cerrado no pide ni indexa nada. */}
+      <PaletaBusqueda />
       <Sidebar />
       <div className="flex min-h-screen flex-col lg:pl-60">
         <Topbar />

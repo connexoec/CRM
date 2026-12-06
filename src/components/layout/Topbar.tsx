@@ -6,6 +6,7 @@ import { allNavItems } from './nav';
 import { DemoSwitcher } from './DemoSwitcher';
 import { JornadaPill } from '@/features/jornada/JornadaPill';
 import { Campana } from '@/features/notificaciones/Campana';
+import { BotonBuscar } from '@/features/busqueda/BotonBuscar';
 
 /** Etiqueta de la sección actual a partir del menú (la ruta más específica gana). */
 function useSectionLabel(): string {
@@ -45,6 +46,7 @@ export function Topbar() {
       </div>
 
       <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
+        <BotonBuscar />
         <JornadaPill />
         {mode === 'demo' && <DemoSwitcher />}
         <Campana />

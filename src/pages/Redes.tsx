@@ -4,6 +4,7 @@ import { ArrowRight, Palette, Plus, Search, Sparkles } from 'lucide-react';
 import { Avatar, Badge, Button, Input, Select, Spinner } from '@/components/ui';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { RedChip } from '@/components/shared';
+import { VistasGuardadas } from '@/components/VistasGuardadas';
 import { useAuth } from '@/hooks/useAuth';
 import { usePosts, useProfiles, useRequestDesign, useTasks } from '@/hooks/useHub';
 import { addDays, fmtDay, fmtTime, startOfDay, toDateInput } from '@/lib/format';
@@ -15,6 +16,10 @@ import type { PostEstado, RedSocial, SocialPost } from '@/types/domain';
 import { TaskFormModal } from '@/features/diseno/TaskFormModal';
 import type { TaskFormValues } from '@/features/diseno/TaskForm';
 import { PostFormModal } from '@/features/redes/PostFormModal';
+
+/** Los filtros guardables de esta pantalla, sin filtrar (la búsqueda de texto no se guarda). */
+const VISTA_BASE = { red: 'todas', estado: 'todos' };
+const VISTA_OPCIONES = { red: ['todas', ...REDES_SOCIALES], estado: ['todos', ...ESTADOS_POST] };
 
 /** Valores con los que se precarga el requerimiento a Diseño a partir de la publicación. */
 function designDraft(post: SocialPost): Partial<TaskFormValues> {
@@ -153,6 +158,16 @@ export default function Redes() {
               ))}
             </Select>
           </div>
+          <VistasGuardadas
+            clave="redes"
+            actuales={{ red, estado }}
+            porDefecto={VISTA_BASE}
+            opciones={VISTA_OPCIONES}
+            onAplicar={(v) => {
+              setRed(v.red as 'todas' | RedSocial);
+              setEstado(v.estado as 'todos' | PostEstado);
+            }}
+          />
         </div>
       </div>
 

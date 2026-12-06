@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Download, Plus, Search, Users } from 'lucide-react';
 import { Avatar, Button, Input, Select } from '@/components/ui';
 import { EmptyState } from '@/components/layout/PageHeader';
+import { VistasGuardadas } from '@/components/VistasGuardadas';
 import { BarraFiltros, Pastilla } from '@/features/marketing/parts';
 import { resumenClientes, type EstadoCliente, type ResumenCliente } from '@/lib/crm';
 import { fmtDate, fmtUsd } from '@/lib/format';
@@ -23,6 +24,9 @@ interface Props {
 /** Qué cliente pide atención primero: renovaciones y pruebas, después vencidos, después los que están al día. */
 const PRIORIDAD: Record<EstadoCliente, number> = { POR_RENOVAR: 0, EN_PRUEBA: 1, PRUEBA_VENCIDA: 2, VENCIDO: 3, ACTIVO: 4, SIN_COMPRAS: 5 };
 const ESTADOS: EstadoCliente[] = ['POR_RENOVAR', 'EN_PRUEBA', 'PRUEBA_VENCIDA', 'VENCIDO', 'ACTIVO', 'SIN_COMPRAS'];
+
+/** Los filtros guardables de Clientes, sin filtrar (la búsqueda de texto no se guarda). */
+const VISTA_BASE = { estado: 'todos', vendedor: 'todos', perfil: 'todos' };
 
 export function ClientesTab({ clientes, ventas, vendedores, puedeCrear, onAbrir, onNuevo }: Props) {
   const [busqueda, setBusqueda] = useState('');
@@ -122,6 +126,21 @@ export function ClientesTab({ clientes, ventas, vendedores, puedeCrear, onAbrir,
             ))}
           </Select>
         </div>
+        <VistasGuardadas
+          clave="crm-clientes"
+          actuales={{ estado, vendedor, perfil }}
+          porDefecto={VISTA_BASE}
+          opciones={{
+            estado: ['todos', ...ESTADOS],
+            vendedor: ['todos', 'sin', ...vendedores.filter((v) => clientes.some((c) => c.vendedor_id === v.id)).map((v) => v.id)],
+            perfil: ['todos', ...PERFILES_CLIENTE],
+          }}
+          onAplicar={(v) => {
+            setEstado(v.estado as 'todos' | EstadoCliente);
+            setVendedor(v.vendedor);
+            setPerfil(v.perfil as 'todos' | PerfilCliente);
+          }}
+        />
         <div className="flex flex-wrap items-center gap-1.5 sm:ml-auto">
           <Button size="sm" variant="secondary" onClick={exportar} disabled={filtrados.length === 0} title="Descarga la lista filtrada como CSV">
             <Download className="h-3.5 w-3.5" /> Descargar

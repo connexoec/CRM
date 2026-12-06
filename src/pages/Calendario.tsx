@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { CalendarDays, CalendarRange, ChevronLeft, ChevronRight, List, Plus } from 'lucide-react';
 import { Button, Modal, Spinner, Tabs } from '@/components/ui';
 import { PageHeader } from '@/components/layout/PageHeader';
@@ -21,6 +21,7 @@ type Vista = 'mes' | 'semana' | 'agenda';
 export default function Calendario() {
   const { can } = useAuth();
   const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
   const verDiseno = can('DISENO', 'ver');
   const verRedes = can('REDES_SOCIALES', 'ver');
   const verMarketing = can('MARKETING', 'ver');
@@ -57,6 +58,20 @@ export default function Calendario() {
   );
 
   const eventById = useMemo(() => new Map((events.data ?? []).map((e) => [e.id, e])), [events.data]);
+
+  // Enlace profundo (p. ej. desde el buscador): ?evento=<id> lleva al mes del evento y abre su ficha. Si ya no existe o no se
+  // puede ver, el enlace se limpia solo.
+  const eventoId = params.get('evento');
+  useEffect(() => {
+    if (!eventoId || events.isLoading) return;
+    const ev = eventById.get(eventoId);
+    if (ev) {
+      const ini = new Date(ev.fecha_inicio);
+      setAnchor(new Date(ini.getFullYear(), ini.getMonth(), 1));
+      setModal({ event: ev });
+    }
+    setParams({}, { replace: true });
+  }, [eventoId, events.isLoading, eventById, setParams]);
 
   function abrir(item: CalItem) {
     if (item.origen === 'evento') {
