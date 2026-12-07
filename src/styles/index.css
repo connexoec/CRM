@@ -454,6 +454,11 @@ html[data-theme='light'] {
   .cal-cell[data-today='true'] {
     box-shadow: inset 0 0 0 1px rgb(var(--c-accent) / 0.7);
   }
+  /* Día que no se trabaja (Preparación): rayado. Va después de :hover porque su atajo `background` borraría las rayas. */
+  .cal-cell[data-libre='true'] {
+    background-color: rgb(var(--c-base) / 0.8);
+    background-image: repeating-linear-gradient(135deg, transparent 0 7px, var(--line-strong) 7px 8px);
+  }
 
   /* ── Markdown (Brand Wiki) ───────────────────────────────────────────── */
   .md h1, .md h2, .md h3 { font-family: var(--font-heading); color: var(--text-primary); }

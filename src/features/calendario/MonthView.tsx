@@ -18,10 +18,17 @@ interface MonthViewProps {
   onMover?: (item: CalItem, desde: Date, hasta: Date) => void;
   /** Ancho mínimo de la cuadrícula (una clase de Tailwind completa); más angosto cuando comparte la fila con una lista lateral. */
   minWidth?: string;
+  /** Lo que se anota en un día: rayado si no se trabaja y unas líneas cortas (las horas). Solo en los días del mes que se mira. */
+  marcaDe?: (day: Date) => MarcaDia | null;
+}
+
+export interface MarcaDia {
+  libre: boolean;
+  lineas: string[];
 }
 
 /** Cuadrícula mensual (lunes a domingo, 6 semanas). */
-export function MonthView({ anchor, items, canCreate, onCreate, onOpen, onMore, onMover, minWidth = 'min-w-[860px]' }: MonthViewProps) {
+export function MonthView({ anchor, items, canCreate, onCreate, onOpen, onMore, onMover, minWidth = 'min-w-[860px]', marcaDe }: MonthViewProps) {
   const { origen, destino } = useArrastre(onMover);
   const today = new Date();
   const days = monthGrid(anchor);
@@ -43,12 +50,14 @@ export function MonthView({ anchor, items, canCreate, onCreate, onOpen, onMore, 
               const extra = dayItems.length - MAX_CHIPS;
               const outside = day.getMonth() !== anchor.getMonth();
               const isToday = sameDay(day, today);
+              const marca = outside ? null : marcaDe?.(day);
               return (
                 <div
                   key={day.toISOString()}
                   role="gridcell"
                   data-outside={outside}
                   data-today={isToday}
+                  data-libre={marca?.libre || undefined}
                   onClick={() => canCreate && onCreate(day)}
                   {...destino(day)}
                   className={`cal-cell group relative min-h-[118px] border-l border-t border-line p-1.5 first:border-l-0 data-[sobre=true]:bg-accent/10 data-[sobre=true]:ring-2 data-[sobre=true]:ring-inset data-[sobre=true]:ring-accent/60 [&:nth-child(7n+1)]:border-l-0 ${canCreate ? 'cursor-pointer' : ''}`}
@@ -65,6 +74,15 @@ export function MonthView({ anchor, items, canCreate, onCreate, onOpen, onMore, 
                       <Plus aria-hidden className="h-3.5 w-3.5 text-ink-muted opacity-0 transition-opacity group-hover:opacity-100" />
                     )}
                   </div>
+                  {marca && marca.lineas.length > 0 && (
+                    <div className={`mb-1 px-0.5 text-[10px] leading-[1.35] ${marca.libre ? 'font-medium text-ink-secondary' : 'num text-ink-muted'}`}>
+                      {marca.lineas.map((l) => (
+                        <p key={l} className="truncate" title={l}>
+                          {l}
+                        </p>
+                      ))}
+                    </div>
+                  )}
                   <div className="space-y-[3px]">
                     {dayItems.slice(0, MAX_CHIPS).map((it) => (
                       <ItemChip key={it.key} item={it} onOpen={onOpen} {...(onMover ? origen(it, day) : {})} />

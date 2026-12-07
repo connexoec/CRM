@@ -12,7 +12,19 @@ import {
   validarDetalles,
   type BorradorDetalles,
 } from '@/lib/camposActividad';
-import { fmtMonthYear, toDateTimeInput } from '@/lib/format';
+import {
+  ajustarEntrega,
+  choqueDe,
+  disponibilidad,
+  horasSugeridas,
+  nombreDelDia,
+  personasDelArea,
+  primerNombre,
+  quienesCuentan,
+  textoChoque,
+} from '@/lib/disponibilidad';
+import { fmtMonthYear, toDateInput, toDateTimeInput } from '@/lib/format';
+import { ciudadDeZona, fechaLocal, horaLocal, zonaDelNavegador } from '@/lib/jornada';
 import {
   ACTIVIDAD_DESCRIPCION_MAX,
   ACTIVIDAD_TITULO_MAX,
@@ -25,7 +37,7 @@ import {
   validarActividad,
 } from '@/lib/planes';
 import { notify } from '@/store/uiStore';
-import type { CalPlan, CalPlanItem } from '@/types/domain';
+import type { CalPlan, CalPlanItem, WorkSchedule } from '@/types/domain';
 import { CamposDeArea } from './CamposDeArea';
 
 interface Props {
@@ -36,6 +48,10 @@ interface Props {
   actividad: CalPlanItem | null;
   /** Día en el que se pulsó (para una actividad nueva). */
   dia?: Date;
+  /** Horarios del equipo: con ellos arrancan las horas y se avisa lo que choca. */
+  horarios: WorkSchedule[];
+  /** Persona cuyo horario se está mirando: una actividad nueva ya sale a su nombre. */
+  paraQuien?: string;
 }
 
 /**
@@ -43,7 +59,7 @@ interface Props {
  * En Diseño y Sistemas se elige además si llega como tarea al tablero o solo como fecha del Calendario. Solo se edita mientras el
  * calendario está en espera.
  */
-export function ActividadModal({ open, onClose, plan, actividad, dia }: Props) {
+export function ActividadModal({ open, onClose, plan, actividad, dia, horarios, paraQuien }: Props) {
   const crear = useCrearActividad();
   const actualizar = useActualizarActividad();
   const borrar = useBorrarActividad();
@@ -67,7 +83,8 @@ export function ActividadModal({ open, onClose, plan, actividad, dia }: Props) {
   useEffect(() => {
     if (!open) return;
     setError(undefined);
-    setOpciones(borradorDe(plan.area, { ...detallesIniciales(plan.area), ...sanearDetalles(plan.area, actividad?.detalles) }));
+    const nueva = !actividad && paraQuien ? sanearDetalles(plan.area, { responsable_id: paraQuien }) : {};
+    setOpciones(borradorDe(plan.area, { ...detallesIniciales(plan.area), ...nueva, ...sanearDetalles(plan.area, actividad?.detalles) }));
     if (actividad) {
       setTitulo(actividad.titulo);
       setDetalle(actividad.descripcion ?? '');
@@ -79,10 +96,13 @@ export function ActividadModal({ open, onClose, plan, actividad, dia }: Props) {
       s.setHours(9, 0, 0, 0);
       setTitulo('');
       setDetalle('');
-      setInicio(toDateTimeInput(s));
-      // En un área con tablero la actividad vence al terminar: arranca ocupando la jornada (9:00 a 18:00).
-      setFin(toDateTimeInput(new Date(s.getTime() + (areaConTablero(plan.area) ? 9 : 1) * 3_600_000)));
-      setEsTarea(true);
+      // Con horario, arranca en sus horas. Sin él: en un área con tablero vence al terminar, así que ocupa la jornada (9:00 a 18:00).
+      const ids = quienesCuentan(paraQuien, personasDelArea(profiles, plan.area));
+      const suyas = horasSugeridas(horarios, ids, s, areaConTablero(plan.area));
+      setInicio(toDateTimeInput(suyas?.inicio ?? s));
+      setFin(toDateTimeInput(suyas?.fin ?? new Date(s.getTime() + (areaConTablero(plan.area) ? 9 : 1) * 3_600_000)));
+      // En un día que no se trabaja no se pone una tarea: queda como «solo fecha».
+      setEsTarea(disponibilidad(horarios, ids, toDateInput(s)).estado !== 'LIBRE');
     }
     // se inicializa solo al abrir
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -100,6 +120,35 @@ export function ActividadModal({ open, onClose, plan, actividad, dia }: Props) {
     setError(undefined);
   }
 
+  // ── El horario: lo que choca y cómo lo ve la otra persona ──
+  const equipo = personasDelArea(profiles, plan.area);
+  const responsableId = opciones.valores.responsable_id ?? '';
+  const ids = quienesCuentan(responsableId, equipo);
+  const horas = inicio && fin ? { inicio: new Date(inicio), fin: new Date(fin) } : null;
+  const entrega = conTablero && esTarea;
+  const choque = horas && (!conTablero || esTarea) ? choqueDe(horarios, ids, horas, entrega) : null;
+  const textoDelChoque = horas && choque ? textoChoque(horarios, ids, profiles, horas, choque) : null;
+  /** Una tarea no se pone en un día que no se trabaja. */
+  const diaVetado = entrega && choque?.tipo === 'DIA';
+  const ajuste = horas && choque?.tipo === 'HORA' ? ajustarEntrega(horarios, ids, horas) : null;
+  const unica = ids.length === 1 ? profiles.find((p) => p.id === ids[0]) : undefined;
+  const suDia = horas && !Number.isNaN(horas.inicio.getTime()) ? disponibilidad(horarios, ids, toDateInput(horas.inicio)) : null;
+  const zonaSuya = suDia?.turnos.length === 1 ? suDia.turnos[0].zona : '';
+  const enSuHora = (d: Date) => `${nombreDelDia(fechaLocal(d.getTime(), zonaSuya))}, ${horaLocal(d.getTime(), zonaSuya)}`;
+  const comoLoVe =
+    unica && zonaSuya && zonaSuya !== zonaDelNavegador() && horas && !Number.isNaN(horas.fin.getTime())
+      ? `Para ${primerNombre(unica.nombre)} (${ciudadDeZona(zonaSuya)}): empieza ${enSuHora(horas.inicio)} · ${entrega ? 'vence' : 'termina'} ${enSuHora(horas.fin)}.`
+      : null;
+  const soloFechaPorLibre = !soloLectura && conTablero && !esTarea && suDia?.estado === 'LIBRE';
+
+  /** Lo que ya estaba guardado se puede seguir editando aunque choque; se frena al ponerlo o moverlo. */
+  const cambiaCuando =
+    !actividad ||
+    inicio !== toDateTimeInput(actividad.fecha_inicio) ||
+    fin !== toDateTimeInput(actividad.fecha_fin) ||
+    responsableId !== (actividad.detalles?.responsable_id ?? '') ||
+    esTarea !== esTareaDeActividad(plan.area, actividad);
+
   async function guardar() {
     const tecleado = detallesDeBorrador(plan.area, opciones);
     const errorOpciones = validarDetalles(plan.area, tecleado);
@@ -113,6 +162,11 @@ export function ActividadModal({ open, onClose, plan, actividad, dia }: Props) {
     };
     const err = validarActividad(entrada) ?? errorOpciones;
     if (err) return setError(err);
+    if (diaVetado && cambiaCuando) {
+      // El porqué está junto a las fechas: se trae a la vista (el formulario es largo).
+      document.getElementById('act-horario')?.scrollIntoView({ block: 'center' });
+      return setError('No se guardó: ese día no se trabaja.');
+    }
     // La base no limita las fechas; la pantalla sí: el calendario es de UN mes.
     if (!dentroDelMes(plan.periodo, entrada.fecha_inicio)) {
       return setError(`Este calendario es de ${fmtMonthYear(inicioDelPeriodo(plan.periodo))}: la actividad debe empezar dentro de ese mes.`);
@@ -246,6 +300,41 @@ export function ActividadModal({ open, onClose, plan, actividad, dia }: Props) {
               {...dis}
             />
           </div>
+          {(comoLoVe || textoDelChoque || soloFechaPorLibre) && (
+            <div
+              id="act-horario"
+              className={`space-y-1 rounded-md border px-3 py-2 text-[12.5px] leading-snug ${
+                textoDelChoque ? 'border-warning/40 bg-warning/10 text-ink-primary' : 'border-line bg-surface-base/50 text-ink-secondary'
+              }`}
+            >
+              {textoDelChoque && (
+                <p role="alert">
+                  {textoDelChoque}
+                  {diaVetado && ' Elige otro día o márcalo como «Solo fecha».'}
+                </p>
+              )}
+              {soloFechaPorLibre && horas && (
+                <p>
+                  {unica ? `${primerNombre(unica.nombre)} no trabaja` : 'Nadie del área trabaja'} el {nombreDelDia(toDateInput(horas.inicio))}: ahí solo va una fecha. Para ponerle una tarea, elige otro día.
+                </p>
+              )}
+              {comoLoVe && !textoDelChoque && !soloFechaPorLibre && <p>{comoLoVe}</p>}
+              {ajuste && !soloLectura && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setInicio(toDateTimeInput(ajuste.inicio));
+                    setFin(toDateTimeInput(ajuste.fin));
+                    setError(undefined);
+                  }}
+                >
+                  Usar su horario
+                </Button>
+              )}
+            </div>
+          )}
           {formulario ? (
             <CamposDeArea
               area={plan.area}

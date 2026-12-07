@@ -4,16 +4,27 @@ import { CalendarClock, CalendarPlus, ChevronLeft, ChevronRight } from 'lucide-r
 import { Button, ConfirmModal, Modal, Spinner } from '@/components/ui';
 import { EmptyState } from '@/components/layout/PageHeader';
 import { itemsOnDay, type CalItem } from '@/features/calendario/calendarModel';
-import { MonthView } from '@/features/calendario/MonthView';
+import { MonthView, type MarcaDia } from '@/features/calendario/MonthView';
 import { ActividadModal } from '@/features/preparacion/ActividadModal';
 import { EnvioModal, type ModoEnvio } from '@/features/preparacion/EnvioModal';
+import { HorarioDelArea, type ActividadQueChoca } from '@/features/preparacion/HorarioDelArea';
 import { capasVisibles, guardarCapas, itemsDeCapas, leerCapas } from '@/features/preparacion/modelo';
 import { PlanCabecera } from '@/features/preparacion/PlanCabecera';
 import { PlanFormModal } from '@/features/preparacion/PlanFormModal';
 import { PlanesLista } from '@/features/preparacion/PlanesLista';
-import { useTasks } from '@/hooks/useHub';
-import { useBorrarPlan, usePlanes, usePlanesCreanTareas, usePlanesDisponible, usePlanItems, useQuitarProgramacion, useRetirarPlan } from '@/hooks/usePlanes';
-import { fmtMonthYear, fmtTime, fmtWeekdayLong, startOfDay } from '@/lib/format';
+import { useHorarios, useTasks } from '@/hooks/useHub';
+import { useActualizarActividad, useBorrarPlan, usePlanes, usePlanesCreanTareas, usePlanesDisponible, usePlanItems, useQuitarProgramacion, useRetirarPlan } from '@/hooks/usePlanes';
+import {
+  ajustarEntrega,
+  choqueDeActividad,
+  disponibilidad,
+  personasDelArea,
+  primerNombre,
+  quienesCuentan,
+  textoChoque,
+} from '@/lib/disponibilidad';
+import { addDays, fmtMonthYear, fmtTime, fmtWeekdayLong, startOfDay, toDateInput } from '@/lib/format';
+import { horaLocal, zonaDelNavegador } from '@/lib/jornada';
 import {
   actividadesDe,
   AREA_PLAN_LABEL,
@@ -35,6 +46,9 @@ interface Props {
   yo: Profile | null;
 }
 
+/** «9–17» o «9:30–18:30»: lo que cabe en una celda del mes. */
+const rangoCorto = (inicio: string, fin: string) => [inicio, fin].map((h) => h.replace(/^0/, '').replace(/:00$/, '')).join('–');
+
 /**
  * «Mi espacio → Preparación» (solo Dirección General): el taller donde se arma, en privado, el calendario del mes de cada área.
  * Se deja en espera, se envía ya o se programa; al enviar, en Diseño y Sistemas las tareas entran a su tablero y las fechas al
@@ -51,6 +65,9 @@ export function PreparacionTab({ perfiles, yo }: Props) {
   const quitar = useQuitarProgramacion();
   const borrar = useBorrarPlan();
   const retirar = useRetirarPlan();
+  const actualizar = useActualizarActividad();
+  const horariosQ = useHorarios(habilitado);
+  const horarios = useMemo(() => horariosQ.data ?? [], [horariosQ.data]);
 
   const planes = useMemo(() => planesQ.data ?? [], [planesQ.data]);
   const actividades = useMemo(() => itemsQ.data ?? [], [itemsQ.data]);
@@ -71,6 +88,10 @@ export function PreparacionTab({ perfiles, yo }: Props) {
   const [envio, setEnvio] = useState<ModoEnvio | null>(null);
   const [confirmar, setConfirmar] = useState<'borrar' | 'retirar' | null>(null);
   const [diaAbierto, setDiaAbierto] = useState<Date | null>(null);
+  /** Con varias personas en el área, de quién se mira el horario (vacío = todo el equipo). */
+  const [persona, setPersona] = useState('');
+  const [ajustar, setAjustar] = useState(false);
+  const [ajustando, setAjustando] = useState(false);
 
   // Cada persona recuerda qué calendarios tenía encendidos (viven en el navegador).
   useEffect(() => setEncendidos(leerCapas(yo?.id)), [yo?.id]);
@@ -165,13 +186,80 @@ export function PreparacionTab({ perfiles, yo }: Props) {
   const tablero = creaTareas
     ? { tareas: marcadas.length, fechas: delActivo.length - marcadas.length, enTablero: enTablero.length, avanzadas: enTablero.filter((t) => t.estado !== 'PENDIENTE').length }
     : null;
-  const personas = activo ? perfiles.filter((p) => p.activo && p.rol_principal === activo.area).length : 0;
+  const equipo = activo ? personasDelArea(perfiles, activo.area) : [];
+  const personas = equipo.length;
   const actPlan = actModal ? planes.find((p) => p.id === actModal.planId) ?? null : null;
 
-  /** Para «+ Actividad» sin elegir día: hoy si cae en el mes del calendario; si no, su primer día. */
+  // El horario con el que se arma: lo que se raya en la cuadrícula y lo que choca con él.
+  const seleccion = equipo.some((p) => p.id === persona) ? persona : '';
+  const mirados = seleccion ? [seleccion] : equipo.map((p) => p.id);
+  const miZona = zonaDelNavegador();
+  const choques: (ActividadQueChoca & { ajuste: { fecha_inicio: string; fecha_fin: string } | null })[] =
+    !activo || activo.estado === 'ENVIADO' || equipo.length === 0
+      ? []
+      : delActivo
+          .filter((a) => !conTarea.has(a.id))
+          .flatMap((a) => {
+            const choque = choqueDeActividad(horarios, equipo, a, creaTareas);
+            if (!choque) return [];
+            const ids = quienesCuentan(a.detalles?.responsable_id, equipo);
+            const horas = { inicio: new Date(a.fecha_inicio), fin: new Date(a.fecha_fin) };
+            const nuevas = choque.tipo === 'HORA' && editable ? ajustarEntrega(horarios, ids, horas) : null;
+            return [
+              {
+                id: a.id,
+                titulo: a.titulo,
+                texto: textoChoque(horarios, ids, perfiles, horas, choque),
+                ajuste: nuevas ? { fecha_inicio: nuevas.inicio.toISOString(), fecha_fin: nuevas.fin.toISOString() } : null,
+              },
+            ];
+          });
+  const ajustables = choques.filter((c) => c.ajuste);
+  const avisoPorId = new Map(choques.map((c) => [c.id, c.texto]));
+  const itemsConAviso = items.map((it) => (avisoPorId.has(it.refId) ? { ...it, aviso: avisoPorId.get(it.refId) } : it));
+
+  function marcaDe(dia: Date): MarcaDia | null {
+    if (mirados.length === 0) return null;
+    const d = disponibilidad(horarios, mirados, toDateInput(dia));
+    if (d.estado === 'SIN_HORARIO') return null;
+    if (d.estado === 'LIBRE') return { libre: true, lineas: ['No trabaja'] };
+    // Todo el equipo: solo se anota quién falta (si trabajan todos, no hay nada que decir).
+    if (mirados.length > 1) {
+      const faltan = d.turnos.filter((t) => t.estado === 'LIBRE').map((t) => primerNombre(equipo.find((p) => p.id === t.userId)?.nombre ?? ''));
+      return faltan.length > 0 ? { libre: false, lineas: [`Libre: ${faltan.join(', ')}`] } : null;
+    }
+    const t = d.turnos.find((x) => x.estado === 'TRABAJA')!;
+    const alla = rangoCorto(t.inicio, t.fin);
+    const aqui = rangoCorto(horaLocal(t.desde, miZona), horaLocal(t.hasta, miZona));
+    return { libre: false, lineas: alla === aqui ? [alla] : [`Allá ${alla}`, `Aquí ${aqui}`] };
+  }
+
+  async function ajustarHoras() {
+    setAjustando(true);
+    try {
+      for (const c of ajustables) await actualizar.mutateAsync({ id: c.id, patch: c.ajuste! });
+      notify(ajustables.length === 1 ? 'Hora ajustada.' : `Horas ajustadas en ${ajustables.length} tareas.`, 'success');
+    } catch {
+      /* el aviso de error ya lo muestra el hook */
+    } finally {
+      setAjustando(false);
+      setAjustar(false);
+    }
+  }
+
+  function verActividad(id: string) {
+    const a = actividadPorId.get(id);
+    if (a) setActModal({ planId: a.plan_id, actividad: a });
+  }
+
+  /** Para «+ Actividad» sin elegir día: hoy (o el primer día del mes del calendario), saltando los que no se trabajan. */
   function diaPorDefecto(plan: CalPlan): Date {
     const hoy = startOfDay(new Date());
-    return dentroDelMes(plan.periodo, hoy) ? hoy : inicioDelPeriodo(plan.periodo);
+    const base = dentroDelMes(plan.periodo, hoy) ? hoy : inicioDelPeriodo(plan.periodo);
+    for (let d = base; dentroDelMes(plan.periodo, d); d = addDays(d, 1)) {
+      if (disponibilidad(horarios, mirados, toDateInput(d)).estado !== 'LIBRE') return d;
+    }
+    return base;
   }
 
   function mover(dir: -1 | 1) {
@@ -309,7 +397,30 @@ export function PreparacionTab({ perfiles, yo }: Props) {
               {visibles.size > 1 && <span className="text-xs text-ink-muted">· viendo {visibles.size} calendarios superpuestos</span>}
             </div>
 
-            <MonthView anchor={anchor} items={items} canCreate={editable} onCreate={nuevaEnDia} onOpen={abrirItem} onMore={setDiaAbierto} minWidth="min-w-[640px]" />
+            {activo && equipo.length > 0 && !horariosQ.isLoading && (
+              <HorarioDelArea
+                personas={equipo}
+                horarios={horarios}
+                periodo={periodoDe(anchor)}
+                seleccion={seleccion}
+                onSeleccion={setPersona}
+                choques={choques}
+                onVer={verActividad}
+                ajustables={ajustables.length}
+                onAjustar={() => setAjustar(true)}
+              />
+            )}
+
+            <MonthView
+              anchor={anchor}
+              items={itemsConAviso}
+              canCreate={editable}
+              onCreate={nuevaEnDia}
+              onOpen={abrirItem}
+              onMore={setDiaAbierto}
+              minWidth="min-w-[640px]"
+              marcaDe={marcaDe}
+            />
           </div>
         </div>
       )}
@@ -326,7 +437,15 @@ export function PreparacionTab({ perfiles, yo }: Props) {
       />
 
       {actPlan && (
-        <ActividadModal open onClose={() => setActModal(null)} plan={actPlan} actividad={actModal?.actividad ?? null} dia={actModal?.dia} />
+        <ActividadModal
+          open
+          onClose={() => setActModal(null)}
+          plan={actPlan}
+          actividad={actModal?.actividad ?? null}
+          dia={actModal?.dia}
+          horarios={horarios}
+          paraQuien={seleccion}
+        />
       )}
 
       {activo && envio && (
@@ -339,8 +458,20 @@ export function PreparacionTab({ perfiles, yo }: Props) {
           fechas={delActivo.length - marcadas.length}
           yaEnTablero={yaEnTablero}
           personas={personas}
+          choques={choques}
         />
       )}
+
+      <ConfirmModal
+        open={ajustar}
+        title="Ajustar las horas al horario"
+        message={`Se cambia solo la hora de ${ajustables.length === 1 ? '1 tarea' : `${ajustables.length} tareas`} para que ${ajustables.length === 1 ? 'se entregue' : 'se entreguen'} dentro del horario. Los días, los textos y todo lo demás quedan igual.`}
+        confirmLabel="Ajustar horas"
+        variant="primary"
+        loading={ajustando}
+        onConfirm={() => void ajustarHoras()}
+        onClose={() => setAjustar(false)}
+      />
 
       <ConfirmModal
         open={confirmar === 'borrar'}

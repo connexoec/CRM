@@ -29,6 +29,8 @@ export interface CalItem {
   atenuado?: boolean;
   /** Se puede arrastrar a otro día (una tarea de un tablero que esta persona edita). */
   movible?: boolean;
+  /** Algo que revisar (en Preparación: choca con el horario). Sale con un icono y este texto al pasar el cursor. */
+  aviso?: string;
 }
 
 /**

@@ -20,6 +20,8 @@ interface Props {
   yaEnTablero: number;
   /** Cuántas personas activas tiene el área (las que recibirán el aviso). */
   personas: number;
+  /** Actividades que chocan con el horario: se avisa antes de enviar, pero no se impide. */
+  choques: { id: string; titulo: string; texto: string }[];
 }
 
 /** Mañana a las 8:00, hora local: una fecha de envío razonable para partir. */
@@ -31,7 +33,7 @@ function sugerida(): string {
 }
 
 /** Enviar el calendario ya, o dejarlo programado para que salga solo en la fecha y hora elegidas. */
-export function EnvioModal({ open, modo, onClose, plan, tareas, fechas, yaEnTablero, personas }: Props) {
+export function EnvioModal({ open, modo, onClose, plan, tareas, fechas, yaEnTablero, personas, choques }: Props) {
   const enviar = useEnviarPlan();
   const programar = useProgramarPlan();
   const [cuando, setCuando] = useState('');
@@ -106,6 +108,20 @@ export function EnvioModal({ open, modo, onClose, plan, tareas, fechas, yaEnTabl
           {yaEnTablero > 0 && <li>{yaEnTablero === 1 ? '1 tarea ya está' : `${yaEnTablero} tareas ya están`} en el tablero desde un envío anterior: no se duplican ni se cambian.</li>}
         </ul>
         <p>{aviso}</p>
+        {choques.length > 0 && (
+          <div role="alert" className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2">
+            <p className="font-semibold text-ink-primary">
+              {choques.length === 1 ? 'Ojo: 1 actividad choca con el horario' : `Ojo: ${choques.length} actividades chocan con el horario`}
+            </p>
+            <ul className="mt-1 max-h-32 space-y-0.5 overflow-y-auto text-xs">
+              {choques.map((c) => (
+                <li key={c.id}>
+                  <span className="font-medium text-ink-primary">{c.titulo}</span> · {c.texto}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         {modo === 'programar' && (
           <>
             <Input
