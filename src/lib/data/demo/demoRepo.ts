@@ -65,6 +65,7 @@ import {
   avisosDeComentarioTarea,
   avisosDeMiTarea,
   avisosDePlan,
+  avisosDeFechaTarea,
   avisosDeTarea,
   avisosSinEntidad,
   mencionablesDeArea,
@@ -547,7 +548,7 @@ export const demoRepo: Repo = {
     Object.assign(t, patch, { actualizado_en: nowIso() });
     if (mueveFechas && isCeo(p)) t.fecha_de_direccion = !!(t.fecha_inicio || t.fecha_limite);
     syncPostWithTask(db, t);
-    notificar(db, avisosDeTarea(previa, t, p.id, db.profiles, db.permissions));
+    notificar(db, [...avisosDeTarea(previa, t, p.id, db.profiles, db.permissions), ...avisosDeFechaTarea(previa, t, p.id, db.profiles, db.permissions)]);
     persist();
     return { ...t };
   },

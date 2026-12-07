@@ -1,5 +1,5 @@
 import { canDo } from '@/lib/permissions';
-import { fmtMonthYear } from '@/lib/format';
+import { fmtDay, fmtMonthYear, parseDia } from '@/lib/format';
 import { ESTADO_TAREA_LABEL, ESTADO_TAREA_SISTEMAS_LABEL, MODULO_LABEL } from '@/lib/labels';
 import { AREA_PLAN_LABEL, inicioDelPeriodo, TABLERO_DE_AREA, textoActividades, textoTareasYFechas } from '@/lib/planes';
 import type {
@@ -19,7 +19,8 @@ import type {
 /**
  * Lógica pura de las notificaciones (la campana). Las reglas son LAS MISMAS que imponen los triggers de
  * `supabase/migrations/0009_hub_notificaciones.sql` y las que espeja la demo (`demoRepo.ts`). Si cambias una, cámbiala
- * en los tres sitios. La cabecera de la migración tiene la tabla completa de «qué avisa a quién».
+ * en los tres sitios. La cabecera de la migración tiene la tabla completa de «qué avisa a quién»; el aviso de cambio de fecha
+ * está en la 0014.
  *
  * Reglas comunes: nunca se avisa a quien hizo el cambio; solo a cuentas activas; y, en Diseño/Sistemas, solo a quien
  * puede VER esa área (Dirección General siempre).
@@ -80,7 +81,8 @@ export interface AvisosDeMiTarea {
 
 /**
  * Espejo de `trg_user_tasks_notif` («Mi espacio»). `previa` es `null` al crear. `actor` es quien hace el cambio.
- * Las tareas personales no avisan a nadie.
+ * Las tareas personales no avisan a nadie. El cambio de fecha (`trg_user_tasks_notif_fecha`, 0014) también sale de aquí: en una
+ * tarea asignada la fecha solo la puede cambiar Dirección General.
  */
 export function avisosDeMiTarea(previa: UserTask | null, nueva: UserTask, actor: string | null): AvisosDeMiTarea {
   const datos: DatosNotificacion = { titulo: recortar(nueva.titulo, TITULO_AVISO_MAX) };
@@ -99,6 +101,9 @@ export function avisosDeMiTarea(previa: UserTask | null, nueva: UserTask, actor:
     crear.push(nuevo(nueva.asignado_a, 'TAREA_ASIGNADA', actor));
   }
   if (nueva.estado === 'HECHA' && previa.estado !== 'HECHA') crear.push(nuevo(nueva.creado_por, 'TAREA_COMPLETADA', actor));
+  if (nueva.fecha_limite !== previa.fecha_limite && nueva.asignado_a === previa.asignado_a && nueva.estado !== 'HECHA') {
+    crear.push(aviso(nueva.asignado_a, 'FECHA_CAMBIADA', 'MI_TAREA', nueva.id, actor, { ...datos, campo: 'ENTREGA', fecha: nueva.fecha_limite }));
+  }
   return { crear, retirarSalvo };
 }
 
@@ -144,6 +149,38 @@ export function avisosDeTarea(previa: Task | null, nueva: Task, actor: string | 
     if (nueva.asignado_a !== nueva.creado_por && ve(nueva.asignado_a)) out.push(nuevo(nueva.asignado_a!, 'REQ_ESTADO', actor, datos));
   }
   return out;
+}
+
+/**
+ * Espejo de `trg_tasks_notif_fecha` (0014): Dirección General cambia, pone o quita la fecha de una tarea sin aprobar. Avisa a quien
+ * la tiene y a quien la creó; si no tiene responsable, además a quienes pueden editar el área. Quien la recibe en ese mismo cambio ya
+ * tiene su aviso de asignación.
+ */
+export function avisosDeFechaTarea(previa: Task, nueva: Task, actor: string | null, perfiles: Profile[], permisos: ModulePermission[]): NuevoAviso[] {
+  const instante = (v: string | null | undefined) => (v ? new Date(v).getTime() : null);
+  const entrega = instante(nueva.fecha_limite) !== instante(previa.fecha_limite);
+  if (!entrega && instante(nueva.fecha_inicio) === instante(previa.fecha_inicio)) return [];
+  const quien = perfiles.find((p) => p.id === actor);
+  if (!quien?.activo || quien.rol_principal !== 'CEO' || nueva.estado === 'APROBADO') return [];
+
+  const datos: DatosNotificacion = {
+    titulo: recortar(nueva.titulo, TITULO_AVISO_MAX),
+    area: nueva.area,
+    campo: entrega ? 'ENTREGA' : 'INICIO',
+    fecha: (entrega ? nueva.fecha_limite : nueva.fecha_inicio) ?? null,
+  };
+  const edita = (p: Profile) =>
+    p.rol_principal !== 'CEO' && permisos.some((x) => x.user_id === p.id && x.modulo === nueva.area && x.puede_ver && x.puede_editar);
+  return perfiles
+    .filter((p) => p.activo && p.id !== actor)
+    .filter(
+      (p) =>
+        (p.id === nueva.asignado_a && veArea(p, permisos, nueva.area)) ||
+        (p.id === nueva.creado_por && veTareaCreador(p, permisos, nueva.area)) ||
+        (!nueva.asignado_a && edita(p)),
+    )
+    .filter((p) => !(nueva.asignado_a !== previa.asignado_a && p.id === nueva.asignado_a))
+    .map((p) => aviso(p.id, 'FECHA_CAMBIADA', 'TAREA', nueva.id, actor, datos));
 }
 
 /**
@@ -222,7 +259,12 @@ export function aplicarAvisos(lista: Notificacion[], nuevos: NuevoAviso[], perfi
   if (creadas.length === 0) return lista;
   const destinos = new Set(creadas.map((c) => c.user_id));
   const limite = ahora.getTime() - DIAS_CONSERVAR_LEIDOS * DIA;
-  const conservar = lista.filter((n) => !(destinos.has(n.user_id) && n.leido_en && Date.parse(n.leido_en) < limite));
+  // Espejo de `notif__fecha`: el aviso de fecha nuevo reemplaza al que esa persona aún no leyó sobre la misma tarea.
+  const reemplazada = (n: Notificacion) =>
+    n.tipo === 'FECHA_CAMBIADA' &&
+    !n.leido_en &&
+    creadas.some((c) => c.tipo === 'FECHA_CAMBIADA' && c.user_id === n.user_id && c.entidad_id === n.entidad_id);
+  const conservar = lista.filter((n) => !reemplazada(n) && !(destinos.has(n.user_id) && n.leido_en && Date.parse(n.leido_en) < limite));
   return [...creadas, ...conservar];
 }
 
@@ -282,6 +324,18 @@ export function textoAviso(n: Notificacion, perfiles: Profile[]): TextoAviso {
         detalle: [titulo, mes, cuantas].filter(Boolean).join(' · '),
       };
     }
+    case 'FECHA_CAMBIADA': {
+      const entrega = d.campo !== 'INICIO';
+      const que = entrega ? 'la fecha de entrega' : 'la fecha de inicio';
+      if (!d.fecha) return { titulo: `${actor} quitó ${que}`, detalle: titulo };
+      // En «Mi espacio» la fecha es un día suelto (YYYY-MM-DD); en los tableros, un instante.
+      const dia = fmtDay(d.fecha.length === 10 ? parseDia(d.fecha) : d.fecha);
+      // La fecha va primero: la campana corta la línea y es lo que importa.
+      return { titulo: `${actor} cambió ${que}`, detalle: `${entrega ? 'Ahora' : 'Empieza'}: ${dia} · ${titulo}` };
+    }
+    default:
+      // Un tipo que esta versión de la app todavía no conoce (la base se actualizó antes que la pestaña abierta).
+      return { titulo: 'Tienes un aviso nuevo', detalle: titulo };
   }
 }
 

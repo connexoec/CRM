@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { ArrowRightLeft, AtSign, Bell, BellRing, CalendarPlus, CheckCheck, CircleCheck, Inbox, ListTodo, MessageSquare, UserRoundCheck, X } from 'lucide-react';
+import { ArrowRightLeft, AtSign, Bell, BellRing, CalendarClock, CalendarPlus, CheckCheck, CircleCheck, Inbox, ListTodo, MessageSquare, UserRoundCheck, X } from 'lucide-react';
 import { Avatar, Tabs } from '@/components/ui';
 import { useAuth } from '@/hooks/useAuth';
 import { useProfiles } from '@/hooks/useHub';
@@ -29,6 +29,7 @@ const ICONO: Record<TipoNotificacion, typeof Bell> = {
   REQ_COMENTARIO: MessageSquare,
   MENCION: AtSign,
   CALENDARIO_CARGADO: CalendarPlus,
+  FECHA_CAMBIADA: CalendarClock,
 };
 
 /** La cifra de la insignia: sin pasarse de dos dígitos y sin pintar nada cuando no hay pendientes. */
@@ -195,7 +196,7 @@ function PanelAvisos({ avisos, sinLeer, cargando, onCerrar }: { avisos: Notifica
 function FilaAviso({ aviso, perfiles, onAbrir, onQuitar }: { aviso: Notificacion; perfiles: Profile[]; onAbrir: () => void; onQuitar: () => void }) {
   const t = textoAviso(aviso, perfiles);
   const actor = aviso.actor_id ? perfiles.find((p) => p.id === aviso.actor_id) : undefined;
-  const Icono = ICONO[aviso.tipo];
+  const Icono = ICONO[aviso.tipo] ?? Bell;
   const sinLeer = !aviso.leido_en;
   return (
     <li className="group relative border-b border-line last:border-b-0">

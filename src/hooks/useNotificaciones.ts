@@ -155,6 +155,11 @@ export function useNotificacionesLive() {
       void qc.invalidateQueries({ queryKey: qk.events });
       void qc.invalidateQueries({ queryKey: qk.access });
     }
+    // Dirección movió una fecha: el tablero, el Calendario y «Mi espacio» abiertos la muestran sin recargar.
+    if (nuevos.some((n) => n.tipo === 'FECHA_CAMBIADA')) {
+      void qc.invalidateQueries({ queryKey: ['tasks'] });
+      void qc.invalidateQueries({ queryKey: qk.miTareas });
+    }
     const ocultaPestana = document.visibilityState === 'hidden';
     const permitido = avisosNavegadorDisponibles() && Notification.permission === 'granted';
     if (nuevos.length > MAX_AVISOS_A_LA_VEZ) {

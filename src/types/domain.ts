@@ -1220,6 +1220,7 @@ export const TIPOS_NOTIFICACION = [
   'REQ_COMENTARIO',
   'MENCION',
   'CALENDARIO_CARGADO',
+  'FECHA_CAMBIADA',
 ] as const;
 export type TipoNotificacion = (typeof TIPOS_NOTIFICACION)[number];
 
@@ -1236,6 +1237,9 @@ export interface DatosNotificacion {
   estado?: TaskEstado;
   /** Principio del comentario. */
   fragmento?: string;
+  /** FECHA_CAMBIADA (0014): qué fecha movió Dirección General y cuál quedó (nulo = la quitó). */
+  campo?: 'ENTREGA' | 'INICIO';
+  fecha?: string | null;
   /** CALENDARIO_CARGADO: el área que recibió el calendario (es un rol), el mes (YYYY-MM) y cuántas actividades se cargaron. */
   rol?: AreaPlan;
   periodo?: string;
