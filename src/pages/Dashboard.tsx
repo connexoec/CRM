@@ -5,9 +5,10 @@ import { useAuth } from '@/hooks/useAuth';
 import { useBudgets, useCampaigns, useCandidateChecks, useCandidates, useChecklistItems, useCrmClientes, useCrmConfig, useCrmVentas, useEvents, useLeads, useMetrics, usePosts, useSyncRuns, useTasks, useVendedores } from '@/hooks/useHub';
 import { Badge, Spinner } from '@/components/ui';
 import { PageHeader } from '@/components/layout/PageHeader';
-import { DeadlineChip, Panel, PrioridadBadge, RedChip, Stat } from '@/components/shared';
+import { DeadlineChip, Panel, PrioridadBadge, RedesChips, Stat } from '@/components/shared';
 import { fmtDay, fmtMes, fmtPct, fmtTime, fmtUsd, fmtWeekdayLong, parseDia, startOfDay } from '@/lib/format';
 import { ESTADO_POST_LABEL, ESTADO_TAREA_LABEL, TIPO_EVENTO_LABEL } from '@/lib/labels';
+import { redesDe } from '@/lib/redes';
 import { ESTADO_POST_BADGE, ESTADO_TAREA_STYLE, PRIORIDAD_BAR, TIPO_EVENTO_STYLE } from '@/lib/styles';
 import { veCalendarioDeArea } from '@/lib/areasCalendario';
 import { enPeriodo, nivelPresupuesto, periodoDe } from '@/lib/marketing';
@@ -444,7 +445,7 @@ export default function Dashboard() {
             {d.proxPosts.slice(0, 5).map((p) => (
               <li key={p.id} className="px-4 py-3">
                 <div className="flex items-center justify-between gap-2">
-                  <RedChip red={p.red_social} />
+                  <RedesChips redes={redesDe(p)} />
                   <Badge variant={ESTADO_POST_BADGE[p.estado]}>{ESTADO_POST_LABEL[p.estado]}</Badge>
                 </div>
                 <p className="mt-1.5 truncate text-[13px] text-ink-primary">{p.titulo}</p>

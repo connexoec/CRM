@@ -164,6 +164,8 @@ export interface Repo {
   // ── Redes: banco de ideas (migración 0010) ────────────────────────────────
   /** ¿Está aplicada la migración 0010 (tabla `social_ideas`)? Si no, la pestaña de ideas explica qué falta. */
   ideasDisponible(): Promise<boolean>;
+  /** ¿Está aplicada la migración 0017 (varias redes por publicación)? */
+  redesMultiples(): Promise<boolean>;
   listIdeas(): Promise<SocialIdea[]>;
   createIdea(input: NewSocialIdea): Promise<SocialIdea>;
   /** «Usada» exige enlazar la publicación (`post_id`); una idea usada ya no se edita (ver lib/ideas.ts). */

@@ -22,6 +22,7 @@ import {
   validarSalida,
 } from '@/lib/rrhh';
 import { aplicarCambioIdea, nuevaIdea, ordenarIdeas, validarIdea } from '@/lib/ideas';
+import { redesDe } from '@/lib/redes';
 import {
   ACTIVIDADES_POR_PLAN_MAX,
   aplicarCambioActividad,
@@ -664,7 +665,8 @@ export const demoRepo: Repo = {
     const post: SocialPost = {
       id: uid(),
       task_id_relacionada: null,
-      red_social: input.red_social,
+      red_social: redesDe(input)[0],
+      redes: redesDe(input),
       titulo: input.titulo.trim(),
       formato: input.formato ?? null,
       pilar_contenido: input.pilar_contenido ?? null,
@@ -682,7 +684,11 @@ export const demoRepo: Repo = {
     guard('REDES_SOCIALES', 'editar');
     const post = load().posts.find((x) => x.id === id);
     if (!post) throw new HubError('La publicación ya no existe.');
+    const antes = post.red_social;
     Object.assign(post, patch);
+    // Como el trigger de la 0017: `red_social` es siempre la primera de `redes`.
+    if (patch.redes?.length) post.red_social = patch.redes[0];
+    else if (post.red_social !== antes) post.redes = [post.red_social];
     persist();
     return { ...post };
   },
@@ -711,6 +717,9 @@ export const demoRepo: Repo = {
   },
 
   // ── Redes: banco de ideas (migración 0010) ────────────────────────────────
+  async redesMultiples() {
+    return true;
+  },
   async ideasDisponible() {
     return true;
   },

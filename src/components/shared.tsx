@@ -20,6 +20,17 @@ export function RedChip({ red }: { red: RedSocial }) {
   );
 }
 
+/** Las redes de una publicación, una junto a otra. */
+export function RedesChips({ redes }: { redes: RedSocial[] }) {
+  return (
+    <span className="inline-flex flex-wrap items-center gap-x-2.5 gap-y-1">
+      {redes.map((r) => (
+        <RedChip key={r} red={r} />
+      ))}
+    </span>
+  );
+}
+
 const TONE: Record<'late' | 'soon' | 'ok' | 'none', string> = {
   late: 'text-danger',
   soon: 'text-warning',

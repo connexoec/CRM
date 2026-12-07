@@ -1,5 +1,6 @@
 import { addDays, parseDia, startOfDay, startOfWeek } from '@/lib/format';
-import { ESTADO_CAMPANA_LABEL, RED_LABEL, VENCIMIENTO_LABEL } from '@/lib/labels';
+import { ESTADO_CAMPANA_LABEL, VENCIMIENTO_LABEL } from '@/lib/labels';
+import { redesDe, redesEnCorto } from '@/lib/redes';
 import type { Campaign, CalendarEvent, Candidate, Lead, SocialPost, SysApp, Task, TipoEvento, Visibilidad } from '@/types/domain';
 
 /**
@@ -108,7 +109,7 @@ export function buildItems(input: {
     const ini = new Date(p.fecha_publicacion);
     out.push({
       key: `p-${p.id}`,
-      titulo: `${RED_LABEL[p.red_social]} · ${p.titulo}`,
+      titulo: `${redesEnCorto(redesDe(p))} · ${p.titulo}`,
       inicio: ini,
       fin: new Date(ini.getTime() + 30 * MIN),
       tipo: 'REDES',

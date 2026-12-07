@@ -28,6 +28,7 @@ export interface Opcion {
 
 export type CampoActividad = { clave: ClaveDetalle; etiqueta: string; placeholder?: string } & (
   | { tipo: 'opciones'; opciones: Opcion[]; vacio?: string; inicial?: string }
+  | { tipo: 'varias'; opciones: Opcion[]; inicial?: string }
   | { tipo: 'texto'; sugerencias?: string[]; codigo?: boolean }
   | { tipo: 'dinero'; max: number }
   | { tipo: 'persona' }
@@ -77,7 +78,7 @@ export const FORMULARIO_POR_AREA: Partial<Record<AreaPlan, FormularioArea>> = {
     detalleEtiqueta: 'Copy / guion',
     detallePlaceholder: 'Texto de la publicación o guion técnico de grabación',
     campos: [
-      { clave: 'red_social', etiqueta: 'Red social', tipo: 'opciones', opciones: opciones(REDES_SOCIALES, RED_LABEL), inicial: 'INSTAGRAM' },
+      { clave: 'red_social', etiqueta: 'Red social', tipo: 'varias', opciones: opciones(REDES_SOCIALES, RED_LABEL), inicial: 'INSTAGRAM' },
       responsable('Responsable'),
       { clave: 'formato', etiqueta: 'Formato', tipo: 'texto', sugerencias: FORMATOS_PIEZA.map((f) => f.formato), placeholder: 'Carrusel, Reel, Story…' },
       { clave: 'pilar', etiqueta: 'Pilar de contenido', tipo: 'texto', sugerencias: PILARES, placeholder: 'Producto, Educación…' },
@@ -117,7 +118,10 @@ export const esAreaPlan = (v: string): v is AreaPlan => (AREAS_PLAN as readonly 
 /** Con qué arranca una actividad nueva: lo mismo que preseleccionan los formularios del área. */
 export function detallesIniciales(area: AreaPlan): DetallesActividad {
   const d: Record<string, unknown> = {};
-  for (const c of camposDe(area)) if (c.tipo === 'opciones' && c.inicial) d[c.clave] = c.inicial;
+  for (const c of camposDe(area)) {
+    if (c.tipo === 'opciones' && c.inicial) d[c.clave] = c.inicial;
+    if (c.tipo === 'varias' && c.inicial) d[c.clave] = [c.inicial];
+  }
   return d as DetallesActividad;
 }
 
@@ -152,6 +156,12 @@ export function sanearDetalles(area: AreaPlan, entrada: DetallesActividad | null
       case 'opciones':
         if (c.opciones.some((o) => o.valor === v)) out[c.clave] = v;
         break;
+      case 'varias': {
+        const lista: unknown[] = Array.isArray(v) ? v : [v];
+        const marcadas = c.opciones.filter((o) => lista.includes(o.valor)).map((o) => o.valor);
+        if (marcadas.length) out[c.clave] = marcadas;
+        break;
+      }
       case 'texto': {
         const t = texto(v);
         if (t) out[c.clave] = t;
@@ -236,6 +246,7 @@ export function detallesDeBorrador(area: AreaPlan, b: BorradorDetalles): Detalle
     if (!v) continue;
     if (c.tipo === 'dinero') out[c.clave] = Number(v.replace(',', '.'));
     else if (c.tipo === 'etiquetas') out[c.clave] = partirEtiquetas(v);
+    else if (c.tipo === 'varias') out[c.clave] = v.split(',').map((s) => s.trim()).filter(Boolean);
     else out[c.clave] = v;
     if (c.tipo === 'app' && b.valores.activo_nombre) out.activo_nombre = b.valores.activo_nombre;
   }
@@ -260,6 +271,7 @@ export function filasDeDetalles(area: AreaPlan, detalles: DetallesActividad | nu
     if (v === undefined) continue;
     const fila: FilaDetalle = { clave: c.clave, etiqueta: c.etiqueta };
     if (c.tipo === 'opciones') fila.texto = c.opciones.find((o) => o.valor === v)?.etiqueta;
+    else if (c.tipo === 'varias') fila.texto = c.opciones.filter((o) => (v as string[]).includes(o.valor)).map((o) => o.etiqueta).join(', ');
     else if (c.tipo === 'persona') fila.texto = nombreDePersona(v as string) ?? 'Persona que ya no está en el equipo';
     else if (c.tipo === 'app') fila.texto = (d.activo_nombre as string | undefined) ?? 'Aplicación sin nombre';
     else if (c.tipo === 'etiquetas') fila.texto = (v as string[]).join(', ');

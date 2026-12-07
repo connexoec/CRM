@@ -24,10 +24,10 @@ import {
   ETAPA_LEAD_LABEL,
   NIVEL_ERROR_LABEL,
   PRIORIDAD_LABEL,
-  RED_LABEL,
   TIPO_ACTIVO_LABEL,
   TIPO_EVENTO_LABEL,
 } from '@/lib/labels';
+import { nombresDeRedes, redesDe } from '@/lib/redes';
 import { cuerpoDeNota, tituloDeNota } from '@/lib/miEspacio';
 
 /** Nombre de una persona por su id (o `null` si no se sabe). */
@@ -72,7 +72,7 @@ export function entradasPublicaciones(posts: SocialPost[], nombre: NombreDe): En
     clave: clave('PUBLICACION', p.id),
     tipo: 'PUBLICACION',
     titulo: p.titulo,
-    detalle: unir(RED_LABEL[p.red_social], ESTADO_POST_LABEL[p.estado], fmtDay(p.fecha_publicacion)),
+    detalle: unir(nombresDeRedes(redesDe(p)), ESTADO_POST_LABEL[p.estado], fmtDay(p.fecha_publicacion)),
     ruta: `/redes?publicacion=${p.id}`,
     campos: [corto(p.copy), p.pilar_contenido ?? '', p.formato ?? '', nombre(p.responsable_id) ?? ''],
     reciente: p.fecha_publicacion,

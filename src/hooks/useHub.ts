@@ -99,6 +99,7 @@ export const qk = {
   mencionables: (taskId: string) => ['mencionables', taskId] as const,
   // Mejoras por rol (migración 0010)
   ideasOk: ['ideas-ok'] as const,
+  redesMultiples: ['redes-multiples'] as const,
   ideas: ['ideas'] as const,
   solicitudesOk: ['solicitudes-ok'] as const,
   // Calendarios en preparación (migración 0011)
@@ -319,6 +320,7 @@ export function useRequestDesign() {
 // ── Redes: banco de ideas (migración 0010) ──────────────────────────────────
 
 /** ¿Está aplicada la 0010? Si no, la pestaña de ideas explica qué falta en vez de fallar. */
+export const useRedesMultiples = () => useQuery({ queryKey: qk.redesMultiples, queryFn: () => repo.redesMultiples(), staleTime: 5 * 60_000 });
 export const useIdeasDisponible = (enabled = true) =>
   useQuery({ queryKey: qk.ideasOk, queryFn: () => repo.ideasDisponible(), staleTime: 5 * 60_000, enabled });
 export const useIdeas = (enabled = true) => useQuery({ queryKey: qk.ideas, queryFn: () => repo.listIdeas(), enabled });

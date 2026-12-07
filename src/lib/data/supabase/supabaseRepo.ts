@@ -379,6 +379,7 @@ export const supabaseRepo: Repo = {
         .from('social_posts')
         .insert({
           red_social: input.red_social,
+          ...(input.redes ? { redes: input.redes } : {}),
           titulo: input.titulo.trim(),
           formato: input.formato ?? null,
           pilar_contenido: input.pilar_contenido ?? null,
@@ -417,6 +418,12 @@ export const supabaseRepo: Repo = {
 
   // ── Redes: banco de ideas (migración 0010) ────────────────────────────────
   // La tabla la gobierna `trg_social_ideas_guard` (nace ABIERTA, «usada» exige publicación y es historial). Aquí solo se envían datos.
+  async redesMultiples() {
+    const { error } = await sb().from('social_posts').select('redes').limit(1);
+    if (!error) return true;
+    if (error.code === '42703' || error.code === 'PGRST204') return false; // la columna aún no existe
+    fail(error);
+  },
   async ideasDisponible() {
     const { error } = await sb().from('social_ideas').select('id', { head: true, count: 'exact' }).limit(1);
     if (!error) return true;

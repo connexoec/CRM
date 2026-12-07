@@ -1,17 +1,20 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Share2, Trash2 } from 'lucide-react';
+import { SelectorVarias } from '@/components/SelectorVarias';
 import { Button, ConfirmModal, Input, Modal, Select, Textarea } from '@/components/ui';
 import { useAuth } from '@/hooks/useAuth';
-import { useCreatePost, useDeletePost, useProfiles, useUpdatePost } from '@/hooks/useHub';
+import { useCreatePost, useDeletePost, useProfiles, useRedesMultiples, useUpdatePost } from '@/hooks/useHub';
 import { addDays, toDateTimeInput } from '@/lib/format';
 import { ESTADO_POST_LABEL, FORMATOS_PIEZA, PILARES, RED_LABEL, ROL_CORTO } from '@/lib/labels';
+import { redesDe } from '@/lib/redes';
+import { RED_COLOR } from '@/lib/styles';
 import { notify } from '@/store/uiStore';
 import { ESTADOS_POST, REDES_SOCIALES } from '@/types/domain';
 import type { NewPost, PostEstado, RedSocial, SocialPost } from '@/types/domain';
 
 interface FormValues {
-  red_social: RedSocial;
+  redes: RedSocial[];
   titulo: string;
   formato: string;
   pilar_contenido: string;
@@ -25,7 +28,7 @@ function defaults(meId: string): FormValues {
   const d = addDays(new Date(), 1);
   d.setHours(12, 0, 0, 0);
   return {
-    red_social: 'INSTAGRAM',
+    redes: ['INSTAGRAM'],
     titulo: '',
     formato: 'Post',
     pilar_contenido: '',
@@ -38,7 +41,7 @@ function defaults(meId: string): FormValues {
 
 function fromPost(p: SocialPost): FormValues {
   return {
-    red_social: p.red_social,
+    redes: redesDe(p),
     titulo: p.titulo,
     formato: p.formato ?? '',
     pilar_contenido: p.pilar_contenido ?? '',
@@ -52,7 +55,7 @@ function fromPost(p: SocialPost): FormValues {
 /** Una publicación nueva que arranca con datos ya llenos (p. ej. al convertir una idea del banco). */
 function fromBorrador(b: NewPost, meId: string): FormValues {
   return {
-    red_social: b.red_social,
+    redes: redesDe(b),
     titulo: b.titulo,
     formato: b.formato ?? '',
     pilar_contenido: b.pilar_contenido ?? '',
@@ -79,6 +82,8 @@ export function PostFormModal({ open, post, onClose, borrador, onCreada }: PostF
   const create = useCreatePost();
   const update = useUpdatePost();
   const remove = useDeletePost();
+  // Sin la migración 0017 la base solo guarda una red por publicación.
+  const { data: varias } = useRedesMultiples();
 
   const [v, setV] = useState<FormValues>(() => defaults(profile?.id ?? ''));
   const [error, setError] = useState<string>();
@@ -100,11 +105,13 @@ export function PostFormModal({ open, post, onClose, borrador, onCreada }: PostF
   const estados = ESTADOS_POST.filter((e) => e !== 'ESPERANDO_DISENO' || post?.task_id_relacionada);
 
   async function submit() {
+    if (!v.redes.length) return setError('Elige al menos una red social.');
     if (!v.titulo.trim()) return setError('Escribe un título para la publicación.');
     if (!v.copy.trim()) return setError('Falta el copy o el guion.');
     if (!v.fecha) return setError('Elige fecha y hora de publicación.');
     const payload = {
-      red_social: v.red_social,
+      red_social: v.redes[0],
+      ...(varias ? { redes: v.redes } : {}),
       titulo: v.titulo,
       formato: v.formato.trim() || null,
       pilar_contenido: v.pilar_contenido.trim() || null,
@@ -164,16 +171,18 @@ export function PostFormModal({ open, post, onClose, borrador, onCreada }: PostF
             </div>
           )}
 
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Select id="red" label="Red social" value={v.red_social} onChange={(e) => set({ red_social: e.target.value as RedSocial })} {...dis}>
-              {REDES_SOCIALES.map((r) => (
-                <option key={r} value={r}>
-                  {RED_LABEL[r]}
-                </option>
-              ))}
-            </Select>
-            <Input id="fecha" type="datetime-local" label="Fecha y hora" value={v.fecha} onChange={(e) => set({ fecha: e.target.value })} {...dis} />
-          </div>
+          <SelectorVarias
+            etiqueta="Red social"
+            opciones={REDES_SOCIALES.map((r) => ({ valor: r, etiqueta: RED_LABEL[r], color: RED_COLOR[r] }))}
+            valor={v.redes}
+            onChange={(redes) => {
+              set({ redes: redes as RedSocial[] });
+              setError(undefined);
+            }}
+            unaSola={!varias}
+            disabled={readOnly}
+            error={error && !v.redes.length ? error : undefined}
+          />
 
           <Input
             id="titulo"
@@ -184,11 +193,12 @@ export function PostFormModal({ open, post, onClose, borrador, onCreada }: PostF
               setError(undefined);
             }}
             placeholder="Ej. Seis negocios, un solo enlace"
-            error={error && !v.titulo.trim() ? error : undefined}
+            error={error && v.redes.length && !v.titulo.trim() ? error : undefined}
             {...dis}
           />
 
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-4 sm:grid-cols-3">
+            <Input id="fecha" type="datetime-local" label="Fecha y hora" value={v.fecha} onChange={(e) => set({ fecha: e.target.value })} {...dis} />
             <Input id="formato" label="Formato" list="formatos-post" value={v.formato} onChange={(e) => set({ formato: e.target.value })} placeholder="Carrusel, Reel, Story…" {...dis} />
             <Input id="pilar" label="Pilar de contenido" list="pilares" value={v.pilar_contenido} onChange={(e) => set({ pilar_contenido: e.target.value })} placeholder="Producto, Educación…" {...dis} />
           </div>
@@ -236,7 +246,7 @@ export function PostFormModal({ open, post, onClose, borrador, onCreada }: PostF
             </Select>
           </div>
 
-          {error && v.titulo.trim() && v.copy.trim() && <p className="text-xs text-danger">{error}</p>}
+          {error && v.redes.length > 0 && v.titulo.trim() && v.copy.trim() && <p className="text-xs text-danger">{error}</p>}
         </div>
       </Modal>
 

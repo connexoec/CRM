@@ -3,13 +3,14 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowRight, CalendarDays, Lightbulb, List, Palette, Plus, Search, Sparkles } from 'lucide-react';
 import { Avatar, Badge, Button, Input, Select, Spinner } from '@/components/ui';
 import { PageHeader } from '@/components/layout/PageHeader';
-import { RedChip } from '@/components/shared';
+import { RedesChips } from '@/components/shared';
 import { VistasGuardadas } from '@/components/VistasGuardadas';
 import { useAuth } from '@/hooks/useAuth';
 import { usePosts, useProfiles, useRequestDesign, useTasks } from '@/hooks/useHub';
 import { veCalendarioDeArea } from '@/lib/areasCalendario';
 import { addDays, fmtDay, fmtTime, startOfDay, toDateInput } from '@/lib/format';
 import { ESTADO_POST_LABEL, ESTADO_TAREA_LABEL, FORMATOS_PIEZA, RED_LABEL } from '@/lib/labels';
+import { nombresDeRedes, redesDe } from '@/lib/redes';
 import { ESTADO_POST_BADGE, ESTADO_TAREA_STYLE, RED_COLOR } from '@/lib/styles';
 import { notify } from '@/store/uiStore';
 import { ESTADOS_POST, REDES_SOCIALES } from '@/types/domain';
@@ -36,11 +37,11 @@ function designDraft(post: SocialPost): Partial<TaskFormValues> {
   const dias = Math.round((publicacion.getTime() - hoy.getTime()) / 86_400_000);
   return {
     titulo: `${post.formato ?? 'Pieza'} · ${post.titulo}`,
-    descripcion: `Pieza para ${RED_LABEL[post.red_social]} (${post.pilar_contenido ?? 'sin pilar'}).\n\nCopy / guion:\n${post.copy}`,
+    descripcion: `Pieza para ${nombresDeRedes(redesDe(post))} (${post.pilar_contenido ?? 'sin pilar'}).\n\nCopy / guion:\n${post.copy}`,
     prioridad: dias <= 2 ? 'ALTA' : 'MEDIA',
     fecha_limite: toDateInput(limite < hoy ? hoy : limite),
     formato: dimension,
-    etiquetas: [RED_LABEL[post.red_social], post.pilar_contenido ?? ''].filter(Boolean).join(', ').toLowerCase(),
+    etiquetas: [...redesDe(post).map((r) => RED_LABEL[r]), post.pilar_contenido ?? ''].filter(Boolean).join(', ').toLowerCase(),
   };
 }
 
@@ -77,14 +78,14 @@ export default function Redes() {
   const filtradas = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return posts
-      .filter((p) => (red === 'todas' || p.red_social === red) && (estado === 'todos' || p.estado === estado))
+      .filter((p) => (red === 'todas' || redesDe(p).includes(red)) && (estado === 'todos' || p.estado === estado))
       .filter((p) => !needle || `${p.titulo} ${p.copy} ${p.pilar_contenido ?? ''}`.toLowerCase().includes(needle))
       .sort((a, b) => a.fecha_publicacion.localeCompare(b.fecha_publicacion));
   }, [posts, red, estado, q]);
 
   const porRed = useMemo(() => {
     const m = new Map<RedSocial, number>();
-    posts.forEach((p) => m.set(p.red_social, (m.get(p.red_social) ?? 0) + 1));
+    posts.forEach((p) => redesDe(p).forEach((r) => m.set(r, (m.get(r) ?? 0) + 1)));
     return m;
   }, [posts]);
 
@@ -271,7 +272,7 @@ export default function Redes() {
                       <p className="num mt-0.5 text-[11.5px] text-ink-muted">{fmtTime(p.fecha_publicacion)}</p>
                     </td>
                     <td className="px-4 py-3.5">
-                      <RedChip red={p.red_social} />
+                      <RedesChips redes={redesDe(p)} />
                     </td>
                     <td className="px-4 py-3.5">
                       <p className="max-w-[360px] truncate text-[13.5px] font-medium text-ink-primary">{p.titulo}</p>

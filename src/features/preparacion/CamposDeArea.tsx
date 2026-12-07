@@ -1,8 +1,10 @@
 import { Plus, Trash2 } from 'lucide-react';
+import { SelectorVarias } from '@/components/SelectorVarias';
 import { Button, Input, Select } from '@/components/ui';
 import { camposDe, ENLACES_MAX, TEXTO_CAMPO_MAX, type BorradorDetalles, type CampoActividad } from '@/lib/camposActividad';
 import { ROL_CORTO } from '@/lib/labels';
-import type { AreaPlan, Entregable, Profile, SysApp } from '@/types/domain';
+import { RED_COLOR } from '@/lib/styles';
+import type { AreaPlan, Entregable, Profile, RedSocial, SysApp } from '@/types/domain';
 
 interface Props {
   area: AreaPlan;
@@ -19,7 +21,7 @@ export function CamposDeArea({ area, borrador, onChange, profiles, apps, readOnl
   const dis = readOnly ? { disabled: true } : {};
   const poner = (patch: Record<string, string>) => onChange({ ...borrador, valores: { ...borrador.valores, ...patch } });
   const ponerEnlaces = (enlaces: Entregable[]) => onChange({ ...borrador, enlaces });
-  const ancho = (c: CampoActividad) => (c.tipo === 'enlaces' || c.tipo === 'etiquetas' ? 'sm:col-span-2' : '');
+  const ancho = (c: CampoActividad) => (c.tipo === 'enlaces' || c.tipo === 'etiquetas' || c.tipo === 'varias' ? 'sm:col-span-2' : '');
 
   function campo(c: CampoActividad) {
     const id = `act-${c.clave}`;
@@ -36,6 +38,16 @@ export function CamposDeArea({ area, borrador, onChange, profiles, apps, readOnl
               </option>
             ))}
           </Select>
+        );
+      case 'varias':
+        return (
+          <SelectorVarias
+            etiqueta={c.etiqueta}
+            opciones={c.opciones.map((o) => ({ ...o, color: c.clave === 'red_social' ? RED_COLOR[o.valor as RedSocial] : undefined }))}
+            valor={valor.split(',').map((s) => s.trim()).filter(Boolean)}
+            onChange={(v) => poner({ [c.clave]: v.join(', ') })}
+            disabled={readOnly}
+          />
         );
       case 'persona':
         return (

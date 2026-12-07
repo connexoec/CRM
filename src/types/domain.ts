@@ -141,6 +141,8 @@ export interface SocialPost {
   id: string;
   task_id_relacionada: string | null;
   red_social: RedSocial;
+  /** Todas las redes donde sale (migración 0017); `red_social` es la primera. Ver lib/redes.ts. */
+  redes?: RedSocial[] | null;
   titulo: string;
   /** Formato de la pieza: Carrusel, Reel, Story, Post, Difusión… */
   formato: string | null;
@@ -154,6 +156,7 @@ export interface SocialPost {
 
 export interface NewPost {
   red_social: RedSocial;
+  redes?: RedSocial[];
   titulo: string;
   formato?: string | null;
   pilar_contenido?: string | null;
@@ -1376,7 +1379,8 @@ export interface DetallesActividad {
   formato?: string;
   etiquetas?: string[];
   enlaces?: Entregable[];
-  red_social?: RedSocial;
+  /** Una o varias (las actividades antiguas guardaron un solo texto). */
+  red_social?: RedSocial | RedSocial[];
   pilar?: string;
   canal?: CanalPauta;
   objetivo?: ObjetivoCampana;
