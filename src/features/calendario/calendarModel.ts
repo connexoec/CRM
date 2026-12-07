@@ -27,6 +27,25 @@ export interface CalItem {
   barra?: string;
   /** Se pinta más tenue (un calendario ya enviado). */
   atenuado?: boolean;
+  /** Se puede arrastrar a otro día (una tarea de un tablero que esta persona edita). */
+  movible?: boolean;
+}
+
+/**
+ * Las fechas nuevas de una tarea al arrastrarla del día `desde` al día `hasta`: se corren los mismos días (la hora se conserva), el
+ * inicio junto con el límite. `null` si no hay nada que cambiar.
+ */
+export function moverTarea(t: Pick<Task, 'fecha_inicio' | 'fecha_limite'>, desde: Date, hasta: Date): { fecha_limite: string; fecha_inicio?: string } | null {
+  if (!t.fecha_limite) return null;
+  // Redondeo: entre dos medianoches puede haber 23 o 25 horas donde se cambia la hora.
+  const dias = Math.round((startOfDay(hasta).getTime() - startOfDay(desde).getTime()) / 86_400_000);
+  if (dias === 0) return null;
+  const correr = (iso: string) => {
+    const d = new Date(iso);
+    d.setDate(d.getDate() + dias);
+    return d.toISOString();
+  };
+  return { fecha_limite: correr(t.fecha_limite), ...(t.fecha_inicio ? { fecha_inicio: correr(t.fecha_inicio) } : {}) };
 }
 
 const MIN = 60_000;

@@ -21,6 +21,10 @@ const SONDEO_PROGRAMADOS_MS = 30_000;
 export const usePlanesDisponible = (enabled = true) =>
   useQuery({ queryKey: qk.planesOk, queryFn: () => repo.planesDisponible(), staleTime: 5 * 60_000, enabled });
 
+/** ¿Está la 0013? Sin ella no hay «Tarea o solo fecha»: todo llega al Calendario como antes. */
+export const usePlanesCreanTareas = (enabled = true) =>
+  useQuery({ queryKey: qk.planesTareas, queryFn: () => repo.planesCreanTareas(), staleTime: 5 * 60_000, enabled });
+
 export function usePlanes(enabled = true) {
   const { profile } = useAuth();
   return useQuery({
@@ -43,6 +47,7 @@ function useRefrescarPlanes() {
     void qc.invalidateQueries({ queryKey: qk.planItems });
     if (conCalendario) {
       void qc.invalidateQueries({ queryKey: qk.events });
+      void qc.invalidateQueries({ queryKey: ['tasks'] });
       void qc.invalidateQueries({ queryKey: qk.access });
       void qc.invalidateQueries({ queryKey: qk.notificaciones });
     }

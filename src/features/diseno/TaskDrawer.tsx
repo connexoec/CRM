@@ -6,6 +6,7 @@ import { HiloComentarios } from '@/components/HiloComentarios';
 import { useAuth } from '@/hooks/useAuth';
 import { useLeerAvisosDe } from '@/hooks/useNotificaciones';
 import { useAddComment, useComments, useDeleteTask, useMencionables, usePosts, useProfiles, useUpdateTask } from '@/hooks/useHub';
+import { puedeCambiarFechas } from '@/lib/permissions';
 import { fmtDate } from '@/lib/format';
 import { ESTADO_TAREA_LABEL } from '@/lib/labels';
 import { ESTADO_TAREA_STYLE } from '@/lib/styles';
@@ -26,6 +27,7 @@ export function TaskDrawer({ task, onClose }: TaskDrawerProps) {
   const canEdit = can('DISENO', 'editar');
   const canDelete = can('DISENO', 'eliminar');
   const { data: profiles = [] } = useProfiles();
+  const fechaBloqueada = canEdit && !!task && !puedeCambiarFechas(profile, task, profiles);
   const update = useUpdateTask();
   const remove = useDeleteTask();
   useLeerAvisosDe(task?.id); // lo que la campana avisaba de esta tarea ya se está viendo
@@ -58,7 +60,8 @@ export function TaskDrawer({ task, onClose }: TaskDrawerProps) {
         prioridad: n.prioridad,
         estado: n.estado,
         asignado_a: n.asignado_a,
-        fecha_limite: n.fecha_limite,
+        // La fecha solo se envía si cambió el día: así conserva su hora (el formulario le pondría las 18:00) y una fecha de Dirección ni se toca.
+        ...(values.fecha_limite === initial?.fecha_limite ? {} : { fecha_limite: n.fecha_limite }),
         etiquetas: n.etiquetas,
         metadata_json: n.metadata_json,
       },
@@ -145,7 +148,7 @@ export function TaskDrawer({ task, onClose }: TaskDrawerProps) {
               </div>
             )}
 
-            <TaskFields values={values} onChange={(patch) => setValues({ ...values, ...patch })} profiles={profiles} readOnly={!canEdit} showEstado />
+            <TaskFields values={values} onChange={(patch) => setValues({ ...values, ...patch })} profiles={profiles} readOnly={!canEdit} fechaBloqueada={fechaBloqueada} showEstado />
 
             {!canEdit && (
               <p className="-mt-3 text-xs text-ink-muted">Tu rol puede consultar este requerimiento y comentar, pero no editarlo.</p>

@@ -182,6 +182,8 @@ export interface Repo {
   // ── Calendarios en preparación (migración 0011; «Mi espacio → Preparación», solo Dirección General) ───────
   /** ¿Está aplicada la migración 0011 (tablas `cal_planes` y `cal_plan_items`)? Si no, la pestaña explica qué falta. Ver lib/planes.ts. */
   planesDisponible(): Promise<boolean>;
+  /** ¿Está aplicada la 0013 (las actividades de Diseño y Sistemas llegan como tareas)? Sin ella, todo llega como evento. */
+  planesCreanTareas(): Promise<boolean>;
   listPlanes(): Promise<CalPlan[]>;
   /** Todas las actividades de todos los calendarios (son pocas). */
   listPlanItems(): Promise<CalPlanItem[]>;

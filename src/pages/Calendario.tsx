@@ -4,15 +4,17 @@ import { CalendarDays, CalendarRange, ChevronLeft, ChevronRight, List, Plus } fr
 import { Button, Modal, Spinner, Tabs } from '@/components/ui';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { useAuth } from '@/hooks/useAuth';
-import { useCampaigns, useEventAccess, useEvents, usePosts, useSysApps, useTasks } from '@/hooks/useHub';
+import { useCampaigns, useEventAccess, useEvents, usePosts, useProfiles, useSysApps, useTasks, useUpdateTask } from '@/hooks/useHub';
+import { puedeCambiarFechas } from '@/lib/permissions';
 import { addDays, fmtDay, fmtMonthYear, fmtWeekdayLong, startOfDay, startOfWeek } from '@/lib/format';
 import { TIPO_EVENTO_LABEL } from '@/lib/labels';
 import { inicioDelPeriodo, RE_PERIODO } from '@/lib/planes';
 import { TIPO_EVENTO_STYLE } from '@/lib/styles';
+import { notify } from '@/store/uiStore';
 import { TIPOS_EVENTO } from '@/types/domain';
 import type { CalendarEvent, TipoEvento } from '@/types/domain';
 import { AgendaView } from '@/features/calendario/AgendaView';
-import { buildItems, itemsOnDay, type CalItem } from '@/features/calendario/calendarModel';
+import { buildItems, itemsOnDay, moverTarea, type CalItem } from '@/features/calendario/calendarModel';
 import { EventModal } from '@/features/calendario/EventModal';
 import { MonthView } from '@/features/calendario/MonthView';
 import { WeekView } from '@/features/calendario/WeekView';
@@ -20,7 +22,7 @@ import { WeekView } from '@/features/calendario/WeekView';
 type Vista = 'mes' | 'semana' | 'agenda';
 
 export default function Calendario() {
-  const { can } = useAuth();
+  const { can, profile } = useAuth();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const verDiseno = can('DISENO', 'ver');
@@ -28,6 +30,9 @@ export default function Calendario() {
   const verMarketing = can('MARKETING', 'ver');
   const verSistemas = can('SISTEMAS', 'ver');
   const canCreate = can('CALENDARIO', 'crear');
+  const editaDiseno = can('DISENO', 'editar');
+  const editaSistemas = can('SISTEMAS', 'editar');
+  const actualizarTarea = useUpdateTask();
 
   const events = useEvents();
   const access = useEventAccess();
@@ -36,6 +41,7 @@ export default function Calendario() {
   const campanas = useCampaigns(verMarketing);
   const tareasSistemas = useTasks('SISTEMAS', verSistemas);
   const activosSistemas = useSysApps(verSistemas);
+  const { data: profiles = [] } = useProfiles();
 
   const [vista, setVista] = useState<Vista>('mes');
   const [anchor, setAnchor] = useState(() => startOfDay(new Date()));
@@ -44,19 +50,26 @@ export default function Calendario() {
   const [modal, setModal] = useState<{ event: CalendarEvent | null; start?: Date } | null>(null);
   const [diaAbierto, setDiaAbierto] = useState<Date | null>(null);
 
-  const items = useMemo(
-    () =>
-      buildItems({
-        events: events.data ?? [],
-        tasks: tasks.data ?? [],
-        posts: posts.data ?? [],
-        campanas: campanas.data ?? [],
-        tareasSistemas: tareasSistemas.data ?? [],
-        activos: activosSistemas.data ?? [],
-        capas,
-      }),
-    [events.data, tasks.data, posts.data, campanas.data, tareasSistemas.data, activosSistemas.data, capas],
-  );
+  const items = useMemo(() => {
+    const tareaPorId = new Map([...(tasks.data ?? []), ...(tareasSistemas.data ?? [])].map((t) => [t.id, t]));
+    return buildItems({
+      events: events.data ?? [],
+      tasks: tasks.data ?? [],
+      posts: posts.data ?? [],
+      campanas: campanas.data ?? [],
+      tareasSistemas: tareasSistemas.data ?? [],
+      activos: activosSistemas.data ?? [],
+      capas,
+    }).map((i) => {
+      const edita = (i.origen === 'tarea' && editaDiseno) || (i.origen === 'tarea-sistemas' && editaSistemas);
+      const tarea = edita ? tareaPorId.get(i.refId) : undefined;
+      // La fecha que manda Dirección General solo la mueve un CEO.
+      if (tarea && !puedeCambiarFechas(profile, tarea, profiles)) return { ...i, movible: false, sub: 'Fecha fijada por Dirección General' };
+      return { ...i, movible: edita };
+    });
+  }, [events.data, tasks.data, posts.data, campanas.data, tareasSistemas.data, activosSistemas.data, capas, editaDiseno, editaSistemas, profile, profiles]);
+
+  const hayMovibles = items.some((i) => i.movible);
 
   const eventById = useMemo(() => new Map((events.data ?? []).map((e) => [e.id, e])), [events.data]);
 
@@ -97,6 +110,15 @@ export default function Calendario() {
     } else {
       navigate(`/redes?publicacion=${item.refId}`);
     }
+  }
+
+  /** Arrastrar una tarea a otro día cambia su fecha límite (la base vuelve a comprobar el permiso). */
+  function reprogramar(item: CalItem, desde: Date, hasta: Date) {
+    const lista = item.origen === 'tarea' ? tasks.data : tareasSistemas.data;
+    const tarea = lista?.find((t) => t.id === item.refId);
+    const patch = tarea ? moverTarea(tarea, desde, hasta) : null;
+    if (!tarea || !patch) return;
+    actualizarTarea.mutate({ id: tarea.id, patch }, { onSuccess: () => notify(`«${tarea.titulo}» ahora vence el ${fmtDay(new Date(patch.fecha_limite))}.`, 'success') });
   }
 
   function mover(dir: -1 | 1) {
@@ -185,6 +207,8 @@ export default function Calendario() {
             </button>
           );
         })}
+        {/* Arrastrar solo funciona con ratón: en pantallas táctiles la fecha se cambia dentro de la tarea. */}
+        {hayMovibles && vista !== 'agenda' && <span className="ml-auto hidden text-xs text-ink-muted md:inline">Arrastra una tarea a otro día para cambiar su fecha.</span>}
       </div>
 
       {loading ? (
@@ -199,6 +223,7 @@ export default function Calendario() {
           onCreate={(d) => setModal({ event: null, start: d })}
           onOpen={abrir}
           onMore={setDiaAbierto}
+          onMover={reprogramar}
         />
       ) : vista === 'semana' ? (
         <WeekView
@@ -211,6 +236,7 @@ export default function Calendario() {
             setModal({ event: null, start: s });
           }}
           onOpen={abrir}
+          onMover={reprogramar}
         />
       ) : (
         <AgendaView anchor={anchor} items={items} onOpen={abrir} />

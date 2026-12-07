@@ -7,6 +7,7 @@ import { Comments } from '@/features/diseno/TaskDrawer';
 import { useAuth } from '@/hooks/useAuth';
 import { useLeerAvisosDe } from '@/hooks/useNotificaciones';
 import { useDeleteTask, useProfiles, useUpdateTask } from '@/hooks/useHub';
+import { puedeCambiarFechas } from '@/lib/permissions';
 import { fmtDate } from '@/lib/format';
 import { CATEGORIA_SISTEMAS_LABEL, ESTADO_TAREA_SISTEMAS_LABEL } from '@/lib/labels';
 import { ESTADO_TAREA_STYLE } from '@/lib/styles';
@@ -27,6 +28,7 @@ export function TareaDrawer({ task, activos, errores, onClose, onAbrirError, onA
   const canEdit = can('SISTEMAS', 'editar');
   const canDelete = can('SISTEMAS', 'eliminar');
   const { data: profiles = [] } = useProfiles();
+  const fechaBloqueada = canEdit && !!task && !puedeCambiarFechas(profile, task, profiles);
   const update = useUpdateTask();
   const remove = useDeleteTask();
   useLeerAvisosDe(task?.id); // lo que la campana avisaba de esta tarea ya se está viendo
@@ -54,8 +56,9 @@ export function TareaDrawer({ task, activos, errores, onClose, onAbrirError, onA
         prioridad: n.prioridad,
         estado: n.estado,
         asignado_a: n.asignado_a,
-        fecha_inicio: n.fecha_inicio,
-        fecha_limite: n.fecha_limite,
+        // Una fecha solo se envía si cambió el día: así conserva su hora y las fechas de Dirección ni se tocan.
+        ...(values.fecha_inicio === initial?.fecha_inicio ? {} : { fecha_inicio: n.fecha_inicio }),
+        ...(values.fecha_limite === initial?.fecha_limite ? {} : { fecha_limite: n.fecha_limite }),
         etiquetas: n.etiquetas,
         metadata_json: n.metadata_json,
       },
@@ -143,7 +146,7 @@ export function TareaDrawer({ task, activos, errores, onClose, onAbrirError, onA
               </div>
             )}
 
-            <TareaCampos values={values} onChange={(patch) => setValues({ ...values, ...patch })} profiles={profiles} activos={activos} readOnly={!canEdit} showEstado error={error ?? undefined} />
+            <TareaCampos values={values} onChange={(patch) => setValues({ ...values, ...patch })} profiles={profiles} activos={activos} readOnly={!canEdit} fechaBloqueada={fechaBloqueada} showEstado error={error ?? undefined} />
 
             {task.fecha_limite && (
               <Link to="/calendario" className="inline-flex items-center gap-2 text-xs font-medium text-accent-text hover:underline">

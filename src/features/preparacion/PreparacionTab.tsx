@@ -11,9 +11,21 @@ import { capasVisibles, guardarCapas, itemsDeCapas, leerCapas } from '@/features
 import { PlanCabecera } from '@/features/preparacion/PlanCabecera';
 import { PlanFormModal } from '@/features/preparacion/PlanFormModal';
 import { PlanesLista } from '@/features/preparacion/PlanesLista';
-import { useBorrarPlan, usePlanes, usePlanesDisponible, usePlanItems, useQuitarProgramacion, useRetirarPlan } from '@/hooks/usePlanes';
+import { useTasks } from '@/hooks/useHub';
+import { useBorrarPlan, usePlanes, usePlanesCreanTareas, usePlanesDisponible, usePlanItems, useQuitarProgramacion, useRetirarPlan } from '@/hooks/usePlanes';
 import { fmtMonthYear, fmtTime, fmtWeekdayLong, startOfDay } from '@/lib/format';
-import { actividadesDe, AREA_PLAN_LABEL, dentroDelMes, inicioDelPeriodo, periodoDe, puedeEditarPlan, resumenPlan, textoActividades } from '@/lib/planes';
+import {
+  actividadesDe,
+  AREA_PLAN_LABEL,
+  dentroDelMes,
+  esTareaDeActividad,
+  inicioDelPeriodo,
+  periodoDe,
+  puedeEditarPlan,
+  resumenPlan,
+  TABLERO_DE_AREA,
+  textoActividades,
+} from '@/lib/planes';
 import { PLAN_COLOR_STYLE } from '@/lib/styles';
 import { notify } from '@/store/uiStore';
 import type { CalPlan, CalPlanItem, Profile } from '@/types/domain';
@@ -25,8 +37,9 @@ interface Props {
 
 /**
  * «Mi espacio → Preparación» (solo Dirección General): el taller donde se arma, en privado, el calendario del mes de cada área.
- * Se deja en espera, se envía ya o se programa; al enviar, sus actividades llegan al Calendario del área y se le avisa. Con
- * varios calendarios de un área (o de varias) se superponen con el ojo de cada uno. Reglas: `lib/planes.ts`.
+ * Se deja en espera, se envía ya o se programa; al enviar, en Diseño y Sistemas las tareas entran a su tablero y las fechas al
+ * Calendario (en las demás áreas todo va al Calendario) y se avisa. Con varios calendarios de un área (o de varias) se superponen con
+ * el ojo de cada uno. Reglas: `lib/planes.ts`.
  */
 export function PreparacionTab({ perfiles, yo }: Props) {
   const navigate = useNavigate();
@@ -44,6 +57,11 @@ export function PreparacionTab({ perfiles, yo }: Props) {
 
   const planParam = params.get('plan');
   const activo = useMemo(() => planes.find((p) => p.id === planParam) ?? planes.find((p) => p.estado !== 'ENVIADO') ?? planes[0] ?? null, [planes, planParam]);
+
+  // En Diseño y Sistemas (con la 0013) las actividades marcadas como tarea van al tablero del área.
+  const areaTablero = activo ? TABLERO_DE_AREA[activo.area] : undefined;
+  const creaTareas = usePlanesCreanTareas(habilitado).data === true && !!areaTablero;
+  const tareasQ = useTasks(areaTablero, creaTareas);
 
   const [anchor, setAnchor] = useState(() => startOfDay(new Date()));
   const [encendidos, setEncendidos] = useState<string[]>(() => leerCapas(yo?.id));
@@ -140,6 +158,13 @@ export function PreparacionTab({ perfiles, yo }: Props) {
   const delActivo = activo ? actividadesDe(actividades, activo.id) : [];
   const resumen = resumenPlan(delActivo);
   const editable = !!activo && puedeEditarPlan(activo);
+  const enTablero = creaTareas && activo ? (tareasQ.data ?? []).filter((t) => t.plan_id === activo.id) : [];
+  const conTarea = new Set(enTablero.map((t) => t.plan_item_id));
+  const marcadas = creaTareas && activo ? delActivo.filter((a) => esTareaDeActividad(activo.area, a)) : [];
+  const yaEnTablero = marcadas.filter((a) => conTarea.has(a.id)).length;
+  const tablero = creaTareas
+    ? { tareas: marcadas.length, fechas: delActivo.length - marcadas.length, enTablero: enTablero.length, avanzadas: enTablero.filter((t) => t.estado !== 'PENDIENTE').length }
+    : null;
   const personas = activo ? perfiles.filter((p) => p.activo && p.rol_principal === activo.area).length : 0;
   const actPlan = actModal ? planes.find((p) => p.id === actModal.planId) ?? null : null;
 
@@ -195,7 +220,11 @@ export function PreparacionTab({ perfiles, yo }: Props) {
     if (!activo) return;
     try {
       const n = await retirar.mutateAsync(activo.id);
-      notify(`Retirado: se quitaron ${textoActividades(n)} del Calendario. El calendario volvió a «en espera».`, 'success');
+      const quedan = tablero?.avanzadas ?? 0;
+      notify(
+        `Retirado: ${n === 1 ? 'se quitó' : 'se quitaron'} ${textoActividades(n)}. El calendario volvió a «en espera».${quedan > 0 ? ` En el tablero ${quedan === 1 ? 'queda 1 tarea ya empezada' : `quedan ${quedan} tareas ya empezadas`}.` : ''}`,
+        'success',
+      );
       setConfirmar(null);
     } catch {
       setConfirmar(null);
@@ -203,8 +232,17 @@ export function PreparacionTab({ perfiles, yo }: Props) {
   }
 
   const borrarMensaje = activo
-    ? `Se borrará «${activo.nombre}»${resumen.total > 0 ? ` con ${textoActividades(resumen.total)}` : ''}.${activo.estado === 'PROGRAMADO' ? ' También se cancela su envío programado.' : ''} Aún no se envió a nadie.`
+    ? `Se borrará «${activo.nombre}»${resumen.total > 0 ? ` con ${textoActividades(resumen.total)}` : ''}.${activo.estado === 'PROGRAMADO' ? ' También se cancela su envío programado.' : ''}${
+        enTablero.length === 0 ? ' Aún no se envió a nadie.' : enTablero.length === 1 ? ' La tarea que ya está en el tablero no se borra.' : ` Las ${enTablero.length} tareas que ya están en el tablero no se borran.`
+      }`
     : '';
+  const retirarMensaje = !activo
+    ? ''
+    : tablero && tablero.enTablero > 0
+      ? `Se quitan del Calendario las fechas y del tablero las tareas que sigan en «Pendiente» y sin comentarios.${
+          tablero.avanzadas > 0 ? ` ${tablero.avanzadas === 1 ? '1 tarea ya está en marcha y se queda' : `${tablero.avanzadas} tareas ya están en marcha y se quedan`}.` : ''
+        } También se retira el aviso. «${activo.nombre}» vuelve a «en espera» para corregirlo y volver a enviarlo.`
+      : `Se quitarán ${textoActividades(resumen.total)} del Calendario de ${AREA_PLAN_LABEL[activo.area]} y se retirarán sus avisos. «${activo.nombre}» vuelve a «en espera» para corregirlo y volver a enviarlo.`;
 
   return (
     <>
@@ -212,7 +250,7 @@ export function PreparacionTab({ perfiles, yo }: Props) {
         <EmptyState
           icon={<CalendarPlus className="h-5 w-5" />}
           title="Arma el calendario de un área"
-          hint="Crea un calendario para Diseño, Redes, Marketing, RR. HH., Ventas o Sistemas, ponle las actividades del mes y déjalo en espera. Cuando quieras, lo envías (ya o con fecha) y el área lo recibe en su Calendario, con un aviso."
+          hint="Crea un calendario para Diseño, Redes, Marketing, RR. HH., Ventas o Sistemas, ponle las actividades del mes y déjalo en espera. Cuando quieras, lo envías (ya o con fecha) y el área lo recibe con un aviso: en Diseño y Sistemas, las tareas entran a su tablero."
           action={
             <Button onClick={() => setPlanModal({ plan: null })}>
               <CalendarPlus className="h-4 w-4" /> Crear el primer calendario
@@ -241,6 +279,7 @@ export function PreparacionTab({ perfiles, yo }: Props) {
               <PlanCabecera
                 plan={activo}
                 resumen={resumen}
+                tablero={tablero}
                 personas={personas}
                 ahora={ahora}
                 ocupado={quitar.isPending}
@@ -252,6 +291,7 @@ export function PreparacionTab({ perfiles, yo }: Props) {
                 onEliminar={() => setConfirmar('borrar')}
                 onRetirar={() => setConfirmar('retirar')}
                 onVerEnCalendario={() => navigate(`/calendario?mes=${activo.periodo}`)}
+                onVerTablero={() => navigate(activo.area === 'SISTEMAS' ? '/sistemas?tab=tareas' : '/diseno')}
               />
             )}
 
@@ -289,7 +329,18 @@ export function PreparacionTab({ perfiles, yo }: Props) {
         <ActividadModal open onClose={() => setActModal(null)} plan={actPlan} actividad={actModal?.actividad ?? null} dia={actModal?.dia} />
       )}
 
-      {activo && envio && <EnvioModal open modo={envio} onClose={() => setEnvio(null)} plan={activo} actividades={resumen.total} personas={personas} />}
+      {activo && envio && (
+        <EnvioModal
+          open
+          modo={envio}
+          onClose={() => setEnvio(null)}
+          plan={activo}
+          tareas={marcadas.length - yaEnTablero}
+          fechas={delActivo.length - marcadas.length}
+          yaEnTablero={yaEnTablero}
+          personas={personas}
+        />
+      )}
 
       <ConfirmModal
         open={confirmar === 'borrar'}
@@ -301,12 +352,8 @@ export function PreparacionTab({ perfiles, yo }: Props) {
       />
       <ConfirmModal
         open={confirmar === 'retirar'}
-        title="Retirar del Calendario"
-        message={
-          activo
-            ? `Se quitarán ${textoActividades(resumen.total)} del Calendario de ${AREA_PLAN_LABEL[activo.area]} y se retirarán sus avisos. «${activo.nombre}» vuelve a «en espera» para corregirlo y volver a enviarlo.`
-            : ''
-        }
+        title="Retirar el envío"
+        message={retirarMensaje}
         confirmLabel="Retirar"
         loading={retirar.isPending}
         onConfirm={() => void retirarDelCalendario()}

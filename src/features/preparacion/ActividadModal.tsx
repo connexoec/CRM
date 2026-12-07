@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Trash2 } from 'lucide-react';
+import { CalendarDays, SquareCheckBig, Trash2 } from 'lucide-react';
 import { Button, ConfirmModal, Input, Modal, Textarea } from '@/components/ui';
 import { useProfiles, useSysApps } from '@/hooks/useHub';
-import { useActualizarActividad, useBorrarActividad, useCrearActividad } from '@/hooks/usePlanes';
+import { useActualizarActividad, useBorrarActividad, useCrearActividad, usePlanesCreanTareas } from '@/hooks/usePlanes';
 import {
   borradorDe,
   detallesDeBorrador,
@@ -17,7 +17,9 @@ import {
   ACTIVIDAD_DESCRIPCION_MAX,
   ACTIVIDAD_TITULO_MAX,
   AREA_PLAN_LABEL,
+  areaConTablero,
   dentroDelMes,
+  esTareaDeActividad,
   inicioDelPeriodo,
   puedeEditarPlan,
   validarActividad,
@@ -38,7 +40,8 @@ interface Props {
 
 /**
  * Una actividad del calendario: título, texto, inicio, fin y, en las áreas que las tienen, sus opciones (`lib/camposActividad.ts`).
- * Solo se edita mientras el calendario está en espera.
+ * En Diseño y Sistemas se elige además si llega como tarea al tablero o solo como fecha del Calendario. Solo se edita mientras el
+ * calendario está en espera.
  */
 export function ActividadModal({ open, onClose, plan, actividad, dia }: Props) {
   const crear = useCrearActividad();
@@ -47,6 +50,8 @@ export function ActividadModal({ open, onClose, plan, actividad, dia }: Props) {
   const { data: profiles = [] } = useProfiles();
   const { data: apps = [] } = useSysApps(open && plan.area === 'SISTEMAS');
   const formulario = FORMULARIO_POR_AREA[plan.area];
+  const conTablero = usePlanesCreanTareas(open && areaConTablero(plan.area)).data === true && areaConTablero(plan.area);
+  const [esTarea, setEsTarea] = useState(true);
   const [opciones, setOpciones] = useState<BorradorDetalles>(() => borradorDe(plan.area, detallesIniciales(plan.area)));
   const [titulo, setTitulo] = useState('');
   const [detalle, setDetalle] = useState('');
@@ -68,13 +73,16 @@ export function ActividadModal({ open, onClose, plan, actividad, dia }: Props) {
       setDetalle(actividad.descripcion ?? '');
       setInicio(toDateTimeInput(actividad.fecha_inicio));
       setFin(toDateTimeInput(actividad.fecha_fin));
+      setEsTarea(esTareaDeActividad(plan.area, actividad));
     } else {
       const s = dia ? new Date(dia) : inicioDelPeriodo(plan.periodo);
       s.setHours(9, 0, 0, 0);
       setTitulo('');
       setDetalle('');
       setInicio(toDateTimeInput(s));
-      setFin(toDateTimeInput(new Date(s.getTime() + 3_600_000)));
+      // En un área con tablero la actividad vence al terminar: arranca ocupando la jornada (9:00 a 18:00).
+      setFin(toDateTimeInput(new Date(s.getTime() + (areaConTablero(plan.area) ? 9 : 1) * 3_600_000)));
+      setEsTarea(true);
     }
     // se inicializa solo al abrir
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -101,6 +109,7 @@ export function ActividadModal({ open, onClose, plan, actividad, dia }: Props) {
       fecha_inicio: inicio ? new Date(inicio).toISOString() : '',
       fecha_fin: fin ? new Date(fin).toISOString() : '',
       detalles: sanearDetalles(plan.area, tecleado),
+      ...(conTablero ? { es_tarea: esTarea } : {}),
     };
     const err = validarActividad(entrada) ?? errorOpciones;
     if (err) return setError(err);
@@ -193,6 +202,35 @@ export function ActividadModal({ open, onClose, plan, actividad, dia }: Props) {
             placeholder={formulario?.tituloPlaceholder ?? 'Ej.: Entrega de banners de Navidad'}
             {...dis}
           />
+          {conTablero && (
+            <fieldset>
+              <legend className="eyebrow mb-1.5">¿Qué es?</legend>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {(
+                  [
+                    [true, SquareCheckBig, 'Tarea', `Entra al tablero de ${AREA_PLAN_LABEL[plan.area]}. Vence cuando termina y solo tú cambias la fecha.`],
+                    [false, CalendarDays, 'Solo fecha', 'Se ve en el Calendario del área, sin poder moverla (reuniones, avisos).'],
+                  ] as const
+                ).map(([valor, Icono, nombre, ayuda]) => (
+                  <button
+                    key={nombre}
+                    type="button"
+                    aria-pressed={esTarea === valor}
+                    disabled={soloLectura}
+                    onClick={() => setEsTarea(valor)}
+                    className={`rounded-md border px-3 py-2.5 text-left transition-colors disabled:cursor-default ${
+                      esTarea === valor ? 'border-accent/60 bg-accent/10' : 'border-line enabled:hover:border-line-strong'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 text-[13px] font-semibold text-ink-primary">
+                      <Icono className="h-3.5 w-3.5" aria-hidden /> {nombre}
+                    </span>
+                    <span className="mt-0.5 block text-[11.5px] leading-snug text-ink-muted">{ayuda}</span>
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+          )}
           {formulario && campoDetalle}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Input id="act-ini" type="datetime-local" label="Empieza" value={inicio} onChange={(e) => cambiarInicio(e.target.value)} {...dis} />
@@ -238,7 +276,7 @@ export function ActividadModal({ open, onClose, plan, actividad, dia }: Props) {
       <ConfirmModal
         open={confirmar}
         title="Eliminar la actividad"
-        message={`Se quitará «${actividad?.titulo ?? ''}» de este calendario. Aún no se ha enviado a nadie.`}
+        message={`Se quitará «${actividad?.titulo ?? ''}» de este calendario.${conTablero ? ' Si ya había llegado como tarea al tablero, esa tarea no se borra.' : ' Aún no se ha enviado a nadie.'}`}
         loading={borrar.isPending}
         onConfirm={() => void eliminar()}
         onClose={() => setConfirmar(false)}

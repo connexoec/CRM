@@ -1,4 +1,5 @@
 import { Plus, Trash2 } from 'lucide-react';
+import { AvisoFechaDireccion } from '@/components/AvisoFechaDireccion';
 import { Button, Input, Select, Textarea } from '@/components/ui';
 import { toDateInput } from '@/lib/format';
 import { ESTADO_TAREA_LABEL, FORMATOS_PIEZA, PRIORIDAD_LABEL, ROL_CORTO } from '@/lib/labels';
@@ -81,13 +82,16 @@ interface TaskFieldsProps {
   onChange: (patch: Partial<TaskFormValues>) => void;
   profiles: Profile[];
   readOnly?: boolean;
+  /** La fecha la manda Dirección General: se ve pero no se cambia. */
+  fechaBloqueada?: boolean;
   /** Mostrar el selector de estado (en la creación empieza siempre en Pendiente). */
   showEstado?: boolean;
   errors?: Partial<Record<'titulo', string>>;
 }
 
-export function TaskFields({ values: v, onChange, profiles, readOnly, showEstado, errors }: TaskFieldsProps) {
+export function TaskFields({ values: v, onChange, profiles, readOnly, fechaBloqueada, showEstado, errors }: TaskFieldsProps) {
   const dis = readOnly ? { disabled: true } : {};
+  const disFecha = readOnly || fechaBloqueada ? { disabled: true } : {};
   const setEntregable = (i: number, patch: Partial<Entregable>) =>
     onChange({ entregables: v.entregables.map((e, j) => (j === i ? { ...e, ...patch } : e)) });
 
@@ -131,7 +135,7 @@ export function TaskFields({ values: v, onChange, profiles, readOnly, showEstado
             ))}
           </Select>
         ) : (
-          <Input id="limite" type="date" label="Fecha límite" value={v.fecha_limite} onChange={(e) => onChange({ fecha_limite: e.target.value })} {...dis} />
+          <Input id="limite" type="date" label="Fecha límite" value={v.fecha_limite} onChange={(e) => onChange({ fecha_limite: e.target.value })} {...disFecha} />
         )}
         <Select id="asignado" label="Diseñador responsable" value={v.asignado_a} onChange={(e) => onChange({ asignado_a: e.target.value })} {...dis}>
           <option value="">Sin asignar</option>
@@ -144,7 +148,7 @@ export function TaskFields({ values: v, onChange, profiles, readOnly, showEstado
             ))}
         </Select>
         {showEstado ? (
-          <Input id="limite" type="date" label="Fecha límite" value={v.fecha_limite} onChange={(e) => onChange({ fecha_limite: e.target.value })} {...dis} />
+          <Input id="limite" type="date" label="Fecha límite" value={v.fecha_limite} onChange={(e) => onChange({ fecha_limite: e.target.value })} {...disFecha} />
         ) : (
           <div>
             <Input
@@ -159,6 +163,8 @@ export function TaskFields({ values: v, onChange, profiles, readOnly, showEstado
           </div>
         )}
       </div>
+
+      {fechaBloqueada && <AvisoFechaDireccion />}
 
       {showEstado && (
         <Input

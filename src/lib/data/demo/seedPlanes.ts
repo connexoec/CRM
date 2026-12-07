@@ -26,6 +26,9 @@ export interface BaseConPlanes {
 
 const HORA = 3_600_000;
 
+/** Actividades de áreas con tablero que son una fecha (reunión, ventana de mantenimiento) y no una tarea. */
+const SOLO_FECHA = new Set(['Revisión de marca con Dirección', 'Ventana de mantenimiento: base de datos', 'Ventana de mantenimiento: servidores']);
+
 /** [día del mes, hora de inicio, minutos, duración en horas, título, detalle opcional] */
 type Fila = [number, number, number, number, string, string?];
 
@@ -121,7 +124,9 @@ export function ensurePlanes(db: BaseConPlanes): boolean {
         responsable_id: db.profiles.find((p) => p.activo && p.rol_principal === area)?.id,
         ...EJEMPLOS[titulo],
       });
-      db.planItems!.push(crearActividad({ plan_id: plan.id, titulo, descripcion: detalle ?? null, fecha_inicio: inicio.toISOString(), fecha_fin: fin.toISOString(), detalles }, id(), plan.creado_en));
+      // El calendario de Sistemas de ejemplo ya salió como fechas (así está sembrado su envío, más abajo).
+      const es_tarea = area !== 'SISTEMAS' && !SOLO_FECHA.has(titulo);
+      db.planItems!.push(crearActividad({ plan_id: plan.id, titulo, descripcion: detalle ?? null, fecha_inicio: inicio.toISOString(), fecha_fin: fin.toISOString(), detalles, es_tarea }, id(), plan.creado_en));
     }
     return plan;
   }

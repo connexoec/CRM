@@ -529,6 +529,13 @@ export const supabaseRepo: Repo = {
     if (esFaltaMigracion(error)) return false;
     fail(error);
   },
+  async planesCreanTareas() {
+    // Sin `head`: así llega el código del error (42703 = la columna aún no existe, falta la 0013).
+    const { error } = await sb().from('cal_plan_items').select('es_tarea').limit(1);
+    if (!error) return true;
+    if (error.code === '42703' || esFaltaMigracion(error)) return false;
+    fail(error);
+  },
   async listPlanes() {
     const { data, error } = await sb().from('cal_planes').select('*').order('periodo', { ascending: false }).order('creado_en', { ascending: true });
     if (error) {
@@ -581,6 +588,8 @@ export const supabaseRepo: Repo = {
           fecha_fin: input.fecha_fin,
           // Sin opciones no se manda la columna: así una actividad simple se guarda aunque falte la 0012.
           ...(input.detalles && Object.keys(input.detalles).length ? { detalles: input.detalles } : {}),
+          // «Tarea» es el valor por defecto de la columna: solo se manda «solo fecha» (así tampoco falla sin la 0013).
+          ...(input.es_tarea === false ? { es_tarea: false } : {}),
         })
         .select()
         .single(),
@@ -597,7 +606,7 @@ export const supabaseRepo: Repo = {
     const { data, error } = await sb().rpc('plan_enviar', { p_plan: id });
     if (error) fail(error);
     const r = (data ?? {}) as Partial<EnvioPlan>;
-    return { eventos: Number(r.eventos ?? 0), avisados: Number(r.avisados ?? 0) };
+    return { eventos: Number(r.eventos ?? 0), avisados: Number(r.avisados ?? 0), tareas: Number(r.tareas ?? 0), conservadas: Number(r.conservadas ?? 0) };
   },
   async programarPlan(id, cuando) {
     const { data, error } = await sb().rpc('plan_programar', { p_plan: id, p_cuando: cuando });

@@ -99,6 +99,7 @@ export const qk = {
   solicitudesOk: ['solicitudes-ok'] as const,
   // Calendarios en preparación (migración 0011)
   planesOk: ['planes-ok'] as const,
+  planesTareas: ['planes-tareas'] as const,
   planes: ['planes'] as const,
   planItems: ['plan-items'] as const,
 };

@@ -1,4 +1,5 @@
 import { Plus } from 'lucide-react';
+import { useArrastre } from './useArrastre';
 import { sameDay } from '@/lib/format';
 import { ItemChip } from './Chip';
 import { itemsOnDay, monthGrid, type CalItem } from './calendarModel';
@@ -13,12 +14,15 @@ interface MonthViewProps {
   onCreate: (day: Date) => void;
   onOpen: (item: CalItem) => void;
   onMore: (day: Date) => void;
+  /** Arrastrar un elemento `movible` de un día a otro. Sin esto, nada se arrastra. */
+  onMover?: (item: CalItem, desde: Date, hasta: Date) => void;
   /** Ancho mínimo de la cuadrícula (una clase de Tailwind completa); más angosto cuando comparte la fila con una lista lateral. */
   minWidth?: string;
 }
 
 /** Cuadrícula mensual (lunes a domingo, 6 semanas). */
-export function MonthView({ anchor, items, canCreate, onCreate, onOpen, onMore, minWidth = 'min-w-[860px]' }: MonthViewProps) {
+export function MonthView({ anchor, items, canCreate, onCreate, onOpen, onMore, onMover, minWidth = 'min-w-[860px]' }: MonthViewProps) {
+  const { origen, destino } = useArrastre(onMover);
   const today = new Date();
   const days = monthGrid(anchor);
 
@@ -46,7 +50,8 @@ export function MonthView({ anchor, items, canCreate, onCreate, onOpen, onMore, 
                   data-outside={outside}
                   data-today={isToday}
                   onClick={() => canCreate && onCreate(day)}
-                  className={`cal-cell group relative min-h-[118px] border-l border-t border-line p-1.5 first:border-l-0 [&:nth-child(7n+1)]:border-l-0 ${canCreate ? 'cursor-pointer' : ''}`}
+                  {...destino(day)}
+                  className={`cal-cell group relative min-h-[118px] border-l border-t border-line p-1.5 first:border-l-0 data-[sobre=true]:bg-accent/10 data-[sobre=true]:ring-2 data-[sobre=true]:ring-inset data-[sobre=true]:ring-accent/60 [&:nth-child(7n+1)]:border-l-0 ${canCreate ? 'cursor-pointer' : ''}`}
                 >
                   <div className="mb-1 flex items-center justify-between px-0.5">
                     <span
@@ -62,7 +67,7 @@ export function MonthView({ anchor, items, canCreate, onCreate, onOpen, onMore, 
                   </div>
                   <div className="space-y-[3px]">
                     {dayItems.slice(0, MAX_CHIPS).map((it) => (
-                      <ItemChip key={it.key} item={it} onOpen={onOpen} />
+                      <ItemChip key={it.key} item={it} onOpen={onOpen} {...(onMover ? origen(it, day) : {})} />
                     ))}
                     {extra > 0 && (
                       <button

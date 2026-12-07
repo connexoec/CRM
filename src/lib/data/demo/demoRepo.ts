@@ -1,4 +1,4 @@
-import { canDo, canEditEvent, canSeeEvent, flagsFor, isCeo, normalizeFlags } from '@/lib/permissions';
+import { MENSAJE_FECHA_DE_DIRECCION, cambiaFechas, canDo, canEditEvent, canSeeEvent, flagsFor, isCeo, normalizeFlags, puedeCambiarFechas } from '@/lib/permissions';
 import { claveTemporalDemo, limpiarNombre, validarNuevoUsuario } from '@/lib/usuarios';
 import {
   aceptaMetricas,
@@ -29,6 +29,8 @@ import {
   crearActividad,
   crearPlan,
   eventosDelPlan,
+  tareasDelPlan,
+  tareasQueSeRetiran,
   marcarEnviado,
   marcarFalloEnvio,
   marcarRetirado,
@@ -229,8 +231,9 @@ function notificar(db: DemoDB, nuevos: NuevoAviso[], retirar?: { entidad: string
 // ── Calendarios en preparación (migración 0011): apoyos ─────────────────────
 
 /**
- * Lo que en Postgres hace `cal__enviar`: un evento por actividad (visible solo para el área, en solo lectura), el aviso a cada persona
- * activa del área y el calendario pasa a ENVIADO. No guarda ni emite: quien llama persiste. Las reglas están en `lib/planes.ts`.
+ * Lo que en Postgres hace `cal__enviar`: las actividades marcadas como tarea van al tablero del área y las demás son eventos (visibles
+ * solo para el área, en solo lectura); un único aviso por persona y el calendario pasa a ENVIADO. No guarda ni emite: quien llama
+ * persiste. Las reglas están en `lib/planes.ts`.
  */
 function enviarPlanDemo(db: DemoDB, plan: CalPlan, actor: string): EnvioPlan {
   const actividades = (db.planItems ?? []).filter((i) => i.plan_id === plan.id);
@@ -238,12 +241,14 @@ function enviarPlanDemo(db: DemoDB, plan: CalPlan, actor: string): EnvioPlan {
   if (imp) throw new HubError(imp);
   const ahora = nowIso();
   const { eventos, acceso } = eventosDelPlan(plan, actividades, actor, ahora, uid);
+  const { tareas, conservadas } = tareasDelPlan(plan, actividades, actor, ahora, uid, { perfiles: db.profiles, tareas: db.tasks });
   db.events.push(...eventos);
   db.access.push(...acceso);
-  const avisos = avisosDePlan(plan, eventos.length, actor, db.profiles);
+  db.tasks.unshift(...tareas); // sin avisar una por una: el aviso del lote las resume
+  const avisos = avisosDePlan(plan, eventos.length + tareas.length, actor, db.profiles, { tareas, permisos: db.permissions });
   notificar(db, avisos);
   Object.assign(plan, marcarEnviado(plan, actor, ahora));
-  return { eventos: eventos.length, avisados: avisos.length };
+  return { eventos: eventos.length, avisados: avisos.length, tareas: tareas.length, conservadas };
 }
 
 /**
@@ -523,6 +528,7 @@ export const demoRepo: Repo = {
       metadata_json: input.metadata_json ?? {},
       creado_en: nowIso(),
       actualizado_en: nowIso(),
+      fecha_de_direccion: isCeo(p) && !!(input.fecha_inicio || input.fecha_limite),
     };
     const db = load();
     db.tasks.unshift(t);
@@ -535,8 +541,11 @@ export const demoRepo: Repo = {
     const t = db.tasks.find((x) => x.id === id);
     if (!t) throw new HubError('La tarea ya no existe.');
     const p = guard(moduloDeArea(t.area), 'editar', 'No tienes permiso para editar este tablero.');
+    const mueveFechas = cambiaFechas(t, patch);
+    if (mueveFechas && !puedeCambiarFechas(p, t, db.profiles)) throw new HubError(MENSAJE_FECHA_DE_DIRECCION);
     const previa = { ...t };
     Object.assign(t, patch, { actualizado_en: nowIso() });
+    if (mueveFechas && isCeo(p)) t.fecha_de_direccion = !!(t.fecha_inicio || t.fecha_limite);
     syncPostWithTask(db, t);
     notificar(db, avisosDeTarea(previa, t, p.id, db.profiles, db.permissions));
     persist();
@@ -769,6 +778,9 @@ export const demoRepo: Repo = {
   async planesDisponible() {
     return true;
   },
+  async planesCreanTareas() {
+    return true;
+  },
   async listPlanes() {
     const p = me();
     const db = load();
@@ -809,6 +821,7 @@ export const demoRepo: Repo = {
     if (!puedeBorrarPlan(plan)) throw new HubError(MENSAJE_PLAN_ENVIADO_NO_SE_BORRA);
     db.planes = (db.planes ?? []).filter((x) => x.id !== id);
     db.planItems = (db.planItems ?? []).filter((i) => i.plan_id !== id); // ON DELETE CASCADE
+    for (const t of db.tasks) if (t.plan_id === id) Object.assign(t, { plan_id: null, plan_item_id: null }); // ON DELETE SET NULL
     db.notificaciones = avisosSinEntidad(db.notificaciones, id); // trigger trg_cal_planes_notif_del
     persist();
   },
@@ -846,6 +859,7 @@ export const demoRepo: Repo = {
     if (!item) return;
     if (!puedeEditarPlan(planDe(db, item.plan_id))) throw new HubError(MENSAJE_ACTIVIDADES_SOLO_EN_ESPERA);
     db.planItems = (db.planItems ?? []).filter((x) => x.id !== id);
+    for (const t of db.tasks) if (t.plan_item_id === id) t.plan_item_id = null; // ON DELETE SET NULL
     persist();
   },
   async enviarPlan(id) {
@@ -885,11 +899,16 @@ export const demoRepo: Repo = {
     const ids = new Set(db.events.filter((e) => e.plan_id === id).map((e) => e.id));
     db.events = db.events.filter((e) => !ids.has(e.id));
     db.access = db.access.filter((a) => !ids.has(a.event_id));
+    // Las tareas que nadie ha empezado se van con el calendario; las que ya están en marcha se quedan en el tablero.
+    const sinEmpezar = new Set(tareasQueSeRetiran(id, db.tasks, db.comments));
+    db.tasks = db.tasks.filter((t) => !sinEmpezar.has(t.id));
+    for (const t of sinEmpezar) db.notificaciones = avisosSinEntidad(db.notificaciones, t);
+    for (const e of db.sysErrors) if (e.task_id && sinEmpezar.has(e.task_id)) e.task_id = null; // ON DELETE SET NULL
     db.notificaciones = avisosSinEntidad(db.notificaciones, id);
     Object.assign(plan, r.valor);
     persist();
     emitNotificaciones();
-    return ids.size;
+    return ids.size + sinEmpezar.size;
   },
 
   // ── Marketing (Fase 2) ────────────────────────────────────────────────────

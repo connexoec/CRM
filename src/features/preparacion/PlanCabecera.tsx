@@ -1,7 +1,7 @@
-import { AlarmClockOff, CalendarClock, CalendarSearch, Pencil, Plus, Send, Trash2, Undo2 } from 'lucide-react';
+import { AlarmClockOff, CalendarClock, CalendarSearch, Pencil, Plus, Send, SquareKanban, Trash2, Undo2 } from 'lucide-react';
 import { Badge, Button } from '@/components/ui';
 import { fmtDate, fmtMonthYear, fmtTime } from '@/lib/format';
-import { AREA_PLAN_LABEL, ESTADO_PLAN_LABEL, estadoVisible, inicioDelPeriodo, textoActividades, type ResumenPlan } from '@/lib/planes';
+import { AREA_PLAN_LABEL, ESTADO_PLAN_LABEL, estadoVisible, inicioDelPeriodo, textoActividades, textoFechas, textoTareas, textoTareasYFechas, type ResumenPlan } from '@/lib/planes';
 import { PLAN_COLOR_STYLE } from '@/lib/styles';
 import type { CalPlan } from '@/types/domain';
 
@@ -10,6 +10,8 @@ const BADGE = { EN_ESPERA: 'default', PROGRAMADO: 'info', ATRASADO: 'warning', E
 interface Props {
   plan: CalPlan;
   resumen: ResumenPlan;
+  /** Solo en las áreas con tablero (Diseño, Sistemas): cómo se reparten sus actividades y lo que ya hay en el tablero. */
+  tablero: { tareas: number; fechas: number; enTablero: number; avanzadas: number } | null;
   /** Personas activas del área (las que recibirán el aviso). */
   personas: number;
   ahora: Date;
@@ -22,10 +24,11 @@ interface Props {
   onEliminar: () => void;
   onRetirar: () => void;
   onVerEnCalendario: () => void;
+  onVerTablero: () => void;
 }
 
 /** El calendario que se está armando: qué es, en qué estado está y lo que se puede hacer con él según ese estado. */
-export function PlanCabecera({ plan, resumen, personas, ahora, ocupado, onNuevaActividad, onEnviar, onProgramar, onQuitarProgramacion, onEditar, onEliminar, onRetirar, onVerEnCalendario }: Props) {
+export function PlanCabecera({ plan, resumen, tablero, personas, ahora, ocupado, onNuevaActividad, onEnviar, onProgramar, onQuitarProgramacion, onEditar, onEliminar, onRetirar, onVerEnCalendario, onVerTablero }: Props) {
   const estado = estadoVisible(plan, ahora);
   const color = PLAN_COLOR_STYLE[plan.color % PLAN_COLOR_STYLE.length];
   const sinActividades = resumen.total === 0;
@@ -42,6 +45,7 @@ export function PlanCabecera({ plan, resumen, personas, ahora, ocupado, onNuevaA
           <p className="mt-1.5 text-[13px] text-ink-secondary">
             Para <strong className="font-semibold text-ink-primary">{AREA_PLAN_LABEL[plan.area]}</strong> · {fmtMonthYear(inicioDelPeriodo(plan.periodo))} · {textoActividades(resumen.total)}
             {resumen.dias > 0 && ` en ${resumen.dias} ${resumen.dias === 1 ? 'día' : 'días'}`}
+            {tablero && resumen.total > 0 && plan.estado !== 'ENVIADO' && ` (${textoTareasYFechas(tablero.tareas, tablero.fechas)})`}
           </p>
           {plan.descripcion && <p className="mt-1 max-w-2xl text-[12.5px] text-ink-muted">{plan.descripcion}</p>}
         </div>
@@ -75,6 +79,11 @@ export function PlanCabecera({ plan, resumen, personas, ahora, ocupado, onNuevaA
           )}
           {plan.estado === 'ENVIADO' && (
             <>
+              {tablero && tablero.enTablero > 0 && (
+                <Button variant="secondary" onClick={onVerTablero}>
+                  <SquareKanban className="h-4 w-4" /> Ver el tablero
+                </Button>
+              )}
               <Button variant="secondary" onClick={onVerEnCalendario}>
                 <CalendarSearch className="h-4 w-4" /> Ver en el Calendario
               </Button>
@@ -110,7 +119,11 @@ export function PlanCabecera({ plan, resumen, personas, ahora, ocupado, onNuevaA
       )}
       {plan.estado === 'ENVIADO' && plan.enviado_en && (
         <p className="mt-3 rounded-md border border-success/30 bg-success/10 px-3 py-2 text-[12.5px] text-success">
-          Enviado el {fmtDate(plan.enviado_en)} a las {fmtTime(plan.enviado_en)}: las actividades ya están en el Calendario de {AREA_PLAN_LABEL[plan.area]}, solo lectura. Para corregirlo, retíralo (vuelve a «en espera»).
+          Enviado el {fmtDate(plan.enviado_en)} a las {fmtTime(plan.enviado_en)}:{' '}
+          {tablero && tablero.enTablero > 0
+            ? `${textoTareas(tablero.enTablero)} en el tablero de ${AREA_PLAN_LABEL[plan.area]}${tablero.avanzadas > 0 ? ` (${tablero.avanzadas} ya en marcha)` : ''}${tablero.fechas > 0 ? ` y ${textoFechas(tablero.fechas)} en su Calendario` : ''}.`
+            : `las actividades ya están en el Calendario de ${AREA_PLAN_LABEL[plan.area]}, solo lectura.`}{' '}
+          Para corregirlo, retíralo (vuelve a «en espera»).
         </p>
       )}
 

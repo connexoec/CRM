@@ -1,7 +1,7 @@
 import { canDo } from '@/lib/permissions';
 import { fmtMonthYear } from '@/lib/format';
 import { ESTADO_TAREA_LABEL, ESTADO_TAREA_SISTEMAS_LABEL, MODULO_LABEL } from '@/lib/labels';
-import { AREA_PLAN_LABEL, inicioDelPeriodo, textoActividades } from '@/lib/planes';
+import { AREA_PLAN_LABEL, inicioDelPeriodo, TABLERO_DE_AREA, textoActividades, textoTareasYFechas } from '@/lib/planes';
 import type {
   CalPlan,
   DatosNotificacion,
@@ -181,12 +181,24 @@ export function avisosDeComentarioTarea(
 }
 
 /**
- * Espejo de la parte de avisos de `cal__enviar` (0011): al enviar un calendario desde «Preparación», cada cuenta ACTIVA cuyo rol
- * principal sea el área recibe un aviso (nunca quien envía). `cantidad` = las actividades que se cargaron.
+ * Espejo de la parte de avisos de `cal__enviar`: al enviar un calendario desde «Preparación» sale UN aviso por persona para todo el
+ * lote (las tareas no avisan una por una). Lo recibe cada cuenta ACTIVA cuyo rol principal sea el área y, además, quien quede como
+ * responsable de alguna tarea y pueda ver ese tablero; nunca quien envía. `cantidad` = eventos + tareas que se cargaron.
  */
-export function avisosDePlan(plan: Pick<CalPlan, 'id' | 'nombre' | 'area' | 'periodo'>, cantidad: number, actor: string, perfiles: Profile[]): NuevoAviso[] {
-  const datos: DatosNotificacion = { titulo: recortar(plan.nombre, TITULO_AVISO_MAX), rol: plan.area, periodo: plan.periodo, cantidad };
-  return perfiles.filter((p) => p.activo && p.rol_principal === plan.area && p.id !== actor).map((p) => aviso(p.id, 'CALENDARIO_CARGADO', 'PLAN', plan.id, actor, datos));
+export function avisosDePlan(
+  plan: Pick<CalPlan, 'id' | 'nombre' | 'area' | 'periodo'>,
+  cantidad: number,
+  actor: string,
+  perfiles: Profile[],
+  enTablero?: { tareas: Pick<Task, 'asignado_a' | 'area'>[]; permisos: ModulePermission[] },
+): NuevoAviso[] {
+  if (cantidad === 0) return [];
+  const tareas = enTablero?.tareas.length ?? 0;
+  const datos: DatosNotificacion = { titulo: recortar(plan.nombre, TITULO_AVISO_MAX), rol: plan.area, periodo: plan.periodo, cantidad, ...(tareas > 0 ? { tareas } : {}) };
+  const responsable = (p: Profile) => !!enTablero?.tareas.some((t) => t.asignado_a === p.id && veArea(p, enTablero.permisos, t.area));
+  return perfiles
+    .filter((p) => p.activo && p.id !== actor && (p.rol_principal === plan.area || responsable(p)))
+    .map((p) => aviso(p.id, 'CALENDARIO_CARGADO', 'PLAN', plan.id, actor, datos));
 }
 
 /** Espejo de `task_mencionables`: las personas activas que ven ese requerimiento (sin contar a quien escribe). */
@@ -263,7 +275,8 @@ export function textoAviso(n: Notificacion, perfiles: Profile[]): TextoAviso {
       return { titulo: `${actor} te mencionó`, detalle: titulo, extracto };
     case 'CALENDARIO_CARGADO': {
       const mes = d.periodo ? fmtMonthYear(inicioDelPeriodo(d.periodo)) : '';
-      const cuantas = typeof d.cantidad === 'number' ? textoActividades(d.cantidad) : '';
+      const total = d.cantidad ?? 0;
+      const cuantas = typeof d.cantidad !== 'number' ? '' : d.tareas ? textoTareasYFechas(d.tareas, total - d.tareas) : textoActividades(total);
       return {
         titulo: `Se ha cargado un calendario${d.rol ? ` en ${AREA_PLAN_LABEL[d.rol]}` : ''}`,
         detalle: [titulo, mes, cuantas].filter(Boolean).join(' · '),
@@ -277,8 +290,14 @@ export function textoAviso(n: Notificacion, perfiles: Profile[]): TextoAviso {
  * tablero; quien la pidió y no tiene permiso en ese módulo la ve en «Mi espacio → Solicitudes».
  */
 export function enlaceAviso(n: Pick<Notificacion, 'entidad_tipo' | 'entidad_id' | 'datos'>, opciones: { veSistemas?: boolean } = {}): string {
-  // Un calendario enviado: quien lo recibe no ve el calendario (es de Dirección), ve sus actividades en el Calendario de ese mes.
-  if (n.entidad_tipo === 'PLAN') return n.datos.periodo ? `/calendario?mes=${n.datos.periodo}` : '/calendario';
+  // Un calendario enviado: quien lo recibe no ve el calendario (es de Dirección). Si trajo tareas, va a su tablero; si solo trajo
+  // fechas, al Calendario de ese mes.
+  if (n.entidad_tipo === 'PLAN') {
+    const tablero = n.datos.tareas && n.datos.rol ? TABLERO_DE_AREA[n.datos.rol] : undefined;
+    if (tablero === 'DISENO') return '/diseno';
+    if (tablero === 'SISTEMAS') return '/sistemas?tab=tareas';
+    return n.datos.periodo ? `/calendario?mes=${n.datos.periodo}` : '/calendario';
+  }
   if (n.entidad_tipo === 'MI_TAREA') return `/mi-espacio?tarea=${n.entidad_id}`;
   if (n.datos.area === 'SISTEMAS') {
     return opciones.veSistemas === false ? `/mi-espacio?tab=solicitudes&solicitud=${n.entidad_id}` : `/sistemas?tab=tareas&tarea=${n.entidad_id}`;

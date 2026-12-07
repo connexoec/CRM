@@ -9,9 +9,16 @@
  *   PROGRAMADO ─quitar programación→ EN_ESPERA                          ENVIADO ─retirar→ EN_ESPERA
  * Solo EN_ESPERA se edita. Uno ENVIADO no se borra (primero se retira). Enviar exige al menos una actividad.
  *
- * Al enviar, cada actividad se vuelve un evento del Calendario general: visibilidad AREA, capa del área y una fila de acceso
- * con el rol del área en solo lectura. El mes (`periodo`) es solo la ventana de edición de la pantalla: la base no limita fechas.
+ * Al enviar, cada actividad se vuelve una de dos cosas (migración 0013):
+ *  - **Tarea** (solo en áreas con tablero: Diseño y Sistemas, y salvo que se marque «solo fecha»): un requerimiento en «Pendiente»
+ *    del tablero del área, que quien trabaja mueve de columna (la fecha solo la cambia el CEO). La fecha límite es cuando termina la actividad. El Calendario ya
+ *    pinta las tareas con fecha límite, así que no se crea además un evento.
+ *  - **Fecha**: un evento del Calendario general, con visibilidad AREA, capa del área y una fila de acceso con el rol del área en
+ *    solo lectura.
+ * Retirar quita los eventos y las tareas que nadie ha empezado («Pendiente» y sin comentarios); las demás se quedan y, al volver a
+ * enviar, no se duplican. El mes (`periodo`) es solo la ventana de edición de la pantalla: la base no limita fechas.
  */
+import { sanearDetalles } from '@/lib/camposActividad';
 import { AREAS_PLAN, COLORES_PLAN } from '@/types/domain';
 import type {
   AreaPlan,
@@ -24,6 +31,10 @@ import type {
   EstadoPlan,
   NewCalPlan,
   NewCalPlanItem,
+  Profile,
+  Task,
+  TaskArea,
+  TaskMeta,
   TipoEvento,
 } from '@/types/domain';
 
@@ -70,6 +81,22 @@ export const TIPO_EVENTO_DE_AREA: Record<AreaPlan, TipoEvento> = {
 const limpio = (v: string | null | undefined) => (v?.trim() ? v.trim() : null);
 
 export const textoActividades = (n: number) => `${n} ${n === 1 ? 'actividad' : 'actividades'}`;
+export const textoTareas = (n: number) => `${n} ${n === 1 ? 'tarea' : 'tareas'}`;
+export const textoFechas = (n: number) => `${n} ${n === 1 ? 'fecha' : 'fechas'}`;
+
+/** «3 tareas y 2 fechas», «1 tarea», «2 fechas». Con las dos en cero, cadena vacía. */
+export const textoTareasYFechas = (tareas: number, fechas: number): string =>
+  [tareas > 0 ? textoTareas(tareas) : '', fechas > 0 ? textoFechas(fechas) : ''].filter(Boolean).join(' y ');
+
+// ── ¿Tarea o solo fecha? (0013) ─────────────────────────────────────────────
+
+/** Las áreas con tablero de tareas: sus actividades pueden llegar como tarea. */
+export const TABLERO_DE_AREA: Partial<Record<AreaPlan, TaskArea>> = { DISENO: 'DISENO', SISTEMAS: 'SISTEMAS' };
+
+export const areaConTablero = (area: AreaPlan): boolean => !!TABLERO_DE_AREA[area];
+
+/** ¿Esta actividad llega como tarea? Solo en áreas con tablero, y salvo que se haya marcado «solo fecha». */
+export const esTareaDeActividad = (area: AreaPlan, a: Pick<CalPlanItem, 'es_tarea'>): boolean => areaConTablero(area) && a.es_tarea !== false;
 
 // ── El mes del calendario ───────────────────────────────────────────────────
 
@@ -185,6 +212,7 @@ export function crearActividad(input: NewCalPlanItem, id: string, ahora: string)
     fecha_fin: input.fecha_fin,
     creado_en: ahora,
     detalles: input.detalles ?? {},
+    es_tarea: input.es_tarea ?? true,
   };
 }
 
@@ -196,6 +224,7 @@ export function aplicarCambioActividad(previa: CalPlanItem, patch: CalPlanItemPa
     fecha_inicio: patch.fecha_inicio ?? previa.fecha_inicio,
     fecha_fin: patch.fecha_fin ?? previa.fecha_fin,
     detalles: patch.detalles ?? previa.detalles ?? {},
+    es_tarea: patch.es_tarea ?? previa.es_tarea ?? true,
   };
   const err = validarActividad(siguiente);
   return err ? { ok: false, error: err } : { ok: true, valor: siguiente };
@@ -252,9 +281,12 @@ export const vencidos = (planes: CalPlan[], ahora: Date): CalPlan[] =>
     .filter((p) => p.estado === 'PROGRAMADO' && !!p.programado_para && Date.parse(p.programado_para) <= ahora.getTime())
     .sort((a, b) => Date.parse(a.programado_para!) - Date.parse(b.programado_para!));
 
+const enOrden = (actividades: CalPlanItem[], planId: string) =>
+  actividades.filter((a) => a.plan_id === planId).sort((a, b) => Date.parse(a.fecha_inicio) - Date.parse(b.fecha_inicio) || a.creado_en.localeCompare(b.creado_en));
+
 /**
- * Espejo del `insert` de `cal__enviar`: un evento por actividad (visibilidad AREA, capa del área, creado por quien envía) y una
- * fila de acceso con el rol del área en solo lectura. Salen en orden de fecha.
+ * Espejo del `insert` de eventos de `cal__enviar`: un evento por actividad que NO es tarea (visibilidad AREA, capa del área, creado
+ * por quien envía) y una fila de acceso con el rol del área en solo lectura. Salen en orden de fecha.
  */
 export function eventosDelPlan(
   plan: CalPlan,
@@ -265,8 +297,8 @@ export function eventosDelPlan(
 ): { eventos: CalendarEvent[]; acceso: CalendarEventAccess[] } {
   const eventos: CalendarEvent[] = [];
   const acceso: CalendarEventAccess[] = [];
-  const orden = [...actividades].filter((a) => a.plan_id === plan.id).sort((a, b) => Date.parse(a.fecha_inicio) - Date.parse(b.fecha_inicio) || a.creado_en.localeCompare(b.creado_en));
-  for (const a of orden) {
+  for (const a of enOrden(actividades, plan.id)) {
+    if (esTareaDeActividad(plan.area, a)) continue;
     const evId = id();
     eventos.push({
       id: evId,
@@ -284,6 +316,68 @@ export function eventosDelPlan(
     acceso.push({ id: id(), event_id: evId, user_id: null, rol_permitido: plan.area, nivel_acceso: 'LECTURA' });
   }
   return { eventos, acceso };
+}
+
+/**
+ * Espejo del `insert` de tareas de `cal__enviar`: una tarea «Pendiente» por actividad marcada como tarea, con las opciones de la
+ * actividad. Quien envía figura como creador; el responsable solo se asigna si su cuenta sigue activa. Una actividad cuya tarea de un
+ * envío anterior sigue en el tablero no se duplica (cuenta como «conservada»).
+ */
+export function tareasDelPlan(
+  plan: CalPlan,
+  actividades: CalPlanItem[],
+  actor: string,
+  ahoraIso: string,
+  id: () => string,
+  contexto: { perfiles: Profile[]; tareas: Pick<Task, 'plan_item_id'>[] },
+): { tareas: Task[]; conservadas: number } {
+  const area = TABLERO_DE_AREA[plan.area];
+  const tareas: Task[] = [];
+  let conservadas = 0;
+  if (!area) return { tareas, conservadas };
+  const yaEnTablero = new Set(contexto.tareas.map((t) => t.plan_item_id).filter(Boolean));
+  const activas = new Set(contexto.perfiles.filter((p) => p.activo).map((p) => p.id));
+  for (const a of enOrden(actividades, plan.id)) {
+    if (!esTareaDeActividad(plan.area, a)) continue;
+    if (yaEnTablero.has(a.id)) {
+      conservadas += 1;
+      continue;
+    }
+    const d = sanearDetalles(plan.area, a.detalles);
+    const meta: TaskMeta = {};
+    if (area === 'DISENO') {
+      if (d.formato) meta.formato = d.formato;
+      if (d.enlaces) meta.entregables = d.enlaces;
+    } else {
+      meta.categoria = d.categoria ?? 'MANTENIMIENTO';
+      if (d.activo_id) meta.activo_id = d.activo_id;
+    }
+    tareas.push({
+      id: id(),
+      area,
+      titulo: a.titulo,
+      descripcion: a.descripcion,
+      estado: 'PENDIENTE',
+      prioridad: d.prioridad ?? 'MEDIA',
+      creado_por: actor,
+      asignado_a: d.responsable_id && activas.has(d.responsable_id) ? d.responsable_id : null,
+      fecha_inicio: a.fecha_inicio,
+      fecha_limite: a.fecha_fin,
+      etiquetas: d.etiquetas ?? [],
+      metadata_json: meta,
+      creado_en: ahoraIso,
+      actualizado_en: ahoraIso,
+      plan_id: plan.id,
+      plan_item_id: a.id,
+    });
+  }
+  return { tareas, conservadas };
+}
+
+/** Espejo del `delete` de tareas de `plan_retirar`: las de ese calendario que nadie ha empezado («Pendiente» y sin comentarios). */
+export function tareasQueSeRetiran(planId: string, tareas: Task[], comentarios: { task_id: string }[]): string[] {
+  const conComentarios = new Set(comentarios.map((c) => c.task_id));
+  return tareas.filter((t) => t.plan_id === planId && t.estado === 'PENDIENTE' && !conComentarios.has(t.id)).map((t) => t.id);
 }
 
 // ── Lo que se ve ────────────────────────────────────────────────────────────

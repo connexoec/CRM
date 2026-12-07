@@ -7,6 +7,8 @@ import type {
   ModulePermission,
   Profile,
   Rol,
+  Task,
+  TaskPatch,
 } from '@/types/domain';
 
 /**
@@ -112,6 +114,28 @@ export function canAccess(
   if (rule.noCeo && isCeo(profile)) return false;
   if (rule.modulo) return canDo(profile, perms, rule.modulo, 'ver');
   return true;
+}
+
+// ── Fechas que manda Dirección General (espejo de `trg_tasks_fechas_guard`, 0013) ──
+
+export const MENSAJE_FECHA_DE_DIRECCION = 'La fecha de esta tarea la fijó Dirección General. Deja un comentario para pedir el cambio.';
+
+type TareaConFechas = Pick<Task, 'plan_id' | 'fecha_de_direccion' | 'creado_por'>;
+
+/** La tarea salió de un calendario en preparación, la creó un CEO o un CEO fijó su fecha. */
+export function fechaDeDireccion(task: TareaConFechas, perfiles: Profile[]): boolean {
+  return !!task.plan_id || !!task.fecha_de_direccion || perfiles.some((p) => p.id === task.creado_por && p.rol_principal === 'CEO');
+}
+
+/** El permiso de editar el tablero se comprueba aparte. */
+export function puedeCambiarFechas(profile: Profile | null | undefined, task: TareaConFechas, perfiles: Profile[]): boolean {
+  return isCeo(profile) || !fechaDeDireccion(task, perfiles);
+}
+
+/** ¿El cambio mueve alguna fecha de la tarea? Reenviar el mismo instante no cuenta. */
+export function cambiaFechas(task: Pick<Task, 'fecha_inicio' | 'fecha_limite'>, patch: TaskPatch): boolean {
+  const instante = (v: string | null | undefined) => (v ? new Date(v).getTime() : null);
+  return (['fecha_inicio', 'fecha_limite'] as const).some((k) => patch[k] !== undefined && instante(patch[k]) !== instante(task[k]));
 }
 
 // ── Visibilidad de eventos del calendario (§3.3) ────────────────────────────

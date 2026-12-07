@@ -95,6 +95,11 @@ export interface Task {
   metadata_json: TaskMeta;
   creado_en: string;
   actualizado_en: string;
+  /** Calendario en preparación del que salió la tarea y su actividad (migración 0013). Solo los escribe el servidor. */
+  plan_id?: string | null;
+  plan_item_id?: string | null;
+  /** Un CEO fijó o movió la fecha (la marca el servidor; el equipo ya no la cambia). */
+  fecha_de_direccion?: boolean;
 }
 
 export interface NewTask {
@@ -110,7 +115,7 @@ export interface NewTask {
   metadata_json?: TaskMeta;
 }
 
-export type TaskPatch = Partial<Omit<Task, 'id' | 'creado_por' | 'creado_en' | 'actualizado_en'>>;
+export type TaskPatch = Partial<Omit<Task, 'id' | 'creado_por' | 'creado_en' | 'actualizado_en' | 'fecha_de_direccion'>>;
 
 export interface TaskComment {
   id: string;
@@ -1235,6 +1240,8 @@ export interface DatosNotificacion {
   rol?: AreaPlan;
   periodo?: string;
   cantidad?: number;
+  /** Cuántas de esas actividades llegaron como tarea al tablero (0013). */
+  tareas?: number;
 }
 
 /** Un aviso para UNA persona. Solo lo ve su destinataria o destinatario; nace de los triggers, no del cliente. */
@@ -1288,7 +1295,8 @@ export interface CalPlan {
 
 /**
  * Las opciones propias del área de una actividad (columna `detalles`, 0012). Qué claves usa cada área, en
- * `lib/camposActividad.ts`. Son datos de la actividad: no crean requerimientos, publicaciones, campañas ni tareas.
+ * `lib/camposActividad.ts`. En Diseño y Sistemas, si la actividad es tarea (0013), pasan a la tarea del tablero; en las demás
+ * áreas son solo datos de la actividad: no crean publicaciones, campañas ni tareas.
  */
 export interface DetallesActividad {
   responsable_id?: string;
@@ -1308,7 +1316,7 @@ export interface DetallesActividad {
   activo_nombre?: string;
 }
 
-/** Una actividad del calendario (al enviar se vuelve un evento del Calendario general). */
+/** Una actividad del calendario (al enviar se vuelve una tarea del tablero o un evento del Calendario general). */
 export interface CalPlanItem {
   id: string;
   plan_id: string;
@@ -1318,6 +1326,8 @@ export interface CalPlanItem {
   fecha_fin: string;
   creado_en: string;
   detalles?: DetallesActividad;
+  /** 0013. En un área con tablero (Diseño, Sistemas) llega como tarea salvo que sea `false` («solo fecha»). */
+  es_tarea?: boolean;
 }
 
 export interface NewCalPlan {
@@ -1337,12 +1347,17 @@ export interface NewCalPlanItem {
   fecha_inicio: string;
   fecha_fin: string;
   detalles?: DetallesActividad;
+  es_tarea?: boolean;
 }
 
-export type CalPlanItemPatch = Partial<Pick<CalPlanItem, 'titulo' | 'descripcion' | 'fecha_inicio' | 'fecha_fin' | 'detalles'>>;
+export type CalPlanItemPatch = Partial<Pick<CalPlanItem, 'titulo' | 'descripcion' | 'fecha_inicio' | 'fecha_fin' | 'detalles' | 'es_tarea'>>;
 
-/** Lo que devuelve un envío: cuántos eventos se cargaron y a cuántas personas se avisó. */
+/** Lo que devuelve un envío: cuántos eventos y tareas se cargaron y a cuántas personas se avisó. */
 export interface EnvioPlan {
   eventos: number;
   avisados: number;
+  /** Tareas nuevas en el tablero del área (0013). */
+  tareas: number;
+  /** Actividades cuya tarea de un envío anterior sigue en el tablero: no se duplican. */
+  conservadas: number;
 }

@@ -2,6 +2,7 @@ import { Lock, Users } from 'lucide-react';
 import { fmtTime, sameDay, startOfDay } from '@/lib/format';
 import { TIPO_EVENTO_STYLE } from '@/lib/styles';
 import { itemsOnDay, layoutDay, weekDays, type CalItem } from './calendarModel';
+import { useArrastre } from './useArrastre';
 
 const START_H = 7;
 const END_H = 22;
@@ -14,10 +15,13 @@ interface WeekViewProps {
   canCreate: boolean;
   onCreate: (day: Date, hour: number) => void;
   onOpen: (item: CalItem) => void;
+  /** Arrastrar un elemento `movible` a otro día (la hora se conserva). */
+  onMover?: (item: CalItem, desde: Date, hasta: Date) => void;
 }
 
 /** Planificación semanal por bloques horarios (07:00–22:00). */
-export function WeekView({ anchor, items, canCreate, onCreate, onOpen }: WeekViewProps) {
+export function WeekView({ anchor, items, canCreate, onCreate, onOpen, onMover }: WeekViewProps) {
+  const { origen, destino } = useArrastre(onMover);
   const days = weekDays(anchor);
   const now = new Date();
   const hours = Array.from({ length: END_H - START_H }, (_, i) => START_H + i);
@@ -59,7 +63,7 @@ export function WeekView({ anchor, items, canCreate, onCreate, onOpen }: WeekVie
                 const today = sameDay(d, now);
                 const dayStart = startOfDay(d).getTime();
                 return (
-                  <div key={di} className={`relative border-l border-line ${today ? 'bg-accent/[0.03]' : ''}`}>
+                  <div key={di} {...destino(d)} className={`relative border-l border-line data-[sobre=true]:bg-accent/10 ${today ? 'bg-accent/[0.03]' : ''}`}>
                     {/* Líneas y celdas de hora (clic = crear evento a esa hora) */}
                     {hours.map((h) => (
                       <button
@@ -67,7 +71,7 @@ export function WeekView({ anchor, items, canCreate, onCreate, onOpen }: WeekVie
                         disabled={!canCreate}
                         onClick={() => onCreate(d, h)}
                         aria-label={`Crear evento ${d.getDate()} a las ${h}:00`}
-                        className="absolute inset-x-0 block border-t border-line transition-colors enabled:hover:bg-veil/[0.04] disabled:cursor-default"
+                        className="absolute inset-x-0 block border-t border-line transition-colors enabled:hover:bg-veil/[0.04] disabled:pointer-events-none"
                         style={{ top: (h - START_H) * ROW, height: ROW }}
                       />
                     ))}
@@ -82,9 +86,10 @@ export function WeekView({ anchor, items, canCreate, onCreate, onOpen }: WeekVie
                       return (
                         <button
                           key={item.key}
+                          {...(onMover && item.movible ? { draggable: true, ...origen(item, d) } : {})}
                           onClick={() => onOpen(item)}
                           title={`${fmtTime(item.inicio)} – ${fmtTime(item.fin)} · ${item.titulo}`}
-                          className={`absolute overflow-hidden rounded-md border-l-[3px] bg-surface-elevated px-1.5 py-1 text-left text-[11.5px] leading-tight text-ink-primary shadow-panel ring-1 ring-line transition hover:ring-accent/50 ${s.bar} ${item.hecho ? 'opacity-55' : ''}`}
+                          className={`absolute overflow-hidden rounded-md border-l-[3px] bg-surface-elevated px-1.5 py-1 text-left text-[11.5px] leading-tight text-ink-primary shadow-panel ring-1 ring-line transition hover:ring-accent/50 ${onMover && item.movible ? 'cursor-grab active:cursor-grabbing' : ''} ${s.bar} ${item.hecho ? 'opacity-55' : ''}`}
                           style={{ top, height: h, left: `calc(${(lane / lanes) * 100}% + 2px)`, width: `calc(${100 / lanes}% - 4px)` }}
                         >
                           <span className="flex items-center gap-1">

@@ -3,8 +3,9 @@
  * el modal, lo que se guarda (`detalles`) y lo que ve el área en su Calendario.
  *
  * Los campos son los del formulario de alta del área (requerimiento de Diseño, publicación, campaña, tarea de Sistemas). RR. HH. y
- * Ventas no llevan opciones (decisión del CEO): su actividad es título, detalle, inicio y fin. Son datos de la actividad: no crean
- * requerimientos, publicaciones, campañas ni tareas.
+ * Ventas no llevan opciones (decisión del CEO): su actividad es título, detalle, inicio y fin. En Diseño y Sistemas, una actividad
+ * marcada como tarea se lleva estas opciones al tablero (ver `tareasDelPlan` en `lib/planes.ts`); en las demás áreas son solo datos:
+ * no crean publicaciones, campañas ni tareas.
  */
 import { CANAL_LABEL, CATEGORIA_SISTEMAS_LABEL, FORMATOS_PIEZA, OBJETIVO_LABEL, PILARES, PRIORIDAD_LABEL, RED_LABEL } from '@/lib/labels';
 import { safeUrl } from '@/lib/url';

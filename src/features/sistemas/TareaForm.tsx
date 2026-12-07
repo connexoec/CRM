@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { CalendarDays } from 'lucide-react';
+import { AvisoFechaDireccion } from '@/components/AvisoFechaDireccion';
 import { Button, Input, Modal, Select, Textarea } from '@/components/ui';
 import { useCreateTask } from '@/hooks/useHub';
 import { toDateInput } from '@/lib/format';
@@ -89,13 +90,16 @@ interface TareaCamposProps {
   profiles: Profile[];
   activos: SysApp[];
   readOnly?: boolean;
+  /** Las fechas las manda Dirección General: se ven pero no se cambian. */
+  fechaBloqueada?: boolean;
   /** Mostrar el selector de estado (al crear empieza siempre en «Por hacer»). */
   showEstado?: boolean;
   error?: string;
 }
 
-export function TareaCampos({ values: v, onChange, profiles, activos, readOnly, showEstado, error }: TareaCamposProps) {
+export function TareaCampos({ values: v, onChange, profiles, activos, readOnly, fechaBloqueada, showEstado, error }: TareaCamposProps) {
   const dis = readOnly ? { disabled: true } : {};
+  const disFecha = readOnly || fechaBloqueada ? { disabled: true } : {};
   return (
     <div className="space-y-4">
       <Input
@@ -162,7 +166,7 @@ export function TareaCampos({ values: v, onChange, profiles, activos, readOnly, 
               </option>
             ))}
         </Select>
-        <Input id="sis-inicio" type="date" label="Inicio (opcional)" value={v.fecha_inicio} onChange={(e) => onChange({ fecha_inicio: e.target.value })} {...dis} />
+        <Input id="sis-inicio" type="date" label="Inicio (opcional)" value={v.fecha_inicio} onChange={(e) => onChange({ fecha_inicio: e.target.value })} {...disFecha} />
         <Input
           id="sis-limite"
           type="date"
@@ -170,9 +174,11 @@ export function TareaCampos({ values: v, onChange, profiles, activos, readOnly, 
           value={v.fecha_limite}
           onChange={(e) => onChange({ fecha_limite: e.target.value })}
           error={error && v.fecha_inicio && v.fecha_limite && v.fecha_inicio > v.fecha_limite ? error : undefined}
-          {...dis}
+          {...disFecha}
         />
       </div>
+
+      {fechaBloqueada && <AvisoFechaDireccion />}
 
       <Input id="sis-etiquetas" label="Etiquetas" value={v.etiquetas} onChange={(e) => onChange({ etiquetas: e.target.value })} placeholder="seguridad, whatsapp, urgente-web" {...dis} />
 
