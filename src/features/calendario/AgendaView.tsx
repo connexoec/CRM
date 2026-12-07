@@ -10,7 +10,7 @@ interface AgendaViewProps {
   onOpen: (item: CalItem) => void;
 }
 
-const ORIGEN: Record<CalItem['origen'], string> = { evento: 'Evento', tarea: 'Diseño', post: 'Redes', campana: 'Mkt', 'tarea-sistemas': 'Sistemas', activo: 'Vence', plan: 'Plan' };
+const ORIGEN: Record<CalItem['origen'], string> = { evento: 'Evento', tarea: 'Diseño', post: 'Redes', campana: 'Mkt', 'tarea-sistemas': 'Sistemas', activo: 'Vence', candidato: 'RR.HH.', lead: 'Ventas', plan: 'Plan' };
 
 /** Agenda cronológica unificada del mes mostrado; omite los días sin actividad. */
 export function AgendaView({ anchor, items, onOpen }: AgendaViewProps) {

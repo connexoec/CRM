@@ -4,12 +4,13 @@ import { Avatar, Button, ConfirmModal, Input, Modal, Select, Textarea } from '@/
 import { useAuth } from '@/hooks/useAuth';
 import { useDeleteEvent, useProfiles, useSaveEvent } from '@/hooks/useHub';
 import { esAreaPlan, FORMULARIO_POR_AREA } from '@/lib/camposActividad';
+import { TIPOS_DE_AREA } from '@/lib/areasCalendario';
 import { addDays, toDateTimeInput } from '@/lib/format';
 import { ROL_LABEL, TIPO_EVENTO_LABEL, VISIBILIDAD_LABEL } from '@/lib/labels';
 import { canEditEvent, isCeo } from '@/lib/permissions';
 import { notify } from '@/store/uiStore';
 import { ROLES, TIPOS_EVENTO, VISIBILIDADES } from '@/types/domain';
-import type { AccessTarget, CalendarEvent, CalendarEventAccess, NivelAcceso, Rol, TipoEvento, Visibilidad } from '@/types/domain';
+import type { AccessTarget, AreaPlan, CalendarEvent, CalendarEventAccess, NivelAcceso, Rol, TipoEvento, Visibilidad } from '@/types/domain';
 import { DetallesDeActividad } from './DetallesDeActividad';
 
 interface EventModalProps {
@@ -24,6 +25,8 @@ interface EventModalProps {
   /** Tipo y título con los que arranca un evento nuevo (p. ej. «Jornada de onboarding» desde RR.HH.). */
   tipoInicial?: TipoEvento;
   tituloInicial?: string;
+  /** Se crea desde el calendario de un área: nace solo para ella. */
+  areaInicial?: AreaPlan;
 }
 
 const TIPO_POR_ROL: Record<Rol, TipoEvento> = {
@@ -33,7 +36,7 @@ const TIPO_POR_ROL: Record<Rol, TipoEvento> = {
   REDES: 'REDES',
   MARKETING: 'CAMPANA',
   RRHH: 'CAPACITACION',
-  VENTAS: 'GENERAL',
+  VENTAS: 'VENTAS',
 };
 
 const VIS_ICON = { GLOBAL: Globe, AREA: Users, PRIVADO: Lock } as const;
@@ -43,7 +46,7 @@ const VIS_HINT: Record<Visibilidad, string> = {
   PRIVADO: 'Solo lo ven las personas que elijas, además de ti y Dirección General.',
 };
 
-export function EventModal({ open, onClose, event, access, start, tipoInicial, tituloInicial }: EventModalProps) {
+export function EventModal({ open, onClose, event, access, start, tipoInicial, tituloInicial, areaInicial }: EventModalProps) {
   const { profile } = useAuth();
   const { data: profiles = [] } = useProfiles();
   const save = useSaveEvent();
@@ -79,11 +82,13 @@ export function EventModal({ open, onClose, event, access, start, tipoInicial, t
       if (!start || (s.getHours() === 0 && s.getMinutes() === 0)) s.setHours(10, 0, 0, 0);
       setTitulo(tituloInicial ?? '');
       setDescripcion('');
-      setTipo(tipoInicial ?? (profile ? TIPO_POR_ROL[profile.rol_principal] : 'GENERAL'));
+      setTipo(tipoInicial ?? (areaInicial ? TIPOS_DE_AREA[areaInicial][0] : profile ? TIPO_POR_ROL[profile.rol_principal] : 'GENERAL'));
       setInicio(toDateTimeInput(s));
       setFin(toDateTimeInput(new Date(s.getTime() + 3_600_000)));
-      setVis('GLOBAL');
-      setTargets([]);
+      // Lo de un área no lo ven las demás: salvo Dirección General, un evento nuevo nace solo para la propia.
+      const para: Rol | undefined = areaInicial ?? (profile && !isCeo(profile) ? profile.rol_principal : undefined);
+      setVis(para ? 'AREA' : 'GLOBAL');
+      setTargets(para ? [{ rol_permitido: para, nivel_acceso: 'LECTURA' }] : []);
     }
     // se inicializa solo al abrir
     // eslint-disable-next-line react-hooks/exhaustive-deps

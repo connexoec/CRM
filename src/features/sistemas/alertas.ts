@@ -3,7 +3,7 @@ import { VENCIMIENTO_LABEL } from '@/lib/labels';
 import { diasParaVencer, nivelVencimiento, sinAtender, tareaBloqueada, tareaHecha, tareaVencida, textoVencimiento } from '@/lib/sistemas';
 import type { SysApp, SysError, Task } from '@/types/domain';
 
-export type TabSistemas = 'resumen' | 'errores' | 'tareas' | 'aplicaciones' | 'guia';
+export type TabSistemas = 'resumen' | 'errores' | 'tareas' | 'calendario' | 'aplicaciones' | 'guia';
 
 export interface AlertaSistemas {
   id: string;

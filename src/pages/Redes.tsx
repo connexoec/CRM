@@ -1,22 +1,26 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ArrowRight, CalendarDays, Lightbulb, Palette, Plus, Search, Sparkles } from 'lucide-react';
+import { ArrowRight, CalendarDays, Lightbulb, List, Palette, Plus, Search, Sparkles } from 'lucide-react';
 import { Avatar, Badge, Button, Input, Select, Spinner } from '@/components/ui';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { RedChip } from '@/components/shared';
 import { VistasGuardadas } from '@/components/VistasGuardadas';
 import { useAuth } from '@/hooks/useAuth';
 import { usePosts, useProfiles, useRequestDesign, useTasks } from '@/hooks/useHub';
+import { veCalendarioDeArea } from '@/lib/areasCalendario';
 import { addDays, fmtDay, fmtTime, startOfDay, toDateInput } from '@/lib/format';
 import { ESTADO_POST_LABEL, ESTADO_TAREA_LABEL, FORMATOS_PIEZA, RED_LABEL } from '@/lib/labels';
 import { ESTADO_POST_BADGE, ESTADO_TAREA_STYLE, RED_COLOR } from '@/lib/styles';
 import { notify } from '@/store/uiStore';
 import { ESTADOS_POST, REDES_SOCIALES } from '@/types/domain';
-import type { PostEstado, RedSocial, SocialPost } from '@/types/domain';
+import type { NewPost, PostEstado, RedSocial, SocialPost } from '@/types/domain';
 import { TaskFormModal } from '@/features/diseno/TaskFormModal';
 import type { TaskFormValues } from '@/features/diseno/TaskForm';
 import { PostFormModal } from '@/features/redes/PostFormModal';
 import { IdeasPanel } from '@/features/redes/IdeasPanel';
+import { VistaCalendario } from '@/features/calendario/VistaCalendario';
+
+type VistaRedes = 'parrilla' | 'calendario' | 'ideas';
 
 /** Los filtros guardables de esta pantalla, sin filtrar (la búsqueda de texto no se guarda). */
 const VISTA_BASE = { red: 'todas', estado: 'todos' };
@@ -41,19 +45,21 @@ function designDraft(post: SocialPost): Partial<TaskFormValues> {
 }
 
 export default function Redes() {
-  const { can } = useAuth();
+  const { can, profile, perms } = useAuth();
+  const conCalendario = veCalendarioDeArea(profile, perms, 'REDES');
   const { data: posts = [], isLoading } = usePosts();
   const { data: profiles = [] } = useProfiles();
   const verDiseno = can('DISENO', 'ver');
   const { data: tasks = [] } = useTasks('DISENO', verDiseno);
   const requestDesign = useRequestDesign();
   const [params, setParams] = useSearchParams();
-  // Parrilla (por defecto) o Banco de ideas (`?vista=ideas`).
-  const vista: 'parrilla' | 'ideas' = params.get('vista') === 'ideas' && !params.get('publicacion') ? 'ideas' : 'parrilla';
-  const cambiarVista = (v: 'parrilla' | 'ideas') => {
+  // Parrilla (por defecto), Calendario (`?vista=calendario`) o Banco de ideas (`?vista=ideas`).
+  const pedida = params.get('publicacion') ? null : params.get('vista');
+  const vista: VistaRedes = pedida === 'ideas' ? 'ideas' : pedida === 'calendario' && conCalendario ? 'calendario' : 'parrilla';
+  const cambiarVista = (v: VistaRedes) => {
     const sig = new URLSearchParams(params);
-    if (v === 'ideas') sig.set('vista', 'ideas');
-    else sig.delete('vista');
+    if (v === 'parrilla') sig.delete('vista');
+    else sig.set('vista', v);
     setParams(sig, { replace: true });
   };
 
@@ -61,6 +67,7 @@ export default function Redes() {
   const [estado, setEstado] = useState<'todos' | PostEstado>('todos');
   const [q, setQ] = useState('');
   const [editando, setEditando] = useState<SocialPost | null>(null);
+  const [borrador, setBorrador] = useState<NewPost | null>(null);
   const [modalPost, setModalPost] = useState(false);
   const [paraDiseno, setParaDiseno] = useState<SocialPost | null>(null);
 
@@ -101,6 +108,18 @@ export default function Redes() {
 
   const puedePedirDiseno = can('DISENO', 'crear') && can('REDES_SOCIALES', 'editar');
 
+  const abrirPost = (p: SocialPost | null, nuevo: NewPost | null = null) => {
+    setEditando(p);
+    setBorrador(nuevo);
+    setModalPost(true);
+  };
+  /** Clic en un día del calendario: publicación nueva para ese día (a mediodía si no se eligió hora). */
+  const publicarEl = (dia: Date) => {
+    const d = new Date(dia);
+    if (d.getHours() === 0) d.setHours(12, 0, 0, 0);
+    abrirPost(null, { red_social: 'INSTAGRAM', titulo: '', copy: '', formato: 'Post', fecha_publicacion: d.toISOString() });
+  };
+
   return (
     <div>
       <PageHeader
@@ -108,14 +127,9 @@ export default function Redes() {
         title="Redes sociales"
         description="Planifica cada publicación por canal. Si necesita una pieza gráfica, pídesela a Diseño desde aquí y queda enlazada."
         actions={
-          vista === 'parrilla' &&
+          vista !== 'ideas' &&
           can('REDES_SOCIALES', 'crear') && (
-            <Button
-              onClick={() => {
-                setEditando(null);
-                setModalPost(true);
-              }}
-            >
+            <Button onClick={() => abrirPost(null)}>
               <Plus className="h-4 w-4" /> Nueva publicación
             </Button>
           )
@@ -129,8 +143,18 @@ export default function Redes() {
           aria-pressed={vista === 'parrilla'}
           className={`inline-flex h-9 items-center gap-2 rounded-md border px-3.5 text-[13px] font-medium transition-colors ${vista === 'parrilla' ? 'border-accent/50 bg-accent/10 text-ink-primary' : 'border-line bg-surface-base/60 text-ink-secondary hover:border-line-strong hover:text-ink-primary'}`}
         >
-          <CalendarDays className="h-3.5 w-3.5" aria-hidden /> Parrilla
+          <List className="h-3.5 w-3.5" aria-hidden /> Parrilla
         </button>
+        {conCalendario && (
+          <button
+            type="button"
+            onClick={() => cambiarVista('calendario')}
+            aria-pressed={vista === 'calendario'}
+            className={`inline-flex h-9 items-center gap-2 rounded-md border px-3.5 text-[13px] font-medium transition-colors ${vista === 'calendario' ? 'border-accent/50 bg-accent/10 text-ink-primary' : 'border-line bg-surface-base/60 text-ink-secondary hover:border-line-strong hover:text-ink-primary'}`}
+          >
+            <CalendarDays className="h-3.5 w-3.5" aria-hidden /> Calendario
+          </button>
+        )}
         <button
           type="button"
           onClick={() => cambiarVista('ideas')}
@@ -143,6 +167,17 @@ export default function Redes() {
 
       {vista === 'ideas' ? (
         <IdeasPanel />
+      ) : vista === 'calendario' ? (
+        <VistaCalendario
+          area="REDES"
+          onCrearDia={can('REDES_SOCIALES', 'crear') ? publicarEl : undefined}
+          onAbrir={(i) => {
+            const p = i.origen === 'post' ? posts.find((x) => x.id === i.refId) : undefined;
+            if (!p) return false;
+            abrirPost(p);
+            return true;
+          }}
+        />
       ) : (
         <>
       {/* Embudo editorial: Idea → Guion → Esperando diseño → Programado → Publicado */}
@@ -228,10 +263,7 @@ export default function Redes() {
                 return (
                   <tr
                     key={p.id}
-                    onClick={() => {
-                      setEditando(p);
-                      setModalPost(true);
-                    }}
+                    onClick={() => abrirPost(p)}
                     className="cursor-pointer border-t border-line transition-colors first:border-t-0 hover:bg-veil/[0.04]"
                   >
                     <td className="px-4 py-3.5">
@@ -297,7 +329,7 @@ export default function Redes() {
         </>
       )}
 
-      <PostFormModal open={modalPost} post={editando} onClose={() => setModalPost(false)} />
+      <PostFormModal open={modalPost} post={editando} borrador={borrador} onClose={() => setModalPost(false)} />
 
       <TaskFormModal
         open={!!paraDiseno}

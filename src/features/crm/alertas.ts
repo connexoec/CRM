@@ -2,7 +2,7 @@ import { ETAPA_LEAD_LABEL } from '@/lib/labels';
 import { diasEnEtapaLead, horasSinContacto, leadEstancado, resumenClientes, seguimientoVencido, UMBRAL_LEAD_DIAS } from '@/lib/crm';
 import type { Cliente, CrmConfig, Lead, SyncRun, Vendedor, Venta } from '@/types/domain';
 
-export type TabCrm = 'resumen' | 'leads' | 'clientes' | 'ventas' | 'vendedores' | 'comisiones' | 'puente' | 'guia';
+export type TabCrm = 'resumen' | 'leads' | 'calendario' | 'clientes' | 'ventas' | 'vendedores' | 'comisiones' | 'puente' | 'guia';
 
 export interface AlertaCrm {
   id: string;

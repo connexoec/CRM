@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { BookOpen, KanbanSquare, List, Plus, Search } from 'lucide-react';
+import { BookOpen, CalendarDays, KanbanSquare, List, Plus, Search } from 'lucide-react';
 import { Button, Input, Select, Spinner, Tabs } from '@/components/ui';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { VistasGuardadas } from '@/components/VistasGuardadas';
 import { useAuth } from '@/hooks/useAuth';
 import { useCreateTask, useProfiles, useTasks, useUpdateTask } from '@/hooks/useHub';
+import { veCalendarioDeArea } from '@/lib/areasCalendario';
 import { PRIORIDAD_LABEL } from '@/lib/labels';
 import { notify } from '@/store/uiStore';
 import { PRIORIDADES } from '@/types/domain';
@@ -15,14 +16,16 @@ import { TaskTable } from '@/features/diseno/TaskTable';
 import { TaskDrawer } from '@/features/diseno/TaskDrawer';
 import { TaskFormModal } from '@/features/diseno/TaskFormModal';
 import { BrandWiki } from '@/features/diseno/BrandWiki';
+import { VistaCalendario } from '@/features/calendario/VistaCalendario';
 
-type Vista = 'tablero' | 'lista' | 'wiki';
+type Vista = 'tablero' | 'lista' | 'calendario' | 'wiki';
 
 /** Los filtros guardables de esta pantalla, sin filtrar (la búsqueda de texto no se guarda). */
 const VISTA_BASE = { quien: 'todos', prio: 'todas' };
 
 export default function Diseno() {
-  const { can, profile } = useAuth();
+  const { can, profile, perms } = useAuth();
+  const verCalendario = veCalendarioDeArea(profile, perms, 'DISENO');
   const [params, setParams] = useSearchParams();
   const { data: tasks = [], isLoading } = useTasks('DISENO');
   const { data: profilesList = [] } = useProfiles();
@@ -93,11 +96,12 @@ export default function Diseno() {
           items={[
             { value: 'tablero', label: 'Tablero', icon: <KanbanSquare className="h-3.5 w-3.5" />, count: filtradas.length },
             { value: 'lista', label: 'Lista', icon: <List className="h-3.5 w-3.5" /> },
+            ...(verCalendario ? [{ value: 'calendario' as const, label: 'Calendario', icon: <CalendarDays className="h-3.5 w-3.5" /> }] : []),
             { value: 'wiki', label: 'Brand Wiki', icon: <BookOpen className="h-3.5 w-3.5" /> },
           ]}
         />
 
-        {vista !== 'wiki' && (
+        {(vista === 'tablero' || vista === 'lista') && (
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <div className="w-56">
               <Input aria-label="Buscar requerimientos" icon={<Search className="h-4 w-4" />} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar…" className="!h-9" />
@@ -159,6 +163,8 @@ export default function Diseno() {
         <Kanban tasks={filtradas} profiles={profiles} canMove={canEdit} onOpen={abrir} onMove={mover} />
       ) : vista === 'lista' ? (
         <TaskTable tasks={filtradas} profiles={profiles} onOpen={abrir} />
+      ) : vista === 'calendario' ? (
+        <VistaCalendario area="DISENO" />
       ) : (
         <BrandWiki />
       )}

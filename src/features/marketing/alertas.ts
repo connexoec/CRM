@@ -4,7 +4,7 @@ import { diasSinResultados, nivelPresupuesto, periodoDe, porCampana, ritmoCampan
 import type { Campaign, ChannelBudget, MarketingMetric } from '@/types/domain';
 import { CANALES_PAUTA } from '@/types/domain';
 
-export type TabMarketing = 'resumen' | 'campanas' | 'presupuestos' | 'utm' | 'guia';
+export type TabMarketing = 'resumen' | 'campanas' | 'calendario' | 'presupuestos' | 'utm' | 'guia';
 
 export interface Alerta {
   id: string;

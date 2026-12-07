@@ -2,7 +2,7 @@ import { ETAPA_LABEL } from '@/lib/labels';
 import { accionParaHoy, accionVencida, diasEnEtapa, enProceso, estaEstancado, hechosDe, pendientesParaAvanzar, progresoEtapa, retencion, UMBRAL_ESTANCADO_DIAS } from '@/lib/rrhh';
 import type { Candidate, CandidateCheck, ChecklistItem } from '@/types/domain';
 
-export type TabRrhh = 'resumen' | 'pipeline' | 'formacion' | 'guia';
+export type TabRrhh = 'resumen' | 'pipeline' | 'calendario' | 'formacion' | 'guia';
 
 export interface AlertaRrhh {
   id: string;

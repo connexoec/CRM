@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { BookOpen, Bug, KanbanSquare, LayoutDashboard, Server } from 'lucide-react';
+import { BookOpen, Bug, CalendarDays, KanbanSquare, LayoutDashboard, Server } from 'lucide-react';
 import { Spinner, Tabs } from '@/components/ui';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { WikiDocs } from '@/features/diseno/BrandWiki';
 import { EventModal } from '@/features/calendario/EventModal';
+import { VistaCalendario } from '@/features/calendario/VistaCalendario';
 import { ActivoDrawer } from '@/features/sistemas/ActivoDrawer';
 import { ActivoFormModal } from '@/features/sistemas/ActivoFormModal';
 import { ActivosTab } from '@/features/sistemas/ActivosTab';
@@ -17,16 +18,18 @@ import { TareaFormModal } from '@/features/sistemas/TareaForm';
 import { TareasTab } from '@/features/sistemas/TareasTab';
 import { useAuth } from '@/hooks/useAuth';
 import { useEvents, useProfiles, useSysApps, useSysErrors, useTasks } from '@/hooks/useHub';
+import { veCalendarioDeArea } from '@/lib/areasCalendario';
 import { addDays } from '@/lib/format';
 import { contarSinAtender, tareaHecha, tareaVencida } from '@/lib/sistemas';
 import type { SysApp } from '@/types/domain';
 
-const TABS: TabSistemas[] = ['resumen', 'errores', 'tareas', 'aplicaciones', 'guia'];
+const TABS: TabSistemas[] = ['resumen', 'errores', 'tareas', 'calendario', 'aplicaciones', 'guia'];
 /** Qué se abre en el cajón lateral: solo uno a la vez, y se puede enlazar (`?tab=errores&error=<id>`). */
 type Foco = 'error' | 'tarea' | 'app';
 
 export default function Sistemas() {
-  const { can } = useAuth();
+  const { can, profile, perms } = useAuth();
+  const conCalendarioArea = veCalendarioDeArea(profile, perms, 'SISTEMAS');
   const [params, setParams] = useSearchParams();
   const apps = useSysApps(true);
   const errores = useSysErrors(true);
@@ -114,6 +117,7 @@ export default function Sistemas() {
           { value: 'resumen', label: 'Resumen', icon: <LayoutDashboard className="h-3.5 w-3.5" /> },
           { value: 'errores', label: 'Errores', icon: <Bug className="h-3.5 w-3.5" />, count: sinAtender > 0 ? sinAtender : undefined },
           { value: 'tareas', label: 'Tareas', icon: <KanbanSquare className="h-3.5 w-3.5" />, count: vencidas > 0 ? vencidas : undefined },
+          ...(conCalendarioArea ? [{ value: 'calendario' as const, label: 'Calendario', icon: <CalendarDays className="h-3.5 w-3.5" /> }] : []),
           { value: 'aplicaciones', label: 'Aplicaciones', icon: <Server className="h-3.5 w-3.5" /> },
           { value: 'guia', label: 'Guía', icon: <BookOpen className="h-3.5 w-3.5" /> },
         ]}
@@ -141,6 +145,17 @@ export default function Sistemas() {
           )}
           {tab === 'errores' && <ErroresTab errores={listaErrores} activos={activos} onAbrir={abrirError} />}
           {tab === 'tareas' && <TareasTab tareas={tareas} activos={activos} onAbrir={abrirTarea} />}
+          {tab === 'calendario' && (
+            <VistaCalendario
+              area="SISTEMAS"
+              onAbrir={(i) => {
+                if (i.origen === 'tarea-sistemas') abrirTarea(i.refId);
+                else if (i.origen === 'activo') abrirApp(i.refId);
+                else return false;
+                return true;
+              }}
+            />
+          )}
           {tab === 'aplicaciones' && <ActivosTab activos={activos} errores={listaErrores} profiles={profiles} onAbrir={abrirApp} onNueva={() => setFormApp({ app: null })} />}
           {tab === 'guia' && <WikiDocs area="SISTEMAS" titulo="Guía de Sistemas" vacio="Todavía no hay documentos en la guía de Sistemas." />}
         </>

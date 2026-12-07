@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { BarChart3, BookOpen, Plus, Receipt, Target, UserCog, Users, Wallet, Workflow } from 'lucide-react';
+import { BarChart3, BookOpen, CalendarDays, Plus, Receipt, Target, UserCog, Users, Wallet, Workflow } from 'lucide-react';
 import { Button, Spinner, Tabs } from '@/components/ui';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { useAuth } from '@/hooks/useAuth';
 import { useCandidates, useCrmClientes, useCrmConfig, useCrmPagos, useCrmVentas, useLeadEvents, useLeads, useOutbox, useSedes, useSyncRuns, useVendedores } from '@/hooks/useHub';
+import { veCalendarioDeArea } from '@/lib/areasCalendario';
 import { horasSinContacto, resumenClientes } from '@/lib/crm';
+import { VistaCalendario } from '@/features/calendario/VistaCalendario';
 import { WikiDocs } from '@/features/diseno/BrandWiki';
 import { calcularAlertasCrm, type TabCrm } from '@/features/crm/alertas';
 import { ClienteDrawer } from '@/features/crm/ClienteDrawer';
@@ -22,12 +24,13 @@ import { VendedoresTab } from '@/features/crm/VendedoresTab';
 import { VentasTab } from '@/features/crm/VentasTab';
 import type { Cliente, Lead } from '@/types/domain';
 
-const TABS: TabCrm[] = ['resumen', 'leads', 'clientes', 'ventas', 'vendedores', 'comisiones', 'puente', 'guia'];
+const TABS: TabCrm[] = ['resumen', 'leads', 'calendario', 'clientes', 'ventas', 'vendedores', 'comisiones', 'puente', 'guia'];
 
 type Panel = 'lead' | 'cliente' | 'vendedor';
 
 export default function CRM() {
-  const { can, isCeo } = useAuth();
+  const { can, isCeo, profile, perms } = useAuth();
+  const conCalendarioArea = veCalendarioDeArea(profile, perms, 'VENTAS');
   const [params, setParams] = useSearchParams();
   const { data: leads = [], isLoading } = useLeads();
   const { data: leadEvents = [] } = useLeadEvents();
@@ -128,6 +131,7 @@ export default function CRM() {
         items={[
           { value: 'resumen', label: 'Resumen', icon: <BarChart3 className="h-3.5 w-3.5" /> },
           { value: 'leads', label: 'Prospectos', icon: <Target className="h-3.5 w-3.5" />, count: desatendidos > 0 ? desatendidos : undefined },
+          ...(conCalendarioArea ? [{ value: 'calendario' as const, label: 'Calendario', icon: <CalendarDays className="h-3.5 w-3.5" /> }] : []),
           { value: 'clientes', label: 'Clientes', icon: <Users className="h-3.5 w-3.5" />, count: porRenovar > 0 ? porRenovar : undefined },
           { value: 'ventas', label: 'Ventas', icon: <Receipt className="h-3.5 w-3.5" /> },
           { value: 'vendedores', label: 'Vendedores', icon: <UserCog className="h-3.5 w-3.5" /> },
@@ -159,6 +163,16 @@ export default function CRM() {
             />
           )}
           {tab === 'leads' && <LeadsTab leads={leads} vendedores={vendedores} config={config} puedeCrear={puedeCrear} puedeEditar={puedeEditar} onAbrir={abrirLead} onNuevo={() => setFormLead({ lead: null })} onPerdido={setPerdida} onGanar={setVincular} />}
+          {tab === 'calendario' && (
+            <VistaCalendario
+              area="VENTAS"
+              onAbrir={(i) => {
+                if (i.origen !== 'lead') return false;
+                abrirLead(i.refId);
+                return true;
+              }}
+            />
+          )}
           {tab === 'clientes' && <ClientesTab clientes={clientes} ventas={ventas} vendedores={vendedores} puedeCrear={puedeCrear} esCeo={isCeo} onAbrir={abrirCliente} onNuevo={() => setFormCliente({ cliente: null })} />}
           {tab === 'ventas' && <VentasTab ventas={ventas} clientes={clientes} vendedores={vendedores} leads={leads} esCeo={isCeo} onAbrirCliente={abrirCliente} onAbrirVendedor={abrirVendedor} onAbrirLead={abrirLead} />}
           {tab === 'vendedores' && <VendedoresTab vendedores={vendedores} ventas={ventas} leads={leads} candidatos={candidatos} sedes={sedes} puedeEditar={puedeEditar} onAbrir={abrirVendedor} />}

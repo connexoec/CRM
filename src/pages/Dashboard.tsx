@@ -9,6 +9,7 @@ import { DeadlineChip, Panel, PrioridadBadge, RedChip, Stat } from '@/components
 import { fmtDay, fmtMes, fmtPct, fmtTime, fmtUsd, fmtWeekdayLong, parseDia, startOfDay } from '@/lib/format';
 import { ESTADO_POST_LABEL, ESTADO_TAREA_LABEL, TIPO_EVENTO_LABEL } from '@/lib/labels';
 import { ESTADO_POST_BADGE, ESTADO_TAREA_STYLE, PRIORIDAD_BAR, TIPO_EVENTO_STYLE } from '@/lib/styles';
+import { veCalendarioDeArea } from '@/lib/areasCalendario';
 import { enPeriodo, nivelPresupuesto, periodoDe } from '@/lib/marketing';
 import { NIVEL_STYLE } from '@/lib/styles';
 import { ESTADOS_TAREA } from '@/types/domain';
@@ -34,15 +35,16 @@ function saludo(): string {
 const DIA = 86_400_000;
 
 export default function Dashboard() {
-  const { profile, can, isCeo } = useAuth();
+  const { profile, perms, can, isCeo } = useAuth();
   const navigate = useNavigate();
-  const verDiseno = can('DISENO', 'ver');
-  const verRedes = can('REDES_SOCIALES', 'ver');
+  // El Inicio solo adelanta fechas y cifras del área propia (todas, para el CEO): «solo ver» otra no basta.
+  const verDiseno = veCalendarioDeArea(profile, perms, 'DISENO');
+  const verRedes = veCalendarioDeArea(profile, perms, 'REDES');
   const verCal = can('CALENDARIO', 'ver');
-  const verMkt = can('MARKETING', 'ver');
-  const verRrhh = can('RRHH', 'ver');
-  const verVentas = can('VENTAS', 'ver');
-  const verSis = can('SISTEMAS', 'ver');
+  const verMkt = veCalendarioDeArea(profile, perms, 'MARKETING');
+  const verRrhh = veCalendarioDeArea(profile, perms, 'RRHH');
+  const verVentas = veCalendarioDeArea(profile, perms, 'VENTAS');
+  const verSis = veCalendarioDeArea(profile, perms, 'SISTEMAS');
 
   const tasksQ = useTasks('DISENO', verDiseno);
   const postsQ = usePosts(verRedes);

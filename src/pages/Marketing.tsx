@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { BarChart3, BookOpen, Link2, Megaphone, Plus, Wallet } from 'lucide-react';
+import { BarChart3, BookOpen, CalendarDays, Link2, Megaphone, Plus, Wallet } from 'lucide-react';
 import { Button, Spinner, Tabs } from '@/components/ui';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { useAuth } from '@/hooks/useAuth';
 import { useBudgets, useCampaigns, useMetrics, useUtmLinks } from '@/hooks/useHub';
+import { veCalendarioDeArea } from '@/lib/areasCalendario';
+import { VistaCalendario } from '@/features/calendario/VistaCalendario';
 import { WikiDocs } from '@/features/diseno/BrandWiki';
 import type { TabMarketing } from '@/features/marketing/alertas';
 import { CampaignDrawer } from '@/features/marketing/CampaignDrawer';
@@ -17,10 +19,11 @@ import { ResumenTab } from '@/features/marketing/ResumenTab';
 import { UtmTab } from '@/features/marketing/UtmTab';
 import type { Campaign, CampanaEstado } from '@/types/domain';
 
-const TABS: TabMarketing[] = ['resumen', 'campanas', 'presupuestos', 'utm', 'guia'];
+const TABS: TabMarketing[] = ['resumen', 'campanas', 'calendario', 'presupuestos', 'utm', 'guia'];
 
 export default function Marketing() {
-  const { can, isCeo } = useAuth();
+  const { can, isCeo, profile, perms } = useAuth();
+  const conCalendarioArea = veCalendarioDeArea(profile, perms, 'MARKETING');
   const [params, setParams] = useSearchParams();
   const { data: campanas = [], isLoading } = useCampaigns();
   const { data: metricas = [] } = useMetrics();
@@ -102,6 +105,7 @@ export default function Marketing() {
         items={[
           { value: 'resumen', label: 'Resumen', icon: <BarChart3 className="h-3.5 w-3.5" /> },
           { value: 'campanas', label: 'Campañas', icon: <Megaphone className="h-3.5 w-3.5" />, count: isCeo && porAprobar > 0 ? porAprobar : undefined },
+          ...(conCalendarioArea ? [{ value: 'calendario' as const, label: 'Calendario', icon: <CalendarDays className="h-3.5 w-3.5" /> }] : []),
           { value: 'presupuestos', label: 'Presupuestos', icon: <Wallet className="h-3.5 w-3.5" /> },
           { value: 'utm', label: 'Enlaces UTM', icon: <Link2 className="h-3.5 w-3.5" /> },
           { value: 'guia', label: 'Guía', icon: <BookOpen className="h-3.5 w-3.5" /> },
@@ -143,6 +147,16 @@ export default function Marketing() {
             />
           )}
           {tab === 'presupuestos' && <PresupuestosTab campanas={campanas} metricas={metricas} presupuestos={presupuestos} esCeo={isCeo} onAbrirCampana={abrirCampana} />}
+          {tab === 'calendario' && (
+            <VistaCalendario
+              area="MARKETING"
+              onAbrir={(i) => {
+                if (i.origen !== 'campana') return false;
+                abrirCampana(i.refId);
+                return true;
+              }}
+            />
+          )}
           {tab === 'utm' && <UtmTab campanas={campanas} utm={utm} campanaId={utmCampana} />}
           {tab === 'guia' && <WikiDocs area="MARKETING" titulo="Guía de Marketing" vacio="Todavía no hay documentos en la guía de Marketing." />}
         </>

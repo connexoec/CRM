@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { BarChart3, BookOpen, GraduationCap, Plus, Users } from 'lucide-react';
+import { BarChart3, BookOpen, CalendarDays, GraduationCap, Plus, Users } from 'lucide-react';
 import { Button, Spinner, Tabs } from '@/components/ui';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { useAuth } from '@/hooks/useAuth';
 import { useCandidateChecks, useCandidateEvents, useCandidates, useChecklistItems, useEvents, useProfiles } from '@/hooks/useHub';
+import { veCalendarioDeArea } from '@/lib/areasCalendario';
 import { addDays } from '@/lib/format';
 import { estaEstancado } from '@/lib/rrhh';
 import { WikiDocs } from '@/features/diseno/BrandWiki';
 import { EventModal } from '@/features/calendario/EventModal';
+import { VistaCalendario } from '@/features/calendario/VistaCalendario';
 import type { TabRrhh } from '@/features/rrhh/alertas';
 import { CandidateDrawer } from '@/features/rrhh/CandidateDrawer';
 import { CandidateFormModal } from '@/features/rrhh/CandidateFormModal';
@@ -19,10 +21,11 @@ import { ResumenTab } from '@/features/rrhh/ResumenTab';
 import { SalidaModal } from '@/features/rrhh/SalidaModal';
 import type { Candidate, ChecklistItem, EtapaVendedor, TipoItem } from '@/types/domain';
 
-const TABS: TabRrhh[] = ['resumen', 'pipeline', 'formacion', 'guia'];
+const TABS: TabRrhh[] = ['resumen', 'pipeline', 'calendario', 'formacion', 'guia'];
 
 export default function RRHH() {
-  const { can } = useAuth();
+  const { can, profile, perms } = useAuth();
+  const conCalendarioArea = veCalendarioDeArea(profile, perms, 'RRHH');
   const [params, setParams] = useSearchParams();
   const { data: candidatos = [], isLoading } = useCandidates();
   const { data: items = [] } = useChecklistItems();
@@ -103,6 +106,7 @@ export default function RRHH() {
         items={[
           { value: 'resumen', label: 'Resumen', icon: <BarChart3 className="h-3.5 w-3.5" /> },
           { value: 'pipeline', label: 'Pipeline', icon: <Users className="h-3.5 w-3.5" />, count: estancados > 0 ? estancados : undefined },
+          ...(conCalendarioArea ? [{ value: 'calendario' as const, label: 'Calendario', icon: <CalendarDays className="h-3.5 w-3.5" /> }] : []),
           { value: 'formacion', label: 'Formación y listas', icon: <GraduationCap className="h-3.5 w-3.5" /> },
           { value: 'guia', label: 'Guía', icon: <BookOpen className="h-3.5 w-3.5" /> },
         ]}
@@ -137,6 +141,16 @@ export default function RRHH() {
               puedeMover={puedeEditar}
               onAbrir={(id) => ir({ candidato: id })}
               onNuevo={() => setFormulario({ candidato: null })}
+            />
+          )}
+          {tab === 'calendario' && (
+            <VistaCalendario
+              area="RRHH"
+              onAbrir={(i) => {
+                if (i.origen !== 'candidato') return false;
+                ir({ candidato: i.refId });
+                return true;
+              }}
             />
           )}
           {tab === 'formacion' && (

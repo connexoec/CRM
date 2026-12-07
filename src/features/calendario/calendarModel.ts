@@ -1,13 +1,14 @@
 import { addDays, parseDia, startOfDay, startOfWeek } from '@/lib/format';
 import { ESTADO_CAMPANA_LABEL, RED_LABEL, VENCIMIENTO_LABEL } from '@/lib/labels';
-import type { Campaign, CalendarEvent, SocialPost, SysApp, Task, TipoEvento, Visibilidad } from '@/types/domain';
+import type { Campaign, CalendarEvent, Candidate, Lead, SocialPost, SysApp, Task, TipoEvento, Visibilidad } from '@/types/domain';
 
 /**
- * Elemento unificado del calendario. El calendario consolida tres orígenes:
+ * Elemento unificado del calendario. El calendario consolida varios orígenes:
  *  - eventos propios (con su visibilidad),
  *  - fechas de entrega de Diseño (capa «Diseño»),
  *  - publicaciones programadas de Redes (capa «Redes»),
- *  - inicio y cierre de las campañas de pauta de Marketing (capa «Campañas»).
+ *  - inicio y cierre de las campañas de pauta de Marketing (capa «Campañas»),
+ *  - tareas y vencimientos de Sistemas, la próxima acción de cada candidato (RR. HH.) y de cada prospecto (Ventas).
  */
 export interface CalItem {
   key: string;
@@ -16,7 +17,7 @@ export interface CalItem {
   fin: Date;
   tipo: TipoEvento;
   /** `plan` = una actividad de un calendario en preparación (solo en «Mi espacio → Preparación»; `refId` es la actividad). */
-  origen: 'evento' | 'tarea' | 'post' | 'campana' | 'tarea-sistemas' | 'activo' | 'plan';
+  origen: 'evento' | 'tarea' | 'post' | 'campana' | 'tarea-sistemas' | 'activo' | 'candidato' | 'lead' | 'plan';
   refId: string;
   visibilidad?: Visibilidad;
   /** Atenuado: entregado / publicado. */
@@ -62,6 +63,12 @@ export function buildItems(input: {
   tareasSistemas?: Task[];
   /** Inventario de Sistemas: dominios, licencias y claves con fecha de vencimiento. */
   activos?: SysApp[];
+  /** Próxima acción de cada candidato en proceso (RR. HH.). */
+  candidatos?: Candidate[];
+  /** Próxima acción de cada prospecto abierto (Ventas). */
+  leads?: Lead[];
+  /** Las tareas ya aprobadas salen tachadas (calendario de un área); si no, no salen. */
+  incluirHechas?: boolean;
   capas: Set<TipoEvento>;
 }): CalItem[] {
   const out: CalItem[] = [];
@@ -79,9 +86,11 @@ export function buildItems(input: {
     });
   }
 
-  // Entregas de Diseño: solo las pendientes de cerrar.
+  const cerrada = (t: Task) => t.estado === 'APROBADO';
+
+  // Entregas de Diseño: las pendientes de cerrar (y las cerradas si se piden).
   for (const t of input.tasks) {
-    if (!t.fecha_limite || t.estado === 'APROBADO') continue;
+    if (!t.fecha_limite || (cerrada(t) && !input.incluirHechas)) continue;
     const ini = new Date(t.fecha_limite);
     out.push({
       key: `t-${t.id}`,
@@ -91,6 +100,7 @@ export function buildItems(input: {
       tipo: 'DISENO',
       origen: 'tarea',
       refId: t.id,
+      hecho: cerrada(t),
     });
   }
 
@@ -121,7 +131,7 @@ export function buildItems(input: {
 
   // Sistemas: tareas pendientes con fecha límite (tramo si empiezan otro día) y vencimientos del inventario.
   for (const t of input.tareasSistemas ?? []) {
-    if (!t.fecha_limite || t.estado === 'APROBADO') continue;
+    if (!t.fecha_limite || (cerrada(t) && !input.incluirHechas)) continue;
     const lim = new Date(t.fecha_limite);
     const ini = t.fecha_inicio ? new Date(t.fecha_inicio) : null;
     const tramo = !!ini && startOfDay(ini).getTime() < startOfDay(lim).getTime();
@@ -133,6 +143,7 @@ export function buildItems(input: {
       tipo: 'SISTEMAS',
       origen: 'tarea-sistemas',
       refId: t.id,
+      hecho: cerrada(t),
     });
   }
   for (const a of input.activos ?? []) {
@@ -148,6 +159,18 @@ export function buildItems(input: {
       refId: a.id,
       sub: VENCIMIENTO_LABEL[a.tipo],
     });
+  }
+
+  // La acción de RR. HH. es de un día (se guarda a las 23:59): se pinta a las 9:00.
+  for (const c of input.candidatos ?? []) {
+    if (c.estado !== 'EN_CURSO' || !c.proxima_accion_en) continue;
+    const ini = new Date(startOfDay(new Date(c.proxima_accion_en)).getTime() + 9 * 60 * MIN);
+    out.push({ key: `h-${c.id}`, titulo: `${c.nombre} · ${c.proxima_accion ?? 'Próxima acción'}`, inicio: ini, fin: new Date(ini.getTime() + 30 * MIN), tipo: 'RRHH', origen: 'candidato', refId: c.id });
+  }
+  for (const l of input.leads ?? []) {
+    if (l.estado !== 'EN_CURSO' || !l.proxima_accion_en) continue;
+    const ini = new Date(l.proxima_accion_en);
+    out.push({ key: `l-${l.id}`, titulo: `${l.nombre} · ${l.proxima_accion ?? 'Seguimiento'}`, inicio: ini, fin: new Date(ini.getTime() + 30 * MIN), tipo: 'VENTAS', origen: 'lead', refId: l.id });
   }
 
   return out.filter((i) => input.capas.has(i.tipo)).sort((a, b) => a.inicio.getTime() - b.inicio.getTime());
