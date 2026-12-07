@@ -90,6 +90,10 @@ export const qk = {
   miTareas: ['mi-tareas'] as const,
   miTareaComentarios: (taskId: string) => ['mi-tarea-comentarios', taskId] as const,
   misNotas: ['mis-notas'] as const,
+  // Pedidos de Dirección (0016)
+  pedidosOk: ['pedidos-disponibles'] as const,
+  pedidos: ['pedidos-programados'] as const,
+  informes: ['informes-escritos'] as const,
   notifOk: ['notificaciones-ok'] as const,
   notificaciones: ['notificaciones'] as const,
   mencionables: (taskId: string) => ['mencionables', taskId] as const,

@@ -3,6 +3,7 @@ import { Badge } from '@/components/ui';
 import { DeadlineChip } from '@/components/shared';
 import { ESTADO_MI_TAREA_LABEL } from '@/lib/labels';
 import { esAsignada, esNuevaParaMi, estaAbierta, fechaComoIso, puedeCambiarEstado } from '@/lib/miEspacio';
+import { esInforme } from '@/lib/pedidos';
 import { ESTADO_MI_TAREA_STYLE, PRIORIDAD_BAR } from '@/lib/styles';
 import { ESTADOS_MI_TAREA } from '@/types/domain';
 import type { EstadoMiTarea, Profile, UserTask } from '@/types/domain';
@@ -33,7 +34,9 @@ interface TareaFilaProps {
 /** Una tarea en una lista: casilla para completarla, título, plazo y de dónde viene. */
 export function TareaFila({ tarea: t, perfiles, yo, contexto, onAbrir, onAlternar }: TareaFilaProps) {
   const hecha = !estaAbierta(t);
-  const puede = puedeCambiarEstado(t, yo);
+  // Un informe no se marca a mano: se cumple al enviarlo.
+  const informe = esInforme(t);
+  const puede = puedeCambiarEstado(t, yo) && !informe;
   const nueva = esNuevaParaMi(t, yo?.id);
   const asignada = esAsignada(t);
 
@@ -43,8 +46,8 @@ export function TareaFila({ tarea: t, perfiles, yo, contexto, onAbrir, onAlterna
         type="button"
         role="checkbox"
         aria-checked={hecha}
-        aria-label={hecha ? `Reabrir «${t.titulo}»` : `Marcar «${t.titulo}» como hecha`}
-        title={hecha ? 'Reabrir' : 'Marcar como hecha'}
+        aria-label={informe ? (hecha ? `Informe «${t.titulo}» enviado` : `Informe «${t.titulo}»: se cumple al enviarlo`) : hecha ? `Reabrir «${t.titulo}»` : `Marcar «${t.titulo}» como hecha`}
+        title={informe ? (hecha ? 'Informe enviado' : 'Se cumple al enviar el informe') : hecha ? 'Reabrir' : 'Marcar como hecha'}
         disabled={!puede}
         onClick={onAlternar}
         className={`grid h-5 w-5 shrink-0 place-items-center rounded-full border transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
@@ -76,6 +79,7 @@ export function TareaFila({ tarea: t, perfiles, yo, contexto, onAbrir, onAlterna
             )}
           </span>
         </span>
+        {informe && <Badge variant="info">Informe</Badge>}
         {nueva && <Badge variant="primary">Nueva</Badge>}
         {!hecha && (t.prioridad === 'URGENTE' || t.prioridad === 'ALTA') && <Badge variant={t.prioridad === 'URGENTE' ? 'error' : 'warning'}>{t.prioridad === 'URGENTE' ? 'Urgente' : 'Alta'}</Badge>}
       </button>

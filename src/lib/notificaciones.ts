@@ -85,7 +85,7 @@ export interface AvisosDeMiTarea {
  * tarea asignada la fecha solo la puede cambiar Dirección General.
  */
 export function avisosDeMiTarea(previa: UserTask | null, nueva: UserTask, actor: string | null): AvisosDeMiTarea {
-  const datos: DatosNotificacion = { titulo: recortar(nueva.titulo, TITULO_AVISO_MAX) };
+  const datos: DatosNotificacion = { titulo: recortar(nueva.titulo, TITULO_AVISO_MAX), ...(nueva.tipo === 'INFORME' ? { informe: true } : {}) };
   const nuevo = (user: string, tipo: TipoNotificacion, por: string | null) => aviso(user, tipo, 'MI_TAREA', nueva.id, por, datos);
 
   if (nueva.creado_por === nueva.asignado_a) {
@@ -298,9 +298,9 @@ export function textoAviso(n: Notificacion, perfiles: Profile[]): TextoAviso {
 
   switch (n.tipo) {
     case 'TAREA_ASIGNADA':
-      return { titulo: `${actor} te asignó una tarea`, detalle: titulo };
+      return { titulo: `${actor} te ${d.informe ? 'pidió un informe' : 'asignó una tarea'}`, detalle: titulo };
     case 'TAREA_COMPLETADA':
-      return { titulo: `${actor} completó una tarea`, detalle: titulo };
+      return { titulo: `${actor} ${d.informe ? 'envió un informe' : 'completó una tarea'}`, detalle: titulo };
     case 'TAREA_COMENTARIO':
       return { titulo: `${actor} comentó una tarea`, detalle: titulo, extracto };
     case 'REQ_NUEVO':

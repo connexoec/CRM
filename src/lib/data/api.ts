@@ -88,6 +88,10 @@ import type {
   Notificacion,
   UserTaskComment,
   UserTaskPatch,
+  ContenidoInforme,
+  InformeEscrito,
+  NuevoPedido,
+  PedidoProgramado,
 } from '@/types/domain';
 import type { NuevoUsuario } from '@/lib/usuarios';
 
@@ -364,6 +368,22 @@ export interface Repo {
   verMiTarea(id: string): Promise<void>;
   listMiTareaComentarios(taskId: string): Promise<UserTaskComment[]>;
   addMiTareaComentario(taskId: string, contenido: string): Promise<UserTaskComment>;
+
+  // ── Pedidos de Dirección: órdenes e informes (migración 0016) ──
+  // Solo Dirección General pide. Un informe lo escribe quien lo recibe y Dirección lo aprueba o lo devuelve. Reglas en `lib/pedidos.ts`.
+  /** ¿Está aplicada la 0016? Sin ella no hay pedidos y la pantalla lo explica. */
+  pedidosDisponibles(): Promise<boolean>;
+  /** Envía ya (una tarea por persona) o, con `repetir`, deja el pedido programado (y manda el primero si es para hoy). */
+  enviarPedido(pedido: NuevoPedido): Promise<void>;
+  /** Elimina todas las tareas de un mismo envío, con lo que se haya escrito. */
+  eliminarPedido(loteId: string): Promise<void>;
+  listPedidosProgramados(): Promise<PedidoProgramado[]>;
+  cambiarPedidoProgramado(id: string, activo: boolean): Promise<void>;
+  eliminarPedidoProgramado(id: string): Promise<void>;
+  /** Lo escrito que esta persona puede ver: lo suyo y, para Dirección, lo que ya le enviaron. */
+  listInformes(): Promise<InformeEscrito[]>;
+  guardarInforme(taskId: string, contenido: ContenidoInforme, enviar: boolean): Promise<InformeEscrito>;
+  revisarInforme(taskId: string, aprobar: boolean, nota: string | null): Promise<void>;
   listMisNotas(): Promise<UserNote[]>;
   createMiNota(input: NewUserNote): Promise<UserNote>;
   updateMiNota(id: string, patch: UserNotePatch): Promise<UserNote>;

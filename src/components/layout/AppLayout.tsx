@@ -25,11 +25,11 @@ export function AppLayout() {
       {/* El buscador global: Ctrl + K (o «/») desde cualquier pantalla. Cerrado no pide ni indexa nada. */}
       <PaletaBusqueda />
       <Sidebar />
-      <div className="flex min-h-screen flex-col lg:pl-60">
+      <div className="flex min-h-screen flex-col lg:pl-60 print:!pl-0">
         <Topbar />
-        <main className="mx-auto w-full max-w-[1480px] flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+        <main className="mx-auto w-full max-w-[1480px] flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8 print:!p-0">
           {mode === 'demo' && (
-            <div className="mb-5 flex items-start gap-2.5 rounded-md border border-warning/25 bg-warning/[0.07] px-3.5 py-2.5 text-[12.5px] text-ink-secondary">
+            <div className="mb-5 flex items-start gap-2.5 rounded-md border border-warning/25 bg-warning/[0.07] px-3.5 py-2.5 text-[12.5px] text-ink-secondary print:hidden">
               <FlaskConical className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" />
               <p>
                 <strong className="font-semibold text-warning">Modo demo.</strong> Los datos son de ejemplo y viven solo en este

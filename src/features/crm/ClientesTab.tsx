@@ -17,6 +17,8 @@ interface Props {
   ventas: Venta[];
   vendedores: Vendedor[];
   puedeCrear: boolean;
+  /** Solo Dirección General descarga datos. */
+  esCeo: boolean;
   onAbrir: (id: string) => void;
   onNuevo: () => void;
 }
@@ -28,7 +30,7 @@ const ESTADOS: EstadoCliente[] = ['POR_RENOVAR', 'EN_PRUEBA', 'PRUEBA_VENCIDA', 
 /** Los filtros guardables de Clientes, sin filtrar (la búsqueda de texto no se guarda). */
 const VISTA_BASE = { estado: 'todos', vendedor: 'todos', perfil: 'todos' };
 
-export function ClientesTab({ clientes, ventas, vendedores, puedeCrear, onAbrir, onNuevo }: Props) {
+export function ClientesTab({ clientes, ventas, vendedores, puedeCrear, esCeo, onAbrir, onNuevo }: Props) {
   const [busqueda, setBusqueda] = useState('');
   const [estado, setEstado] = useState<'todos' | EstadoCliente>('todos');
   const [vendedor, setVendedor] = useState<'todos' | 'sin' | string>('todos');
@@ -142,9 +144,11 @@ export function ClientesTab({ clientes, ventas, vendedores, puedeCrear, onAbrir,
           }}
         />
         <div className="flex flex-wrap items-center gap-1.5 sm:ml-auto">
-          <Button size="sm" variant="secondary" onClick={exportar} disabled={filtrados.length === 0} title="Descarga la lista filtrada como CSV">
-            <Download className="h-3.5 w-3.5" /> Descargar
-          </Button>
+          {esCeo && (
+            <Button size="sm" variant="secondary" onClick={exportar} disabled={filtrados.length === 0} title="Descarga la lista filtrada como CSV">
+              <Download className="h-3.5 w-3.5" /> Descargar
+            </Button>
+          )}
           {puedeCrear && (
             <Button size="sm" onClick={onNuevo}>
               <Plus className="h-3.5 w-3.5" /> Nuevo cliente

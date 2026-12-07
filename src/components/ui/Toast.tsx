@@ -58,7 +58,7 @@ export const ToastHost: React.FC = () => {
   const dismissToast = useUIStore((s) => s.dismissToast);
 
   return (
-    <div className="fixed bottom-5 left-4 right-4 z-[60] flex flex-col items-stretch gap-2 sm:left-auto sm:right-6 sm:items-end">
+    <div className="fixed bottom-5 left-4 right-4 z-[60] flex flex-col items-stretch gap-2 sm:left-auto sm:right-6 sm:items-end print:hidden">
       {toasts.map((t) => (
         <ToastItem
           key={t.id}

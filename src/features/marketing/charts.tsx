@@ -72,7 +72,7 @@ export function ChartCard({ titulo, subtitulo, acciones, tabla, children, classN
             type="button"
             onClick={() => setVerTabla((v) => !v)}
             aria-pressed={verTabla}
-            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-line px-2.5 text-[12px] font-medium text-ink-secondary transition-colors hover:border-line-strong hover:text-ink-primary"
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-line px-2.5 text-[12px] font-medium text-ink-secondary transition-colors hover:border-line-strong hover:text-ink-primary print:hidden"
           >
             {verTabla ? <LineChartIcon className="h-3.5 w-3.5" /> : <Table2 className="h-3.5 w-3.5" />}
             {verTabla ? 'Ver gráfico' : 'Ver tabla'}

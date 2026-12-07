@@ -6,13 +6,15 @@ interface ConfirmModalProps {
   title: string;
   message: string;
   confirmLabel?: string;
+  /** `primary` para confirmar algo que no destruye nada (p. ej. enviar). */
+  variant?: 'danger' | 'primary';
   loading?: boolean;
   onConfirm: () => void;
   onClose: () => void;
 }
 
-/** Confirmación de acciones destructivas con el mismo lenguaje del resto de modales. */
-export function ConfirmModal({ open, title, message, confirmLabel = 'Eliminar', loading, onConfirm, onClose }: ConfirmModalProps) {
+/** Confirmación de acciones que no tienen vuelta atrás, con el mismo lenguaje del resto de modales. */
+export function ConfirmModal({ open, title, message, confirmLabel = 'Eliminar', variant = 'danger', loading, onConfirm, onClose }: ConfirmModalProps) {
   return (
     <Modal
       open={open}
@@ -24,7 +26,7 @@ export function ConfirmModal({ open, title, message, confirmLabel = 'Eliminar', 
           <Button variant="ghost" onClick={onClose}>
             Cancelar
           </Button>
-          <Button variant="danger" loading={loading} onClick={onConfirm}>
+          <Button variant={variant} loading={loading} onClick={onConfirm}>
             {confirmLabel}
           </Button>
         </>

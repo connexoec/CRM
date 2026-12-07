@@ -159,8 +159,8 @@ export default function CRM() {
             />
           )}
           {tab === 'leads' && <LeadsTab leads={leads} vendedores={vendedores} config={config} puedeCrear={puedeCrear} puedeEditar={puedeEditar} onAbrir={abrirLead} onNuevo={() => setFormLead({ lead: null })} onPerdido={setPerdida} onGanar={setVincular} />}
-          {tab === 'clientes' && <ClientesTab clientes={clientes} ventas={ventas} vendedores={vendedores} puedeCrear={puedeCrear} onAbrir={abrirCliente} onNuevo={() => setFormCliente({ cliente: null })} />}
-          {tab === 'ventas' && <VentasTab ventas={ventas} clientes={clientes} vendedores={vendedores} leads={leads} onAbrirCliente={abrirCliente} onAbrirVendedor={abrirVendedor} onAbrirLead={abrirLead} />}
+          {tab === 'clientes' && <ClientesTab clientes={clientes} ventas={ventas} vendedores={vendedores} puedeCrear={puedeCrear} esCeo={isCeo} onAbrir={abrirCliente} onNuevo={() => setFormCliente({ cliente: null })} />}
+          {tab === 'ventas' && <VentasTab ventas={ventas} clientes={clientes} vendedores={vendedores} leads={leads} esCeo={isCeo} onAbrirCliente={abrirCliente} onAbrirVendedor={abrirVendedor} onAbrirLead={abrirLead} />}
           {tab === 'vendedores' && <VendedoresTab vendedores={vendedores} ventas={ventas} leads={leads} candidatos={candidatos} sedes={sedes} puedeEditar={puedeEditar} onAbrir={abrirVendedor} />}
           {tab === 'comisiones' && <ComisionesTab vendedores={vendedores} ventas={ventas} pagos={pagos} config={config} esCeo={isCeo} onAbrirVendedor={abrirVendedor} onIrAPuente={() => ir({ tab: 'puente' })} />}
           {tab === 'puente' && <PuenteTab config={config} runs={runs} outbox={outbox} vendedores={vendedores} esCeo={isCeo} puedeEditar={puedeEditar} puedeCrear={puedeCrear} />}

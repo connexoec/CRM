@@ -500,6 +500,35 @@ html[data-theme='light'] {
 }
 
 /* Scrollbar WebKit */
+/* ── Impresión / «Guardar como PDF» (la usa Informes; el menú y la barra se ocultan con `print:hidden`) ── */
+@media print {
+  @page { margin: 12mm; }
+  * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  html,
+  body {
+    background: white;
+    overflow: visible;
+  }
+  body::before,
+  body::after {
+    display: none;
+  }
+  .glass-panel {
+    background: white;
+    border-color: var(--line-strong);
+    box-shadow: none;
+    backdrop-filter: none;
+  }
+  .animate-fade-in { animation: none; }
+  /* Que una ficha o una tabla no quede partida entre dos hojas. */
+  .informe-junto { break-inside: avoid; }
+  h2,
+  h3 { break-after: avoid; }
+}
+
 @media (min-width: 769px) {
   ::-webkit-scrollbar { width: 10px; height: 10px; }
   ::-webkit-scrollbar-track { background: transparent; }

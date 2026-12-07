@@ -95,6 +95,8 @@ export interface Task {
   metadata_json: TaskMeta;
   creado_en: string;
   actualizado_en: string;
+  /** Cuándo llegó a APROBADO (migración 0015; nulo si no está hecha). La fija el servidor. Sin la migración no viene en la fila. */
+  completada_en?: string | null;
   /** Calendario en preparación del que salió la tarea y su actividad (migración 0013). Solo los escribe el servidor. */
   plan_id?: string | null;
   plan_item_id?: string | null;
@@ -115,7 +117,7 @@ export interface NewTask {
   metadata_json?: TaskMeta;
 }
 
-export type TaskPatch = Partial<Omit<Task, 'id' | 'creado_por' | 'creado_en' | 'actualizado_en' | 'fecha_de_direccion'>>;
+export type TaskPatch = Partial<Omit<Task, 'id' | 'creado_por' | 'creado_en' | 'actualizado_en' | 'fecha_de_direccion' | 'completada_en'>>;
 
 export interface TaskComment {
   id: string;
@@ -1166,6 +1168,70 @@ export interface UserTask {
   completada_en: string | null;
   creado_en: string;
   actualizado_en: string;
+  /** Pedidos de Dirección (migración 0016): sin ella estos campos no vienen y todo es una `TAREA`. */
+  tipo?: TipoPedido;
+  /** Agrupa lo que se envió de una vez a varias personas. Nulo = tarea suelta. */
+  lote_id?: string | null;
+  /** Solo en informes: el periodo que hay que contar (`YYYY-MM-DD`). */
+  cubre_desde?: string | null;
+  cubre_hasta?: string | null;
+}
+
+/** `TAREA` = una orden. `INFORME` = hay que escribir lo del periodo y enviarlo. */
+export type TipoPedido = 'TAREA' | 'INFORME';
+
+/** Lo que escribe quien recibió un informe. Solo lo escribe esa persona; Dirección lo ve desde que se envía. */
+export interface InformeEscrito {
+  task_id: string;
+  hecho: string;
+  pendiente: string;
+  necesito: string;
+  enlaces: string[];
+  enviado_en: string | null;
+  devuelto_en: string | null;
+  aprobado_en: string | null;
+  actualizado_en: string;
+}
+
+export type ContenidoInforme = Pick<InformeEscrito, 'hecho' | 'pendiente' | 'necesito' | 'enlaces'>;
+
+export const FRECUENCIAS_PEDIDO = ['SEMANAL', 'MENSUAL', 'CADA_N_DIAS'] as const;
+export type FrecuenciaPedido = (typeof FRECUENCIAS_PEDIDO)[number];
+
+/** Un pedido que se repite: cada vez que toca, crea las tareas. */
+export interface PedidoProgramado {
+  id: string;
+  tipo: TipoPedido;
+  titulo: string;
+  descripcion: string | null;
+  prioridad: Prioridad;
+  destinatarios: string[];
+  frecuencia: FrecuenciaPedido;
+  cada_dias: number | null;
+  /** Días para cumplirlo desde que llega. Nulo = sin fecha (solo órdenes). */
+  plazo_dias: number | null;
+  inicio: string;
+  proximo: string;
+  activo: boolean;
+  ultimo_envio: string | null;
+  error_envio: string | null;
+  creado_por: string;
+  creado_en: string;
+  actualizado_en: string;
+}
+
+/** Lo que Dirección rellena al pedir. Con `repetir`, las fechas y el periodo salen de la frecuencia. */
+export interface NuevoPedido {
+  tipo: TipoPedido;
+  titulo: string;
+  descripcion: string | null;
+  prioridad: Prioridad;
+  destinatarios: string[];
+  /** Envío único: fecha de entrega (obligatoria en informes) y periodo que cubre el informe. */
+  fecha_limite: string | null;
+  cubre_desde: string | null;
+  cubre_hasta: string | null;
+  repetir: { frecuencia: FrecuenciaPedido; cada_dias: number | null; plazo_dias: number | null; primer_envio: string } | null;
 }
 
 /** Sin `asignado_a` la tarea es para quien la crea (personal). Asignar a otra persona solo lo hace Dirección General. */
@@ -1246,6 +1312,8 @@ export interface DatosNotificacion {
   cantidad?: number;
   /** Cuántas de esas actividades llegaron como tarea al tablero (0013). */
   tareas?: number;
+  /** La tarea de «Mi espacio» es un informe que Dirección pidió (0016). */
+  informe?: boolean;
 }
 
 /** Un aviso para UNA persona. Solo lo ve su destinataria o destinatario; nace de los triggers, no del cliente. */

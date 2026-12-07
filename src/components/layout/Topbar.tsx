@@ -25,7 +25,7 @@ export function Topbar() {
   const section = useSectionLabel();
 
   return (
-    <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-line bg-surface-void/70 px-4 backdrop-blur-md sm:px-6 lg:px-8">
+    <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-line bg-surface-void/70 px-4 backdrop-blur-md sm:px-6 lg:px-8 print:hidden">
       <button
         onClick={toggleSidebar}
         className="-ml-1 rounded-md p-1.5 text-ink-secondary hover:bg-veil/[0.06] hover:text-ink-primary lg:hidden"

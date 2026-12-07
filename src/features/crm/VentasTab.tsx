@@ -17,6 +17,8 @@ interface Props {
   clientes: Cliente[];
   vendedores: Vendedor[];
   leads: Lead[];
+  /** Solo Dirección General descarga datos. */
+  esCeo: boolean;
   onAbrirCliente: (id: string) => void;
   onAbrirVendedor: (id: string) => void;
   onAbrirLead: (id: string) => void;
@@ -25,7 +27,7 @@ interface Props {
 /** Los filtros guardables de Ventas, sin filtrar. El mes no se guarda: una vista siempre abre el mes en curso. */
 const VISTA_BASE = { vendedor: 'todos', plan: 'todos' };
 
-export function VentasTab({ ventas, clientes, vendedores, leads, onAbrirCliente, onAbrirVendedor, onAbrirLead }: Props) {
+export function VentasTab({ ventas, clientes, vendedores, leads, esCeo, onAbrirCliente, onAbrirVendedor, onAbrirLead }: Props) {
   const hoy = useMemo(() => new Date(), []);
   const actual = periodoDe(hoy);
   const [periodo, setPeriodo] = useState(actual);
@@ -115,9 +117,11 @@ export function VentasTab({ ventas, clientes, vendedores, leads, onAbrirCliente,
             Ver anuladas
           </Pastilla>
         )}
-        <Button size="sm" variant="secondary" className="sm:ml-auto" onClick={exportar} disabled={filtradas.length === 0}>
-          <Download className="h-3.5 w-3.5" /> Descargar
-        </Button>
+        {esCeo && (
+          <Button size="sm" variant="secondary" className="sm:ml-auto" onClick={exportar} disabled={filtradas.length === 0}>
+            <Download className="h-3.5 w-3.5" /> Descargar
+          </Button>
+        )}
       </div>
 
       <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">

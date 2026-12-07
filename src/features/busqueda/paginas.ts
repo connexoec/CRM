@@ -19,6 +19,7 @@ const SINONIMOS: Record<string, string[]> = {
   '/calendario': ['agenda', 'eventos', 'fechas', 'reuniones'],
   '/mi-jornada': ['horario', 'jornada', 'entrada', 'salida', 'asistencia', 'marcar'],
   '/crm': ['ventas', 'prospectos', 'clientes', 'leads', 'comisiones', 'vendedores', 'sellers'],
+  '/admin/informes': ['informe', 'reporte', 'resumen', 'semana', 'mes', 'pdf', 'estadisticas'],
   '/admin/jornadas': ['horarios', 'jornadas', 'asistencia', 'equipo', 'en vivo'],
   '/admin/permisos': ['usuarios', 'permisos', 'roles', 'accesos', 'clave', 'contrasena', 'cuentas', 'personas'],
 };

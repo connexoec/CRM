@@ -9,6 +9,7 @@ import { ensureMiEspacio } from './seedMiEspacio';
 import { ensureNotificaciones } from './seedNotificaciones';
 import { ensureMejorasRol } from './seedMejorasRol';
 import { ensurePlanes } from './seedPlanes';
+import { ensurePedidos } from './seedPedidos';
 import { WIKI_RRHH_INDICADORES, WIKI_RRHH_PIPELINE, WIKI_RRHH_RUC } from './seedWikiRrhh';
 import { WIKI_MKT_APROBACION, WIKI_MKT_METRICAS, WIKI_MKT_UTM } from './seedWikiMarketing';
 import { WIKI_VENTAS_LEADS, WIKI_VENTAS_PUENTE, WIKI_VENTAS_REPARTO } from './seedWikiVentas';
@@ -17,6 +18,8 @@ import type {
   CalendarEventAccess,
   CalPlan,
   CalPlanItem,
+  InformeEscrito,
+  PedidoProgramado,
   Campaign,
   Candidate,
   CandidateCheck,
@@ -100,6 +103,9 @@ export interface DemoDB {
   // Calendarios en preparación (0011; los agrega `ensurePlanes`; ver seedPlanes.ts). Sus eventos enviados viven en `events` con `plan_id`.
   planes: CalPlan[];
   planItems: CalPlanItem[];
+  // Pedidos de Dirección (0016; los agrega `ensurePedidos`; ver seedPedidos.ts). Las tareas viven en `miTareas`.
+  informes: InformeEscrito[];
+  pedidos: PedidoProgramado[];
 }
 
 /** Súbelo cuando cambie la forma o el contenido de la semilla: fuerza a re-sembrar la demo. */
@@ -613,5 +619,6 @@ export function buildSeed(): DemoDB {
   ensureNotificaciones(db);
   ensureMejorasRol(db);
   ensurePlanes(db);
+  ensurePedidos(db);
   return db;
 }

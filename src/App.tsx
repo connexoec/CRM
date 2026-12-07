@@ -18,6 +18,7 @@ const Permisos = lazy(() => import('@/pages/Permisos'));
 const MiJornada = lazy(() => import('@/pages/MiJornada'));
 const MiEspacio = lazy(() => import('@/pages/MiEspacio'));
 const Jornadas = lazy(() => import('@/pages/Jornadas'));
+const Informes = lazy(() => import('@/pages/Informes'));
 
 export default function App() {
   return (
@@ -78,6 +79,14 @@ export default function App() {
             element={
               <RequireAccess rule={{ noCeo: true }}>
                 <MiJornada />
+              </RequireAccess>
+            }
+          />
+          <Route
+            path="admin/informes"
+            element={
+              <RequireAccess rule={{ ceoOnly: true }}>
+                <Informes />
               </RequireAccess>
             }
           />

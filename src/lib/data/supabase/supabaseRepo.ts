@@ -3,6 +3,8 @@ import { supabase } from '@/lib/supabase';
 import { normalizeFlags } from '@/lib/permissions';
 import { validarCliente, validarLead } from '@/lib/crm';
 import { HubError, type ClaveEmitida, type Repo } from '@/lib/data/api';
+import { diaEc } from '@/lib/informes';
+import { filasDelPedido } from '@/lib/pedidos';
 import type {
   CalendarEvent,
   CalendarEventAccess,
@@ -39,6 +41,8 @@ import type {
   UserNote,
   UserTask,
   UserTaskComment,
+  InformeEscrito,
+  PedidoProgramado,
   UtmLink,
   Vendedor,
   Venta,
@@ -94,6 +98,11 @@ const RESTRICCIONES: [RegExp, string][] = [
   [/user_tasks_titulo_check/, 'El título es demasiado largo (máximo 200 caracteres).'],
   [/user_tasks_descripcion_check/, 'El detalle es demasiado largo (máximo 4000 caracteres).'],
   [/user_task_comments_contenido_check/, 'El comentario debe tener entre 1 y 2000 caracteres.'],
+  [/user_tasks_informe_check/, 'Un informe necesita fecha de entrega y el periodo que cubre.'],
+  [/user_task_informes_(hecho|pendiente|necesito)_check/, 'El texto es demasiado largo.'],
+  [/pedidos_titulo_check/, 'El título es demasiado largo (máximo 200 caracteres).'],
+  [/pedidos_descripcion_check/, 'El detalle es demasiado largo (máximo 4000 caracteres).'],
+  [/pedidos_destinatarios_check/, 'Elige entre 1 y 50 personas.'],
   [/user_notes_titulo_check/, 'El título de la nota es demasiado largo (máximo 200 caracteres).'],
   [/user_notes_contenido_check/, 'La nota es demasiado larga (máximo 20.000 caracteres).'],
   [/cal_planes_nombre_check/, 'El nombre del calendario debe tener entre 1 y 80 caracteres.'],
@@ -657,7 +666,8 @@ export const supabaseRepo: Repo = {
     if (error) fail(error);
   },
   async listMetrics() {
-    return must<MarketingMetric[]>(sb().from('marketing_metrics').select('*').order('fecha', { ascending: true }));
+    // Una fila por campaña y día: pasa de 1000 en pocos meses y, en orden ascendente, se perderían justo las recientes.
+    return fetchRango<MarketingMetric>('marketing_metrics', 'fecha', (q) => q);
   },
   async saveMetric(input) {
     const client = sb();
@@ -1247,6 +1257,90 @@ export const supabaseRepo: Repo = {
   async addMiTareaComentario(taskId, contenido) {
     const user_id = await uidOrThrow();
     return must<UserTaskComment>(sb().from('user_task_comments').insert({ task_id: taskId, user_id, contenido: contenido.trim() }).select().single());
+  },
+
+  // ── Pedidos de Dirección (migración 0016) ──────────────────────────────────
+  async pedidosDisponibles() {
+    // Sin `head`: una respuesta HEAD no trae cuerpo y no diría que la tabla falta.
+    const { error } = await sb().from('pedidos_programados').select('id').limit(1);
+    if (!error) return true;
+    if (esFaltaMigracion(error)) return false;
+    fail(error);
+  },
+  async enviarPedido(pedido) {
+    const yo = await uidOrThrow();
+    const r = pedido.repetir;
+    if (!r) {
+      const { error } = await sb().from('user_tasks').insert(filasDelPedido(pedido, yo, crypto.randomUUID()));
+      if (error) fail(error);
+      return;
+    }
+    const prog = await must<{ id: string }>(
+      sb()
+        .from('pedidos_programados')
+        .insert({
+          tipo: pedido.tipo,
+          titulo: pedido.titulo.trim(),
+          descripcion: pedido.descripcion?.trim() || null,
+          prioridad: pedido.prioridad,
+          destinatarios: pedido.destinatarios,
+          frecuencia: r.frecuencia,
+          cada_dias: r.frecuencia === 'CADA_N_DIAS' ? r.cada_dias : null,
+          plazo_dias: r.plazo_dias,
+          proximo: r.primer_envio,
+          creado_por: yo,
+        })
+        .select('id')
+        .single(),
+    );
+    // Si el primero es para hoy, sale ya. Si esta llamada fallara, lo recoge la tarea programada de la base.
+    if (r.primer_envio <= diaEc(Date.now())) {
+      const { error } = await sb().rpc('pedido_enviar_programado', { p_id: prog.id });
+      if (error) fail(error);
+    }
+  },
+  async eliminarPedido(loteId) {
+    const { error } = await sb().from('user_tasks').delete().eq('lote_id', loteId);
+    if (error) fail(error);
+  },
+  async listPedidosProgramados() {
+    const { data, error } = await sb().from('pedidos_programados').select('*').order('creado_en', { ascending: false });
+    if (error) {
+      if (esFaltaMigracion(error)) return [];
+      fail(error);
+    }
+    return (data ?? []) as PedidoProgramado[];
+  },
+  async cambiarPedidoProgramado(id, activo) {
+    await must(sb().from('pedidos_programados').update({ activo }).eq('id', id).select('id').single());
+  },
+  async eliminarPedidoProgramado(id) {
+    const { error } = await sb().from('pedidos_programados').delete().eq('id', id);
+    if (error) fail(error);
+  },
+  async listInformes() {
+    const { data, error } = await sb().from('user_task_informes').select('*').order('actualizado_en', { ascending: false });
+    if (error) {
+      if (esFaltaMigracion(error)) return [];
+      fail(error);
+    }
+    return (data ?? []) as InformeEscrito[];
+  },
+  async guardarInforme(taskId, contenido, enviar) {
+    return must<InformeEscrito>(
+      sb().rpc('informe_guardar', {
+        p_task: taskId,
+        p_hecho: contenido.hecho,
+        p_pendiente: contenido.pendiente,
+        p_necesito: contenido.necesito,
+        p_enlaces: contenido.enlaces,
+        p_enviar: enviar,
+      }),
+    );
+  },
+  async revisarInforme(taskId, aprobar, nota) {
+    const { error } = await sb().rpc('informe_revisar', { p_task: taskId, p_aprobar: aprobar, p_nota: nota });
+    if (error) fail(error);
   },
   async listMisNotas() {
     const { data, error } = await sb().from('user_notes').select('*').order('actualizado_en', { ascending: false });

@@ -58,6 +58,9 @@ import { ensureMiEspacio } from './seedMiEspacio';
 import { ensureNotificaciones } from './seedNotificaciones';
 import { ensureMejorasRol } from './seedMejorasRol';
 import { ensurePlanes } from './seedPlanes';
+import { ensurePedidos } from './seedPedidos';
+import { diaEc } from '@/lib/informes';
+import { cambiarActivo, enviarProgramado, filasDelPedido, guardarContenido, puedeVerInforme, revisarContenido, validarPedido } from '@/lib/pedidos';
 import { aplicarCambioTarea, COMENTARIO_MAX, crearTarea, marcarVista, NOTA_MAX, NOTA_TITULO_MAX, puedeComentar, puedeEliminarTarea, puedeVerTarea } from '@/lib/miEspacio';
 import {
   aplicarAvisos,
@@ -106,6 +109,7 @@ import type {
   Task,
   TaskArea,
   UtmLink,
+  UserTask,
   WorkSession,
 } from '@/types/domain';
 
@@ -130,7 +134,7 @@ function load(): DemoDB {
       if (parsed.version === DEMO_VERSION) {
         cache = parsed;
         // Una base guardada antes de existir Sistemas recibe esa área sin reiniciar el resto de la demo.
-        const nuevo = [ensureSistemas(cache), ensureJornadas(cache), ensureMiEspacio(cache), ensureNotificaciones(cache), ensureMejorasRol(cache), ensurePlanes(cache)];
+        const nuevo = [ensureSistemas(cache), ensureJornadas(cache), ensureMiEspacio(cache), ensureNotificaciones(cache), ensureMejorasRol(cache), ensurePlanes(cache), ensurePedidos(cache)];
         if (nuevo.some(Boolean)) persist();
         return cache;
       }
@@ -180,6 +184,8 @@ if (typeof window !== 'undefined') {
 
 const uid = () => crypto.randomUUID();
 const nowIso = () => new Date().toISOString();
+/** Cuándo se terminó una tarea de tablero. Las guardadas antes de existir el campo usan su último cambio (como el relleno de la 0015). */
+const cierreDe = (t: Task): string | null => (t.completada_en !== undefined ? t.completada_en : t.estado === 'APROBADO' ? t.actualizado_en : null);
 /** Texto opcional: vacío = nulo (como la normalización de los triggers de Postgres). */
 const limpio = (v: string | null | undefined) => (v?.trim() ? v.trim() : null);
 
@@ -256,6 +262,50 @@ function enviarPlanDemo(db: DemoDB, plan: CalPlan, actor: string): EnvioPlan {
  * El «cron» de la demo (en Postgres: `plan_enviar_vencidos`, cada 5 minutos): envía los calendarios programados cuya hora ya llegó.
  * Si uno falla, vuelve a «en espera» con el motivo y los demás siguen. Se llama al leer calendarios, eventos y avisos.
  */
+/** Borra una tarea de «Mi espacio» con lo que cuelga de ella (ON DELETE CASCADE y trigger de limpieza de avisos). */
+function borrarMiTarea(db: DemoDB, id: string) {
+  db.miTareas = db.miTareas.filter((x) => x.id !== id);
+  db.miTareasComentarios = db.miTareasComentarios.filter((c) => c.task_id !== id);
+  db.informes = db.informes.filter((i) => i.task_id !== id);
+  db.notificaciones = avisosSinEntidad(db.notificaciones, id);
+}
+
+/** Las tareas de un pedido, con su aviso a cada persona. */
+function crearDelPedido(db: DemoDB, filas: ReturnType<typeof filasDelPedido>) {
+  for (const f of filas) {
+    const iso = nowIso();
+    const t = { ...f, id: uid(), visto_en: null, completada_en: null, creado_en: iso, actualizado_en: iso };
+    db.miTareas.unshift(t);
+    notificar(db, avisosDeMiTarea(null, t, f.creado_por).crear);
+  }
+}
+
+/** Cambia el estado desde una función del servidor (enviar o revisar un informe), como hacen `informe_guardar` e `informe_revisar`. */
+function moverEstado(db: DemoDB, t: UserTask, estado: UserTask['estado'], actor: string) {
+  if (t.estado === estado) return;
+  const previa = { ...t };
+  t.estado = estado;
+  t.completada_en = estado === 'HECHA' ? nowIso() : null;
+  t.visto_en ??= actor === t.asignado_a ? nowIso() : null;
+  t.actualizado_en = nowIso();
+  notificar(db, avisosDeMiTarea(previa, t, actor).crear);
+}
+
+/** El «cron» de la demo para los pedidos que se repiten: corre al leer tareas o pedidos. */
+function procesarPedidos(db: DemoDB) {
+  const hoy = diaEc(Date.now());
+  let cambio = false;
+  for (let i = 0; i < db.pedidos.length; i++) {
+    const prog = db.pedidos[i];
+    if (!prog.activo || prog.proximo > hoy) continue;
+    const r = enviarProgramado(prog, db.profiles, hoy, uid());
+    db.pedidos[i] = r.programado;
+    crearDelPedido(db, r.filas);
+    cambio = true;
+  }
+  if (cambio) persist();
+}
+
 function procesarPlanesVencidos(db: DemoDB) {
   const listos = vencidos(db.planes ?? [], new Date());
   if (listos.length === 0) return;
@@ -510,7 +560,7 @@ export const demoRepo: Repo = {
   async listTasks(area) {
     const p = me();
     const db = load();
-    return db.tasks.filter((t) => (!area || t.area === area) && veTarea(p, db, t)).map((t) => ({ ...t }));
+    return db.tasks.filter((t) => (!area || t.area === area) && veTarea(p, db, t)).map((t) => ({ ...t, completada_en: cierreDe(t) }));
   },
   async createTask(input) {
     const p = guard(moduloDeArea(input.area), 'crear');
@@ -529,6 +579,7 @@ export const demoRepo: Repo = {
       metadata_json: input.metadata_json ?? {},
       creado_en: nowIso(),
       actualizado_en: nowIso(),
+      completada_en: input.estado === 'APROBADO' ? nowIso() : null,
       fecha_de_direccion: isCeo(p) && !!(input.fecha_inicio || input.fecha_limite),
     };
     const db = load();
@@ -546,6 +597,8 @@ export const demoRepo: Repo = {
     if (mueveFechas && !puedeCambiarFechas(p, t, db.profiles)) throw new HubError(MENSAJE_FECHA_DE_DIRECCION);
     const previa = { ...t };
     Object.assign(t, patch, { actualizado_en: nowIso() });
+    // Espejo de `trg_tasks_completada` (0015): se fija al pasar a APROBADO, se borra al salir y si no, no se toca.
+    t.completada_en = t.estado === previa.estado ? cierreDe(previa) : t.estado === 'APROBADO' ? t.actualizado_en : null;
     if (mueveFechas && isCeo(p)) t.fecha_de_direccion = !!(t.fecha_inicio || t.fecha_limite);
     syncPostWithTask(db, t);
     notificar(db, [...avisosDeTarea(previa, t, p.id, db.profiles, db.permissions), ...avisosDeFechaTarea(previa, t, p.id, db.profiles, db.permissions)]);
@@ -2096,9 +2149,9 @@ export const demoRepo: Repo = {
   },
   async listMisTareas() {
     const p = me();
-    return load()
-      .miTareas.filter((t) => puedeVerTarea(t, p))
-      .map((t) => ({ ...t }));
+    const db = load();
+    procesarPedidos(db);
+    return db.miTareas.filter((t) => puedeVerTarea(t, p)).map((t) => ({ ...t }));
   },
   async createMiTarea(input) {
     const p = me();
@@ -2130,9 +2183,7 @@ export const demoRepo: Repo = {
     const t = db.miTareas.find((x) => x.id === id);
     if (!t || !puedeVerTarea(t, p)) return;
     if (!puedeEliminarTarea(t, p)) throw new HubError('No tienes permiso para eliminar esta tarea.');
-    db.miTareas = db.miTareas.filter((x) => x.id !== id);
-    db.miTareasComentarios = db.miTareasComentarios.filter((c) => c.task_id !== id); // ON DELETE CASCADE
-    db.notificaciones = avisosSinEntidad(db.notificaciones, id); // trigger de limpieza
+    borrarMiTarea(db, id);
     persist();
   },
   async verMiTarea(id) {
@@ -2162,6 +2213,115 @@ export const demoRepo: Repo = {
     notificar(db, avisosDeComentarioMiTarea(t, p.id, texto));
     persist();
     return { ...c };
+  },
+
+  // ── Pedidos de Dirección ──────────────────────────────────────────────────
+  // Mismas reglas que la migración 0016, a través de lib/pedidos.ts.
+  async pedidosDisponibles() {
+    me();
+    return true;
+  },
+  async enviarPedido(pedido) {
+    const p = me();
+    if (!isCeo(p)) throw new HubError('Solo Dirección General pide informes y envía pedidos.');
+    const db = load();
+    const hoy = diaEc(Date.now());
+    const error = validarPedido(pedido, hoy);
+    if (error) throw new HubError(error);
+    const r = pedido.repetir;
+    if (!r) {
+      if (pedido.destinatarios.some((id) => !db.profiles.some((x) => x.id === id && x.activo))) throw new HubError('Esa persona no tiene la cuenta activa.');
+      crearDelPedido(db, filasDelPedido(pedido, p.id, uid()));
+    } else {
+      db.pedidos.unshift({
+        id: uid(),
+        tipo: pedido.tipo,
+        titulo: pedido.titulo.trim(),
+        descripcion: pedido.descripcion?.trim() || null,
+        prioridad: pedido.prioridad,
+        destinatarios: [...pedido.destinatarios],
+        frecuencia: r.frecuencia,
+        cada_dias: r.frecuencia === 'CADA_N_DIAS' ? r.cada_dias : null,
+        plazo_dias: r.plazo_dias,
+        inicio: r.primer_envio,
+        proximo: r.primer_envio,
+        activo: true,
+        ultimo_envio: null,
+        error_envio: null,
+        creado_por: p.id,
+        creado_en: nowIso(),
+        actualizado_en: nowIso(),
+      });
+      procesarPedidos(db);
+    }
+    persist();
+  },
+  async eliminarPedido(loteId) {
+    const p = me();
+    const db = load();
+    for (const t of db.miTareas.filter((x) => x.lote_id === loteId)) {
+      if (puedeVerTarea(t, p) && puedeEliminarTarea(t, p)) borrarMiTarea(db, t.id);
+    }
+    persist();
+  },
+  async listPedidosProgramados() {
+    const p = me();
+    const db = load();
+    procesarPedidos(db);
+    return isCeo(p) ? db.pedidos.map((x) => ({ ...x })) : []; // RLS: solo Dirección General
+  },
+  async cambiarPedidoProgramado(id, activo) {
+    const p = me();
+    const db = load();
+    const i = db.pedidos.findIndex((x) => x.id === id);
+    if (!isCeo(p) || i < 0) throw new HubError('No tienes permiso para hacer esto, o el elemento ya no existe.');
+    db.pedidos[i] = { ...cambiarActivo(db.pedidos[i], activo, diaEc(Date.now())), actualizado_en: nowIso() };
+    persist();
+  },
+  async eliminarPedidoProgramado(id) {
+    const p = me();
+    if (!isCeo(p)) throw new HubError('No tienes permiso para hacer esto.');
+    const db = load();
+    db.pedidos = db.pedidos.filter((x) => x.id !== id);
+    persist();
+  },
+  async listInformes() {
+    const p = me();
+    const db = load();
+    return db.informes
+      .filter((i) => {
+        const t = db.miTareas.find((x) => x.id === i.task_id);
+        return !!t && puedeVerInforme(t, i, p);
+      })
+      .map((i) => ({ ...i, enlaces: [...i.enlaces] }));
+  },
+  async guardarInforme(taskId, contenido, enviar) {
+    const p = me();
+    const db = load();
+    const t = db.miTareas.find((x) => x.id === taskId);
+    if (!t) throw new HubError('Ese informe no está pedido a tu nombre.');
+    const i = db.informes.findIndex((x) => x.task_id === taskId);
+    const r = guardarContenido(t, db.informes[i] ?? null, contenido, enviar, p, new Date());
+    if ('error' in r) throw new HubError(r.error);
+    if (i < 0) db.informes.push(r.informe);
+    else db.informes[i] = r.informe;
+    moverEstado(db, t, r.estado, p.id);
+    persist();
+    return { ...r.informe };
+  },
+  async revisarInforme(taskId, aprobar, nota) {
+    const p = me();
+    const db = load();
+    const t = db.miTareas.find((x) => x.id === taskId);
+    if (!t) throw new HubError('Ese informe ya no existe.');
+    const i = db.informes.findIndex((x) => x.task_id === taskId);
+    const r = revisarContenido(t, db.informes[i] ?? null, aprobar, nota, p, new Date());
+    if ('error' in r) throw new HubError(r.error);
+    db.informes[i] = r.informe;
+    moverEstado(db, t, r.estado, p.id);
+    db.miTareasComentarios.push({ id: uid(), task_id: taskId, user_id: p.id, contenido: r.comentario, creado_en: nowIso() });
+    notificar(db, avisosDeComentarioMiTarea(t, p.id, r.comentario));
+    persist();
   },
   async listMisNotas() {
     const p = me();

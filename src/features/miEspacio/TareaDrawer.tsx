@@ -7,13 +7,18 @@ import { useAuth } from '@/hooks/useAuth';
 import { useLeerAvisosDe } from '@/hooks/useNotificaciones';
 import { useProfiles } from '@/hooks/useHub';
 import { useAddMiTareaComentario, useDeleteMiTarea, useMiTareaComentarios, useUpdateMiTarea, useVerMiTarea } from '@/hooks/useMiEspacio';
+import { useInformesEscritos, usePedidosDisponibles } from '@/hooks/usePedidos';
 import { relativeTime } from '@/lib/format';
 import { PRIORIDAD_LABEL, ROL_CORTO } from '@/lib/labels';
+import { esInforme, estadoDePedido } from '@/lib/pedidos';
+import { diaEc } from '@/lib/informes';
+import { EstadoPedidoBadge } from '@/features/informes/pedidoParts';
 import { DETALLE_MAX, TITULO_MAX, esAsignada, estaAbierta, fechaComoIso, puedeCambiarEstado, puedeComentar, puedeEditarTarea, puedeEliminarTarea, validarTarea } from '@/lib/miEspacio';
 import { isCeo } from '@/lib/permissions';
 import { notify } from '@/store/uiStore';
 import { PRIORIDADES } from '@/types/domain';
 import type { Prioridad, UserTask, UserTaskPatch } from '@/types/domain';
+import { InformeEnTarea } from './InformeEnTarea';
 import { SelectorEstado, nombreDe, primerNombre } from './parts';
 
 interface TareaDrawerProps {
@@ -42,6 +47,9 @@ function Contenido({ t, onClose }: { t: UserTask; onClose: () => void }) {
   const comentable = puedeComentar(t, profile);
   const asignada = esAsignada(t);
   const soyReceptor = !!profile && t.asignado_a === profile.id;
+  const informe = esInforme(t);
+  const informesOk = usePedidosDisponibles(informe);
+  const informes = useInformesEscritos(informe && informesOk.data === true);
 
   const comentariosQ = useMiTareaComentarios(t.id, comentable);
   const agregar = useAddMiTareaComentario(t.id);
@@ -72,7 +80,7 @@ function Contenido({ t, onClose }: { t: UserTask; onClose: () => void }) {
   const hayCambios = editor && Object.keys(patch).length > 0;
 
   async function guardar() {
-    const e = validarTarea({ titulo, descripcion: detalle, fecha_limite: fecha || null });
+    const e = validarTarea({ titulo, descripcion: detalle, fecha_limite: fecha || null }) ?? (informe && !fecha ? 'Un informe pedido necesita fecha.' : null);
     setError(e);
     if (e) return;
     try {
@@ -94,7 +102,7 @@ function Contenido({ t, onClose }: { t: UserTask; onClose: () => void }) {
 
   const quienAsigno = nombreDe(perfiles, t.creado_por);
   const quienRecibe = nombreDe(perfiles, t.asignado_a);
-  const puedeReasignar = !!profile && isCeo(profile) && asignada;
+  const puedeReasignar = !!profile && isCeo(profile) && asignada && !informe;
   const opcionesPersona = perfiles.filter((p) => (p.activo && p.id !== profile?.id) || p.id === t.asignado_a);
 
   return (
@@ -102,7 +110,7 @@ function Contenido({ t, onClose }: { t: UserTask; onClose: () => void }) {
       <Drawer
         open
         onClose={onClose}
-        eyebrow={asignada ? 'Tarea asignada' : 'Tarea personal'}
+        eyebrow={informe ? 'Informe pedido' : asignada ? 'Tarea asignada' : 'Tarea personal'}
         title={t.titulo}
         footer={
           <>
@@ -131,8 +139,14 @@ function Contenido({ t, onClose }: { t: UserTask; onClose: () => void }) {
         <div className="space-y-6">
           <section className="space-y-3">
             <p className="eyebrow">Estado</p>
-            <SelectorEstado valor={t.estado} deshabilitado={!cambiaEstado || update.isPending} onCambiar={(estado) => update.mutate({ id: t.id, patch: { estado } })} />
-            {!estaAbierta(t) && t.completada_en && <p className="text-xs text-ink-muted">Completada {relativeTime(t.completada_en)}.</p>}
+            {informe ? (
+              <p>
+                <EstadoPedidoBadge estado={estadoDePedido(t, informes.data?.find((i) => i.task_id === t.id), diaEc(Date.now()))} />
+              </p>
+            ) : (
+              <SelectorEstado valor={t.estado} deshabilitado={!cambiaEstado || update.isPending} onCambiar={(estado) => update.mutate({ id: t.id, patch: { estado } })} />
+            )}
+            {!informe && !estaAbierta(t) && t.completada_en && <p className="text-xs text-ink-muted">Completada {relativeTime(t.completada_en)}.</p>}
           </section>
 
           <section className="rounded-md border border-line bg-surface-base/50 px-3 py-2.5 text-[12.5px] text-ink-secondary">
@@ -194,9 +208,15 @@ function Contenido({ t, onClose }: { t: UserTask; onClose: () => void }) {
                 </Field>
                 <Field label="Fecha límite">{t.fecha_limite ? <DeadlineChip iso={fechaComoIso(t.fecha_limite)} done={!estaAbierta(t)} /> : <span className="text-ink-muted">Sin fecha</span>}</Field>
               </div>
-              {asignada && soyReceptor && <p className="text-xs text-ink-muted">Dirección General define el título, el detalle y la fecha. Tú cambias el estado y dejas tus comentarios.</p>}
+              {asignada && soyReceptor && (
+                <p className="text-xs text-ink-muted">
+                  Dirección General define el título, el detalle y la fecha. {informe ? 'Tú escribes el informe y lo envías.' : 'Tú cambias el estado y dejas tus comentarios.'}
+                </p>
+              )}
             </section>
           )}
+
+          {informe && <InformeEnTarea tarea={t} soyReceptor={soyReceptor} esCeo={isCeo(profile)} />}
 
           {comentable && (
             <HiloComentarios
@@ -215,7 +235,7 @@ function Contenido({ t, onClose }: { t: UserTask; onClose: () => void }) {
       <ConfirmModal
         open={confirmar}
         title="Eliminar tarea"
-        message={asignada ? `Se eliminará «${t.titulo}» para ${quienRecibe}, con sus comentarios. No se puede deshacer.` : `Se eliminará «${t.titulo}». No se puede deshacer.`}
+        message={asignada ? `Se eliminará «${t.titulo}» para ${quienRecibe}, con sus comentarios${informe ? ' y lo que haya escrito' : ''}. No se puede deshacer.` : `Se eliminará «${t.titulo}». No se puede deshacer.`}
         loading={borrar.isPending}
         onClose={() => setConfirmar(false)}
         onConfirm={async () => {

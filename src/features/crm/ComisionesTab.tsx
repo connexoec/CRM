@@ -17,7 +17,7 @@ interface Props {
   ventas: Venta[];
   pagos: Pago[];
   config: CrmConfig | undefined;
-  /** Solo el CEO pide crear pagos en Sellers. */
+  /** Solo el CEO pide crear pagos en Sellers y descarga datos. */
   esCeo: boolean;
   onAbrirVendedor: (id: string) => void;
   onIrAPuente: () => void;
@@ -89,9 +89,11 @@ export function ComisionesTab({ vendedores, ventas, pagos, config, esCeo, onAbri
             Mes pasado
           </Button>
         )}
-        <Button size="sm" variant="secondary" className="sm:ml-auto" onClick={exportar} disabled={filas.length === 0}>
-          <Download className="h-3.5 w-3.5" /> Descargar
-        </Button>
+        {esCeo && (
+          <Button size="sm" variant="secondary" className="sm:ml-auto" onClick={exportar} disabled={filas.length === 0}>
+            <Download className="h-3.5 w-3.5" /> Descargar
+          </Button>
+        )}
       </div>
 
       {enCurso && <div className="mb-5"><Aviso tono="info">{etiquetaPeriodo(periodo)} sigue en curso: las cifras crecen con cada venta y todavía no se liquida.</Aviso></div>}

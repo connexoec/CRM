@@ -92,6 +92,8 @@ export type ResultadoTarea = { valor: UserTask } | { error: string };
 const CUENTA_INACTIVA = 'Esa persona no tiene la cuenta activa.';
 const SOLO_DIRECCION = 'Solo Dirección General asigna tareas a otras personas.';
 const SOLO_ESTADO = 'Esta tarea te la asignaron: solo puedes cambiar su estado y comentarla.';
+const INFORME_SIN_REASIGNAR = 'Un informe no se reasigna: elimínalo y pídelo a otra persona.';
+const INFORME_SE_ENVIA = 'El informe se marca como hecho al enviarlo y se reabre cuando Dirección lo devuelve.';
 
 /** Lo que hace `trg_user_tasks_guard` + las políticas al INSERT. */
 export function crearTarea(input: NewUserTask, actor: Profile, perfiles: Profile[], id: string, ahora: Date): ResultadoTarea {
@@ -147,6 +149,13 @@ export function aplicarCambioTarea(actual: UserTask, patch: UserTaskPatch, actor
 
   const error = validarTarea(valor);
   if (error) return { error };
+
+  // Los informes (0016): se marcan como hechos al enviarlos (`lib/pedidos.ts`) y no cambian de manos.
+  if (actual.tipo === 'INFORME') {
+    if (valor.asignado_a !== actual.asignado_a) return { error: INFORME_SIN_REASIGNAR };
+    if (valor.estado !== actual.estado && (actual.estado === 'HECHA' || valor.estado === 'HECHA')) return { error: INFORME_SE_ENVIA };
+    if (!valor.fecha_limite) return { error: 'Un informe necesita su fecha de entrega.' };
+  }
 
   if (valor.asignado_a !== actual.asignado_a) {
     if (valor.asignado_a !== actor.id && !isCeo(actor)) return { error: SOLO_DIRECCION };
