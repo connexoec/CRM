@@ -579,6 +579,8 @@ export const supabaseRepo: Repo = {
           descripcion: input.descripcion?.trim() || null,
           fecha_inicio: input.fecha_inicio,
           fecha_fin: input.fecha_fin,
+          // Sin opciones no se manda la columna: así una actividad simple se guarda aunque falte la 0012.
+          ...(input.detalles && Object.keys(input.detalles).length ? { detalles: input.detalles } : {}),
         })
         .select()
         .single(),

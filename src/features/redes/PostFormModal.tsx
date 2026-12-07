@@ -5,12 +5,10 @@ import { Button, ConfirmModal, Input, Modal, Select, Textarea } from '@/componen
 import { useAuth } from '@/hooks/useAuth';
 import { useCreatePost, useDeletePost, useProfiles, useUpdatePost } from '@/hooks/useHub';
 import { addDays, toDateTimeInput } from '@/lib/format';
-import { ESTADO_POST_LABEL, FORMATOS_PIEZA, RED_LABEL, ROL_CORTO } from '@/lib/labels';
+import { ESTADO_POST_LABEL, FORMATOS_PIEZA, PILARES, RED_LABEL, ROL_CORTO } from '@/lib/labels';
 import { notify } from '@/store/uiStore';
 import { ESTADOS_POST, REDES_SOCIALES } from '@/types/domain';
 import type { NewPost, PostEstado, RedSocial, SocialPost } from '@/types/domain';
-
-export const PILARES = ['Producto', 'Educación', 'Prueba social', 'Comunidad', 'Causa'];
 
 interface FormValues {
   red_social: RedSocial;

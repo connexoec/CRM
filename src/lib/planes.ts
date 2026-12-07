@@ -35,6 +35,8 @@ export const ACTIVIDAD_DESCRIPCION_MAX = 2000;
 export const ACTIVIDAD_DURACION_MAX_MS = 31 * 86_400_000;
 export const ACTIVIDADES_POR_PLAN_MAX = 300;
 export const PROGRAMAR_MAX_DIAS = 400;
+/** Tope de las opciones del área en bytes de JSON. La base (0012) admite algo más porque jsonb se escribe con espacios. */
+export const DETALLES_MAX_BYTES = 12_000;
 
 const DIA = 86_400_000;
 
@@ -106,7 +108,11 @@ export function validarPlan(i: { nombre?: string; descripcion?: string | null; a
   return null;
 }
 
-export function validarActividad(i: { titulo?: string; descripcion?: string | null; fecha_inicio?: string; fecha_fin?: string }): string | null {
+export function validarActividad(i: { titulo?: string; descripcion?: string | null; fecha_inicio?: string; fecha_fin?: string; detalles?: unknown }): string | null {
+  if (i.detalles !== undefined) {
+    if (!i.detalles || typeof i.detalles !== 'object' || Array.isArray(i.detalles)) return 'Las opciones de la actividad no son válidas.';
+    if (new TextEncoder().encode(JSON.stringify(i.detalles)).length > DETALLES_MAX_BYTES) return 'Las opciones de la actividad son demasiado largas: quita algún enlace o acorta textos.';
+  }
   const t = (i.titulo ?? '').trim();
   if (!t) return 'Escribe qué actividad es.';
   if (t.length > ACTIVIDAD_TITULO_MAX) return `El título admite hasta ${ACTIVIDAD_TITULO_MAX} caracteres.`;
@@ -178,6 +184,7 @@ export function crearActividad(input: NewCalPlanItem, id: string, ahora: string)
     fecha_inicio: input.fecha_inicio,
     fecha_fin: input.fecha_fin,
     creado_en: ahora,
+    detalles: input.detalles ?? {},
   };
 }
 
@@ -188,6 +195,7 @@ export function aplicarCambioActividad(previa: CalPlanItem, patch: CalPlanItemPa
     descripcion: patch.descripcion !== undefined ? limpio(patch.descripcion) : previa.descripcion,
     fecha_inicio: patch.fecha_inicio ?? previa.fecha_inicio,
     fecha_fin: patch.fecha_fin ?? previa.fecha_fin,
+    detalles: patch.detalles ?? previa.detalles ?? {},
   };
   const err = validarActividad(siguiente);
   return err ? { ok: false, error: err } : { ok: true, valor: siguiente };
@@ -271,6 +279,7 @@ export function eventosDelPlan(
       visibilidad: 'AREA',
       creado_en: ahoraIso,
       plan_id: plan.id,
+      detalles: a.detalles ?? {},
     });
     acceso.push({ id: id(), event_id: evId, user_id: null, rol_permitido: plan.area, nivel_acceso: 'LECTURA' });
   }

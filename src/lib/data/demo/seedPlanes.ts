@@ -1,3 +1,4 @@
+import { detallesIniciales, sanearDetalles } from '@/lib/camposActividad';
 import { aplicarAvisos, avisosDePlan } from '@/lib/notificaciones';
 import { crearActividad, crearPlan, eventosDelPlan, marcarEnviado, periodoDe } from '@/lib/planes';
 import type {
@@ -6,6 +7,7 @@ import type {
   CalendarEventAccess,
   CalPlan,
   CalPlanItem,
+  DetallesActividad,
   ModulePermission,
   Notificacion,
   Profile,
@@ -73,6 +75,20 @@ const SISTEMAS_DICIEMBRE: Fila[] = [
   [30, 9, 0, 2, 'Respaldo completo y prueba de restauración'],
 ];
 
+/** Opciones de ejemplo de algunas actividades (el resto lleva las de arranque de su área). */
+const EJEMPLOS: Record<string, DetallesActividad> = {
+  'Banners de Navidad para redes': {
+    prioridad: 'ALTA',
+    formato: '1080×1350',
+    etiquetas: ['navidad', 'redes'],
+    enlaces: [{ titulo: 'Tablero en Figma', url: 'https://www.figma.com/' }],
+  },
+  'Reel: un día de vendedor Connexo': { formato: 'Reel / Video', pilar: 'Comunidad' },
+  'Lanzar pauta de fin de año en Meta Ads': { canal: 'META_ADS', objetivo: 'VENDEDORES', presupuesto: 1500, utm_campaign: 'fin-de-ano-vendedores' },
+  'Ventana de mantenimiento: base de datos': { categoria: 'INFRAESTRUCTURA', prioridad: 'ALTA' },
+  'Rotación de claves de los servicios': { categoria: 'SEGURIDAD', etiquetas: ['claves'] },
+};
+
 /**
  * Añade a una base de la demo ya guardada los calendarios en preparación (sin subir `DEMO_VERSION`): varios del mes en curso, dos
  * de Diseño para ver las capas superpuestas, uno programado, y uno de Sistemas ya enviado (con sus eventos y su aviso en la campana).
@@ -100,7 +116,12 @@ export function ensurePlanes(db: BaseConPlanes): boolean {
       const d = Math.min(dia, diasDelMes);
       const inicio = new Date(hoy.getFullYear(), hoy.getMonth(), d, h, m, 0, 0);
       const fin = new Date(inicio.getTime() + dur * HORA);
-      db.planItems!.push(crearActividad({ plan_id: plan.id, titulo, descripcion: detalle ?? null, fecha_inicio: inicio.toISOString(), fecha_fin: fin.toISOString() }, id(), plan.creado_en));
+      const detalles = sanearDetalles(area, {
+        ...detallesIniciales(area),
+        responsable_id: db.profiles.find((p) => p.activo && p.rol_principal === area)?.id,
+        ...EJEMPLOS[titulo],
+      });
+      db.planItems!.push(crearActividad({ plan_id: plan.id, titulo, descripcion: detalle ?? null, fecha_inicio: inicio.toISOString(), fecha_fin: fin.toISOString(), detalles }, id(), plan.creado_en));
     }
     return plan;
   }

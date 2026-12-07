@@ -1,11 +1,30 @@
 import { useEffect, useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import { Button, ConfirmModal, Input, Modal, Textarea } from '@/components/ui';
+import { useProfiles, useSysApps } from '@/hooks/useHub';
 import { useActualizarActividad, useBorrarActividad, useCrearActividad } from '@/hooks/usePlanes';
+import {
+  borradorDe,
+  detallesDeBorrador,
+  detallesIniciales,
+  FORMULARIO_POR_AREA,
+  sanearDetalles,
+  validarDetalles,
+  type BorradorDetalles,
+} from '@/lib/camposActividad';
 import { fmtMonthYear, toDateTimeInput } from '@/lib/format';
-import { ACTIVIDAD_DESCRIPCION_MAX, ACTIVIDAD_TITULO_MAX, dentroDelMes, inicioDelPeriodo, puedeEditarPlan, validarActividad } from '@/lib/planes';
+import {
+  ACTIVIDAD_DESCRIPCION_MAX,
+  ACTIVIDAD_TITULO_MAX,
+  AREA_PLAN_LABEL,
+  dentroDelMes,
+  inicioDelPeriodo,
+  puedeEditarPlan,
+  validarActividad,
+} from '@/lib/planes';
 import { notify } from '@/store/uiStore';
 import type { CalPlan, CalPlanItem } from '@/types/domain';
+import { CamposDeArea } from './CamposDeArea';
 
 interface Props {
   open: boolean;
@@ -17,11 +36,18 @@ interface Props {
   dia?: Date;
 }
 
-/** Una actividad del calendario: título, detalle, inicio y fin. Solo se edita mientras el calendario está en espera. */
+/**
+ * Una actividad del calendario: título, texto, inicio, fin y, en las áreas que las tienen, sus opciones (`lib/camposActividad.ts`).
+ * Solo se edita mientras el calendario está en espera.
+ */
 export function ActividadModal({ open, onClose, plan, actividad, dia }: Props) {
   const crear = useCrearActividad();
   const actualizar = useActualizarActividad();
   const borrar = useBorrarActividad();
+  const { data: profiles = [] } = useProfiles();
+  const { data: apps = [] } = useSysApps(open && plan.area === 'SISTEMAS');
+  const formulario = FORMULARIO_POR_AREA[plan.area];
+  const [opciones, setOpciones] = useState<BorradorDetalles>(() => borradorDe(plan.area, detallesIniciales(plan.area)));
   const [titulo, setTitulo] = useState('');
   const [detalle, setDetalle] = useState('');
   const [inicio, setInicio] = useState('');
@@ -36,6 +62,7 @@ export function ActividadModal({ open, onClose, plan, actividad, dia }: Props) {
   useEffect(() => {
     if (!open) return;
     setError(undefined);
+    setOpciones(borradorDe(plan.area, { ...detallesIniciales(plan.area), ...sanearDetalles(plan.area, actividad?.detalles) }));
     if (actividad) {
       setTitulo(actividad.titulo);
       setDetalle(actividad.descripcion ?? '');
@@ -66,13 +93,16 @@ export function ActividadModal({ open, onClose, plan, actividad, dia }: Props) {
   }
 
   async function guardar() {
+    const tecleado = detallesDeBorrador(plan.area, opciones);
+    const errorOpciones = validarDetalles(plan.area, tecleado);
     const entrada = {
       titulo,
       descripcion: detalle.trim() || null,
       fecha_inicio: inicio ? new Date(inicio).toISOString() : '',
       fecha_fin: fin ? new Date(fin).toISOString() : '',
+      detalles: sanearDetalles(plan.area, tecleado),
     };
-    const err = validarActividad(entrada);
+    const err = validarActividad(entrada) ?? errorOpciones;
     if (err) return setError(err);
     // La base no limita las fechas; la pantalla sí: el calendario es de UN mes.
     if (!dentroDelMes(plan.periodo, entrada.fecha_inicio)) {
@@ -100,12 +130,26 @@ export function ActividadModal({ open, onClose, plan, actividad, dia }: Props) {
     }
   }
 
+  const campoDetalle = (
+    <Textarea
+      id="act-detalle"
+      label={`${formulario?.detalleEtiqueta ?? 'Detalle'} (opcional)`}
+      value={detalle}
+      onChange={(e) => setDetalle(e.target.value)}
+      maxLength={ACTIVIDAD_DESCRIPCION_MAX}
+      rows={4}
+      placeholder={formulario?.detallePlaceholder ?? 'Qué hay que hacer, con qué formato, a quién se entrega…'}
+      {...dis}
+    />
+  );
+
   return (
     <>
       <Modal
         open={open}
         onClose={onClose}
-        title={soloLectura ? 'Actividad' : editando ? 'Editar actividad' : 'Nueva actividad'}
+        title={`${soloLectura ? 'Actividad' : editando ? 'Editar actividad' : 'Nueva actividad'}${formulario ? ` · ${AREA_PLAN_LABEL[plan.area]}` : ''}`}
+        size={formulario ? 'lg' : undefined}
         footer={
           <>
             {editando && !soloLectura && (
@@ -146,9 +190,10 @@ export function ActividadModal({ open, onClose, plan, actividad, dia }: Props) {
             }}
             maxLength={ACTIVIDAD_TITULO_MAX}
             autoFocus={!soloLectura}
-            placeholder="Ej.: Entrega de banners de Navidad"
+            placeholder={formulario?.tituloPlaceholder ?? 'Ej.: Entrega de banners de Navidad'}
             {...dis}
           />
+          {formulario && campoDetalle}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Input id="act-ini" type="datetime-local" label="Empieza" value={inicio} onChange={(e) => cambiarInicio(e.target.value)} {...dis} />
             <Input
@@ -163,16 +208,24 @@ export function ActividadModal({ open, onClose, plan, actividad, dia }: Props) {
               {...dis}
             />
           </div>
-          <Textarea
-            id="act-detalle"
-            label="Detalle (opcional)"
-            value={detalle}
-            onChange={(e) => setDetalle(e.target.value)}
-            maxLength={ACTIVIDAD_DESCRIPCION_MAX}
-            rows={4}
-            placeholder="Qué hay que hacer, con qué formato, a quién se entrega…"
-            {...dis}
-          />
+          {formulario ? (
+            <CamposDeArea
+              area={plan.area}
+              borrador={opciones}
+              onChange={(s) => {
+                setOpciones(s);
+                setError(undefined);
+              }}
+              profiles={profiles}
+              apps={apps}
+              readOnly={soloLectura}
+            />
+          ) : (
+            campoDetalle
+          )}
+          {formulario?.aviso && (
+            <p className="rounded-md border border-line bg-surface-base/50 px-3 py-2 text-xs leading-snug text-ink-muted">{formulario.aviso}</p>
+          )}
           {error && (
             <p role="alert" className="text-[12.5px] text-danger">
               {error}

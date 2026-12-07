@@ -220,6 +220,8 @@ export interface CalendarEvent {
   creado_en: string;
   /** De qué calendario en preparación salió (0011). Solo lo escribe el servidor al enviar; nulo en los eventos hechos a mano. */
   plan_id?: string | null;
+  /** Las opciones del área copiadas de la actividad al enviar (0012). Solo las escribe el servidor. */
+  detalles?: DetallesActividad;
 }
 
 export interface CalendarEventAccess {
@@ -1284,6 +1286,28 @@ export interface CalPlan {
   actualizado_en: string;
 }
 
+/**
+ * Las opciones propias del área de una actividad (columna `detalles`, 0012). Qué claves usa cada área, en
+ * `lib/camposActividad.ts`. Son datos de la actividad: no crean requerimientos, publicaciones, campañas ni tareas.
+ */
+export interface DetallesActividad {
+  responsable_id?: string;
+  prioridad?: Prioridad;
+  formato?: string;
+  etiquetas?: string[];
+  enlaces?: Entregable[];
+  red_social?: RedSocial;
+  pilar?: string;
+  canal?: CanalPauta;
+  objetivo?: ObjetivoCampana;
+  presupuesto?: number;
+  utm_campaign?: string;
+  categoria?: CategoriaSistemas;
+  activo_id?: string;
+  /** Nombre al momento de guardar, para que se lea aunque cambie o se archive. */
+  activo_nombre?: string;
+}
+
 /** Una actividad del calendario (al enviar se vuelve un evento del Calendario general). */
 export interface CalPlanItem {
   id: string;
@@ -1293,6 +1317,7 @@ export interface CalPlanItem {
   fecha_inicio: string;
   fecha_fin: string;
   creado_en: string;
+  detalles?: DetallesActividad;
 }
 
 export interface NewCalPlan {
@@ -1311,9 +1336,10 @@ export interface NewCalPlanItem {
   descripcion?: string | null;
   fecha_inicio: string;
   fecha_fin: string;
+  detalles?: DetallesActividad;
 }
 
-export type CalPlanItemPatch = Partial<Pick<CalPlanItem, 'titulo' | 'descripcion' | 'fecha_inicio' | 'fecha_fin'>>;
+export type CalPlanItemPatch = Partial<Pick<CalPlanItem, 'titulo' | 'descripcion' | 'fecha_inicio' | 'fecha_fin' | 'detalles'>>;
 
 /** Lo que devuelve un envío: cuántos eventos se cargaron y a cuántas personas se avisó. */
 export interface EnvioPlan {

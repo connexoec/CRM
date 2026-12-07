@@ -3,12 +3,14 @@ import { Globe, Lock, Trash2, Users } from 'lucide-react';
 import { Avatar, Button, ConfirmModal, Input, Modal, Select, Textarea } from '@/components/ui';
 import { useAuth } from '@/hooks/useAuth';
 import { useDeleteEvent, useProfiles, useSaveEvent } from '@/hooks/useHub';
+import { esAreaPlan, FORMULARIO_POR_AREA } from '@/lib/camposActividad';
 import { addDays, toDateTimeInput } from '@/lib/format';
 import { ROL_LABEL, TIPO_EVENTO_LABEL, VISIBILIDAD_LABEL } from '@/lib/labels';
 import { canEditEvent, isCeo } from '@/lib/permissions';
 import { notify } from '@/store/uiStore';
 import { ROLES, TIPOS_EVENTO, VISIBILIDADES } from '@/types/domain';
 import type { AccessTarget, CalendarEvent, CalendarEventAccess, NivelAcceso, Rol, TipoEvento, Visibilidad } from '@/types/domain';
+import { DetallesDeActividad } from './DetallesDeActividad';
 
 interface EventModalProps {
   open: boolean;
@@ -178,7 +180,17 @@ export function EventModal({ open, onClose, event, access, start, tipoInicial, t
             <Input id="ev-fin" type="datetime-local" label="Fin" value={fin} onChange={(e) => { setFin(e.target.value); setError(undefined); }} {...dis} />
           </div>
 
-          <Textarea id="ev-desc" label="Descripción" value={descripcion} onChange={(e) => setDescripcion(e.target.value)} rows={3} placeholder="Opcional" {...dis} />
+          <Textarea
+            id="ev-desc"
+            label={(event?.plan_id && esAreaPlan(event.tipo_evento) && FORMULARIO_POR_AREA[event.tipo_evento]?.detalleEtiqueta) || 'Descripción'}
+            value={descripcion}
+            onChange={(e) => setDescripcion(e.target.value)}
+            rows={3}
+            placeholder="Opcional"
+            {...dis}
+          />
+
+          {event && <DetallesDeActividad event={event} profiles={profiles} />}
 
           {/* Visibilidad */}
           <fieldset className="space-y-3 rounded-lg border border-line bg-surface-base/50 p-4" disabled={readOnly}>

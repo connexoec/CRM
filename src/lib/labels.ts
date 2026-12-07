@@ -172,6 +172,9 @@ export const FORMATOS_PIEZA: { formato: string; dimension: string }[] = [
   { formato: 'Portada', dimension: '1640×624' },
 ];
 
+/** Pilares de contenido sugeridos (Redes). */
+export const PILARES = ['Producto', 'Educación', 'Prueba social', 'Comunidad', 'Causa'];
+
 // ── RR.HH. ──────────────────────────────────────────────────────────────────
 
 export const ETAPA_LABEL: Record<EtapaVendedor, string> = {
