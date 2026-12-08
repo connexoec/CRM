@@ -5,6 +5,7 @@ import { Avatar } from '@/components/ui';
 import { Panel } from '@/components/shared';
 import { useCampaigns, useLeads, useProfiles, useSysErrors, useTasks } from '@/hooks/useHub';
 import { useMiEspacio } from '@/hooks/useMiEspacio';
+import { useInformesEscritos, usePedidosDisponibles } from '@/hooks/usePedidos';
 import { bandejaDelCeo, cargaDelEquipo } from '@/lib/bandeja';
 import { ROL_LABEL } from '@/lib/labels';
 
@@ -34,9 +35,11 @@ function useDatosCeo() {
 export function PanelBandeja() {
   const navigate = useNavigate();
   const d = useDatosCeo();
+  const pedidosOk = usePedidosDisponibles();
+  const { data: informes } = useInformesEscritos(pedidosOk.data === true);
   const pendientes = useMemo(
-    () => bandejaDelCeo({ campanas: d.campanas, leads: d.leads, errores: d.errores, tareasDiseno: d.tareasDiseno, tareasSistemas: d.tareasSistemas, miTareas: d.miTareas }),
-    [d.campanas, d.leads, d.errores, d.tareasDiseno, d.tareasSistemas, d.miTareas],
+    () => bandejaDelCeo({ campanas: d.campanas, leads: d.leads, errores: d.errores, tareasDiseno: d.tareasDiseno, tareasSistemas: d.tareasSistemas, miTareas: d.miTareas, informes }),
+    [d.campanas, d.leads, d.errores, d.tareasDiseno, d.tareasSistemas, d.miTareas, informes],
   );
 
   return (

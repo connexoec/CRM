@@ -86,10 +86,12 @@ interface TaskFieldsProps {
   fechaBloqueada?: boolean;
   /** Mostrar el selector de estado (en la creación empieza siempre en Pendiente). */
   showEstado?: boolean;
+  /** Dirección General: la única que pone o quita «Aprobado». */
+  puedeAprobar?: boolean;
   errors?: Partial<Record<'titulo', string>>;
 }
 
-export function TaskFields({ values: v, onChange, profiles, readOnly, fechaBloqueada, showEstado, errors }: TaskFieldsProps) {
+export function TaskFields({ values: v, onChange, profiles, readOnly, fechaBloqueada, showEstado, puedeAprobar, errors }: TaskFieldsProps) {
   const dis = readOnly ? { disabled: true } : {};
   const disFecha = readOnly || fechaBloqueada ? { disabled: true } : {};
   const setEntregable = (i: number, patch: Partial<Entregable>) =>
@@ -127,8 +129,14 @@ export function TaskFields({ values: v, onChange, profiles, readOnly, fechaBloqu
           ))}
         </Select>
         {showEstado ? (
-          <Select id="estado" label="Estado" value={v.estado} onChange={(e) => onChange({ estado: e.target.value as TaskEstado })} {...dis}>
-            {ESTADOS_TAREA.map((s) => (
+          <Select
+            id="estado"
+            label="Estado"
+            value={v.estado}
+            onChange={(e) => onChange({ estado: e.target.value as TaskEstado })}
+            disabled={readOnly || (!puedeAprobar && v.estado === 'APROBADO')}
+          >
+            {ESTADOS_TAREA.filter((s) => puedeAprobar || s !== 'APROBADO' || v.estado === 'APROBADO').map((s) => (
               <option key={s} value={s}>
                 {ESTADO_TAREA_LABEL[s]}
               </option>

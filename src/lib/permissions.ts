@@ -138,6 +138,19 @@ export function cambiaFechas(task: Pick<Task, 'fecha_inicio' | 'fecha_limite'>, 
   return (['fecha_inicio', 'fecha_limite'] as const).some((k) => patch[k] !== undefined && instante(patch[k]) !== instante(task[k]));
 }
 
+// ── Aprobar un diseño es de Dirección General (espejo de `trg_tasks_aprobacion_guard`, 0018) ──
+
+export const MENSAJE_APROBACION_DE_DIRECCION = 'Solo Dirección General aprueba un diseño o le quita la aprobación.';
+
+type TareaConEstado = Pick<Task, 'area' | 'estado'>;
+
+const disenoAprobado = (t: TareaConEstado | null) => !!t && t.area === 'DISENO' && t.estado === 'APROBADO';
+
+/** ¿El cambio pone o quita la aprobación de un diseño? `antes` es `null` al crear. Sistemas cierra sus propias tareas. */
+export function cambiaAprobacion(antes: TareaConEstado | null, despues: TareaConEstado): boolean {
+  return disenoAprobado(antes) !== disenoAprobado(despues);
+}
+
 // ── Visibilidad de eventos del calendario (§3.3) ────────────────────────────
 
 /**

@@ -4,6 +4,7 @@ import { Check, Copy, Link2, Pause, Pencil, Play, Plus, Rocket, Send, Square, Tr
 import { Button, ConfirmModal, Drawer } from '@/components/ui';
 import { useAuth } from '@/hooks/useAuth';
 import { useCandidates, useCrmVentas, useDeleteCampaign, useDeleteMetric, useLeads, useProfiles, useUpdateCampaign } from '@/hooks/useHub';
+import { useLeerAvisosDe } from '@/hooks/useNotificaciones';
 import { atribucionCampana } from '@/lib/crm';
 import { addDays, fmtDate, fmtDay, fmtInt, fmtPct, fmtUsd, fmtX, parseDia, relativeTime, toDateInput } from '@/lib/format';
 import { CANAL_LABEL, ETAPAS_EMBUDO, OBJETIVO_LABEL } from '@/lib/labels';
@@ -68,6 +69,7 @@ const ORDEN_ACCIONES: CampanaEstado[] = ['APROBADA', 'ACTIVA', 'PENDIENTE_APROBA
 export function CampaignDrawer({ campana, metricas, utm, onClose, onEditar, onDecidir, onRegistrarDia, onVerEnlaces }: Props) {
   const { can, isCeo } = useAuth();
   const { data: profiles = [] } = useProfiles();
+  useLeerAvisosDe(campana?.id); // lo que la campana avisaba de esta campaña ya se está viendo
   const update = useUpdateCampaign();
   const del = useDeleteCampaign();
   const delMetric = useDeleteMetric();

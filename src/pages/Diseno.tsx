@@ -8,6 +8,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useCreateTask, useProfiles, useTasks, useUpdateTask } from '@/hooks/useHub';
 import { veCalendarioDeArea } from '@/lib/areasCalendario';
 import { PRIORIDAD_LABEL } from '@/lib/labels';
+import { cambiaAprobacion, isCeo } from '@/lib/permissions';
 import { notify } from '@/store/uiStore';
 import { PRIORIDADES } from '@/types/domain';
 import type { Prioridad, TaskEstado } from '@/types/domain';
@@ -62,6 +63,16 @@ export default function Diseno() {
   const cerrar = () => setParams({}, { replace: true });
 
   function mover(id: string, estado: TaskEstado) {
+    const t = tasks.find((x) => x.id === id);
+    if (t && !isCeo(profile) && cambiaAprobacion(t, { area: t.area, estado })) {
+      notify(
+        estado === 'APROBADO'
+          ? 'Aprobar le toca a Dirección General. Pásalo a «En revisión» y le llega el aviso.'
+          : 'Ya está aprobado: solo Dirección General puede cambiar su estado.',
+        'info',
+      );
+      return;
+    }
     update.mutate({ id, patch: { estado } });
     if (estado === 'AJUSTES') {
       // «Ajustes» exige observaciones: se abre el requerimiento para dejarlas en comentarios.

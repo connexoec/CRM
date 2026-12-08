@@ -1294,10 +1294,11 @@ export const TIPOS_NOTIFICACION = [
 export type TipoNotificacion = (typeof TIPOS_NOTIFICACION)[number];
 
 /**
- * A qué apunta `entidad_id`: una tarea de «Mi espacio» (`user_tasks`), un requerimiento de área (`tasks`) o un calendario
- * enviado desde «Preparación» (`cal_planes`, 0011; quien recibe el aviso no ve el calendario, solo sus eventos).
+ * A qué apunta `entidad_id`: una tarea de «Mi espacio» (`user_tasks`), un requerimiento de área (`tasks`), un calendario
+ * enviado desde «Preparación» (`cal_planes`, 0011; quien recibe el aviso no ve el calendario, solo sus eventos) o una campaña
+ * de Marketing que espera aprobación (`marketing_campaigns`, 0018).
  */
-export type EntidadNotificacion = 'MI_TAREA' | 'TAREA' | 'PLAN';
+export type EntidadNotificacion = 'MI_TAREA' | 'TAREA' | 'PLAN' | 'CAMPANA';
 
 /** Lo justo para pintar el aviso. Los textos en español los arma el cliente (`lib/notificaciones.ts`). */
 export interface DatosNotificacion {
@@ -1317,6 +1318,8 @@ export interface DatosNotificacion {
   tareas?: number;
   /** La tarea de «Mi espacio» es un informe que Dirección pidió (0016). */
   informe?: boolean;
+  /** Pide la aprobación de Dirección General: un diseño en revisión o una campaña por aprobar (0018). */
+  aprobar?: boolean;
 }
 
 /** Un aviso para UNA persona. Solo lo ve su destinataria o destinatario; nace de los triggers, no del cliente. */

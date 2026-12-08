@@ -4,6 +4,7 @@ import { ESTADO_TAREA_LABEL, ESTADO_TAREA_SISTEMAS_LABEL, MODULO_LABEL } from '@
 import { AREA_PLAN_LABEL, inicioDelPeriodo, TABLERO_DE_AREA, textoActividades, textoTareasYFechas } from '@/lib/planes';
 import type {
   CalPlan,
+  Campaign,
   DatosNotificacion,
   EntidadNotificacion,
   ModulePermission,
@@ -114,13 +115,43 @@ export function avisosDeComentarioMiTarea(t: UserTask, autor: string, contenido:
   return para.map((u) => aviso(u, 'TAREA_COMENTARIO', 'MI_TAREA', t.id, autor, datos));
 }
 
+/** Cada cuenta activa de Dirección General, menos quien hizo el cambio. */
+const direccion = (perfiles: Profile[], actor: string | null) => perfiles.filter((p) => p.activo && p.rol_principal === 'CEO' && p.id !== actor);
+
 /**
- * Espejo de `trg_tasks_notif` (Diseño y Sistemas). `previa` es `null` al crear.
+ * Espejo de `trg_tasks_notif` (Diseño y Sistemas) y de `trg_tasks_notif_aprobar` (0018). `previa` es `null` al crear.
  *  · Al crear con responsable: se le avisa. Sin responsable: a quienes pueden editar el área (menos Dirección General).
  *  · Al cambiar de responsable: a la persona nueva.
  *  · Al pasar a revisión, ajustes o aprobado: a quien lo creó y a quien lo tiene.
+ *  · Un DISEÑO que pasa a revisión pide aprobación a cada CEO; ese aviso reemplaza al corriente.
  */
 export function avisosDeTarea(previa: Task | null, nueva: Task, actor: string | null, perfiles: Profile[], permisos: ModulePermission[]): NuevoAviso[] {
+  const normales = avisosNormalesDeTarea(previa, nueva, actor, perfiles, permisos);
+  if (nueva.area !== 'DISENO' || nueva.estado !== 'EN_REVISION' || previa?.estado === 'EN_REVISION') return normales;
+  const por = previa ? actor : nueva.creado_por;
+  const datos: DatosNotificacion = { titulo: recortar(nueva.titulo, TITULO_AVISO_MAX), area: nueva.area, estado: nueva.estado, aprobar: true };
+  const pedidos = direccion(perfiles, por).map((p) => aviso(p.id, 'REQ_ESTADO', 'TAREA', nueva.id, por, datos));
+  const reemplazado = (a: NuevoAviso) => a.tipo === 'REQ_ESTADO' && pedidos.some((x) => x.user_id === a.user_id);
+  return [...normales.filter((a) => !reemplazado(a)), ...pedidos];
+}
+
+/** Espejo de `trg_campaigns_notif_aprobar` (0018): una campaña que pasa a «pendiente de aprobación» avisa a Dirección General. */
+export function avisosDeCampana(
+  previa: Pick<Campaign, 'estado'>,
+  nueva: Pick<Campaign, 'id' | 'nombre' | 'estado'>,
+  actor: string | null,
+  perfiles: Profile[],
+): NuevoAviso[] {
+  if (nueva.estado !== 'PENDIENTE_APROBACION' || previa.estado === 'PENDIENTE_APROBACION') return [];
+  const datos: DatosNotificacion = { titulo: recortar(nueva.nombre, TITULO_AVISO_MAX), aprobar: true };
+  return direccion(perfiles, actor).map((p) => aviso(p.id, 'REQ_ESTADO', 'CAMPANA', nueva.id, actor, datos));
+}
+
+/** Al salir de revisión (o de «pendiente de aprobación») se retiran los pedidos de aprobación que nadie abrió. */
+export const sinPedidosDeAprobacion = (lista: Notificacion[], entidadId: string): Notificacion[] =>
+  lista.filter((n) => !(n.entidad_id === entidadId && !n.leido_en && n.datos.aprobar));
+
+function avisosNormalesDeTarea(previa: Task | null, nueva: Task, actor: string | null, perfiles: Profile[], permisos: ModulePermission[]): NuevoAviso[] {
   const base: DatosNotificacion = { titulo: recortar(nueva.titulo, TITULO_AVISO_MAX), area: nueva.area };
   const ve = (id: string | null) => !!id && veArea(perfiles.find((p) => p.id === id), permisos, nueva.area);
   const nuevo = (user: string, tipo: TipoNotificacion, por: string | null, datos: DatosNotificacion = base) =>
@@ -259,11 +290,17 @@ export function aplicarAvisos(lista: Notificacion[], nuevos: NuevoAviso[], perfi
   if (creadas.length === 0) return lista;
   const destinos = new Set(creadas.map((c) => c.user_id));
   const limite = ahora.getTime() - DIAS_CONSERVAR_LEIDOS * DIA;
-  // Espejo de `notif__fecha`: el aviso de fecha nuevo reemplaza al que esa persona aún no leyó sobre la misma tarea.
+  // Espejo de `notif__fecha` y de `trg_tasks_notif_aprobar`: el aviso de fecha (o el pedido de aprobación) nuevo reemplaza al que esa
+  // persona aún no leyó sobre lo mismo.
   const reemplazada = (n: Notificacion) =>
-    n.tipo === 'FECHA_CAMBIADA' &&
     !n.leido_en &&
-    creadas.some((c) => c.tipo === 'FECHA_CAMBIADA' && c.user_id === n.user_id && c.entidad_id === n.entidad_id);
+    creadas.some(
+      (c) =>
+        c.user_id === n.user_id &&
+        c.entidad_id === n.entidad_id &&
+        ((c.tipo === 'FECHA_CAMBIADA' && n.tipo === 'FECHA_CAMBIADA') ||
+          (!!c.datos.aprobar && n.tipo === 'REQ_ESTADO' && (!!n.datos.aprobar || n.datos.estado === 'EN_REVISION'))),
+    );
   const conservar = lista.filter((n) => !reemplazada(n) && !(destinos.has(n.user_id) && n.leido_en && Date.parse(n.leido_en) < limite));
   return [...creadas, ...conservar];
 }
@@ -308,6 +345,7 @@ export function textoAviso(n: Notificacion, perfiles: Profile[]): TextoAviso {
     case 'REQ_ASIGNADO':
       return { titulo: `${actor} te asignó ${cosa}`, detalle: titulo };
     case 'REQ_ESTADO': {
+      if (d.aprobar) return { titulo: `${actor} envió ${n.entidad_tipo === 'CAMPANA' ? 'una campaña' : 'un diseño'} para tu aprobación`, detalle: titulo };
       const etiquetas = sistemas ? ESTADO_TAREA_SISTEMAS_LABEL : ESTADO_TAREA_LABEL;
       return { titulo: `${actor} movió ${cosa} a «${d.estado ? etiquetas[d.estado] : 'otro estado'}»`, detalle: titulo };
     }
@@ -352,6 +390,7 @@ export function enlaceAviso(n: Pick<Notificacion, 'entidad_tipo' | 'entidad_id' 
     if (tablero === 'SISTEMAS') return '/sistemas?tab=tareas';
     return n.datos.periodo ? `/calendario?mes=${n.datos.periodo}` : '/calendario';
   }
+  if (n.entidad_tipo === 'CAMPANA') return `/marketing?tab=campanas&campana=${n.entidad_id}`;
   if (n.entidad_tipo === 'MI_TAREA') return `/mi-espacio?tarea=${n.entidad_id}`;
   if (n.datos.area === 'SISTEMAS') {
     return opciones.veSistemas === false ? `/mi-espacio?tab=solicitudes&solicitud=${n.entidad_id}` : `/sistemas?tab=tareas&tarea=${n.entidad_id}`;

@@ -1,4 +1,4 @@
-import { MENSAJE_FECHA_DE_DIRECCION, cambiaFechas, canDo, canEditEvent, canSeeEvent, flagsFor, isCeo, normalizeFlags, puedeCambiarFechas } from '@/lib/permissions';
+import { MENSAJE_APROBACION_DE_DIRECCION, MENSAJE_FECHA_DE_DIRECCION, cambiaAprobacion, cambiaFechas, canDo, canEditEvent, canSeeEvent, flagsFor, isCeo, normalizeFlags, puedeCambiarFechas } from '@/lib/permissions';
 import { claveTemporalDemo, limpiarNombre, validarNuevoUsuario } from '@/lib/usuarios';
 import {
   aceptaMetricas,
@@ -69,12 +69,14 @@ import {
   avisosDeComentarioTarea,
   avisosDeMiTarea,
   avisosDePlan,
+  avisosDeCampana,
   avisosDeFechaTarea,
   avisosDeTarea,
   avisosSinEntidad,
   mencionablesDeArea,
   retirarAvisos,
   sanearMenciones,
+  sinPedidosDeAprobacion,
   type NuevoAviso,
 } from '@/lib/notificaciones';
 import { accionDeLatido, CIERRE_SIN_SENAL_MS, fechaLocal, periodoActualEn, sumarMeses, validarHorario, zonaValida } from '@/lib/jornada';
@@ -234,6 +236,13 @@ function notificar(db: DemoDB, nuevos: NuevoAviso[], retirar?: { entidad: string
   if (retirar) db.notificaciones = retirarAvisos(db.notificaciones, retirar.entidad, retirar.salvo);
   db.notificaciones = aplicarAvisos(db.notificaciones, nuevos, db.profiles, new Date(), uid);
   if (db.notificaciones !== antes) emitNotificaciones();
+}
+
+/** Espejo de la 0018: lo que ya no espera decisión deja de pedirla (solo los avisos sin abrir). */
+function retirarPedidos(db: DemoDB, entidadId: string) {
+  const antes = db.notificaciones.length;
+  db.notificaciones = sinPedidosDeAprobacion(db.notificaciones, entidadId);
+  if (db.notificaciones.length !== antes) emitNotificaciones();
 }
 
 // ── Calendarios en preparación (migración 0011): apoyos ─────────────────────
@@ -583,6 +592,7 @@ export const demoRepo: Repo = {
       completada_en: input.estado === 'APROBADO' ? nowIso() : null,
       fecha_de_direccion: isCeo(p) && !!(input.fecha_inicio || input.fecha_limite),
     };
+    if (!isCeo(p) && cambiaAprobacion(null, t)) throw new HubError(MENSAJE_APROBACION_DE_DIRECCION);
     const db = load();
     db.tasks.unshift(t);
     notificar(db, avisosDeTarea(null, t, p.id, db.profiles, db.permissions));
@@ -596,12 +606,16 @@ export const demoRepo: Repo = {
     const p = guard(moduloDeArea(t.area), 'editar', 'No tienes permiso para editar este tablero.');
     const mueveFechas = cambiaFechas(t, patch);
     if (mueveFechas && !puedeCambiarFechas(p, t, db.profiles)) throw new HubError(MENSAJE_FECHA_DE_DIRECCION);
+    if (!isCeo(p) && cambiaAprobacion(t, { area: patch.area ?? t.area, estado: patch.estado ?? t.estado })) {
+      throw new HubError(MENSAJE_APROBACION_DE_DIRECCION);
+    }
     const previa = { ...t };
     Object.assign(t, patch, { actualizado_en: nowIso() });
     // Espejo de `trg_tasks_completada` (0015): se fija al pasar a APROBADO, se borra al salir y si no, no se toca.
     t.completada_en = t.estado === previa.estado ? cierreDe(previa) : t.estado === 'APROBADO' ? t.actualizado_en : null;
     if (mueveFechas && isCeo(p)) t.fecha_de_direccion = !!(t.fecha_inicio || t.fecha_limite);
     syncPostWithTask(db, t);
+    if (previa.estado === 'EN_REVISION' && t.estado !== 'EN_REVISION') retirarPedidos(db, t.id);
     notificar(db, [...avisosDeTarea(previa, t, p.id, db.profiles, db.permissions), ...avisosDeFechaTarea(previa, t, p.id, db.profiles, db.permissions)]);
     persist();
     return { ...t };
@@ -1059,11 +1073,14 @@ export const demoRepo: Repo = {
       }
     }
 
+    const estadoPrevio = c.estado;
     const { estado, nota_decision: _nota, ...resto } = patch;
     void _nota;
     Object.assign(c, resto);
     if (estado) c.estado = estado;
     c.actualizado_en = nowIso();
+    if (estadoPrevio === 'PENDIENTE_APROBACION' && c.estado !== 'PENDIENTE_APROBACION') retirarPedidos(db, c.id);
+    notificar(db, avisosDeCampana({ estado: estadoPrevio }, c, p.id, db.profiles));
     persist();
     return { ...c };
   },
@@ -1077,6 +1094,7 @@ export const demoRepo: Repo = {
     }
     db.campaigns = db.campaigns.filter((x) => x.id !== id);
     for (const u of db.utm) if (u.campaign_id === id) u.campaign_id = null; // ON DELETE SET NULL
+    db.notificaciones = avisosSinEntidad(db.notificaciones, id); // trigger de limpieza
     persist();
   },
   async listMetrics() {

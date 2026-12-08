@@ -8,8 +8,9 @@
  * Qué cuenta como «hecha»: en `tasks` (Diseño y Sistemas) el estado `APROBADO`; en `user_tasks`, `HECHA`.
  */
 import { esAsignada, estaAbierta, plazoDe } from '@/lib/miEspacio';
+import { esInforme } from '@/lib/pedidos';
 import { sinAtender, tareaHecha, tareaVencida } from '@/lib/sistemas';
-import type { Campaign, Lead, Profile, SysError, Task, UserTask } from '@/types/domain';
+import type { Campaign, InformeEscrito, Lead, Profile, SysError, Task, UserTask } from '@/types/domain';
 
 export interface PendienteCeo {
   id: string;
@@ -30,6 +31,8 @@ interface EntradaBandeja {
   tareasSistemas: Task[];
   /** Tareas de Mi espacio que el CEO puede ver (las asignadas por él; las personales de otros no llegan). */
   miTareas: UserTask[];
+  /** Lo escrito en los informes pedidos. Sin cargar (o sin la 0016) no se cuenta ninguno. */
+  informes?: InformeEscrito[];
   hoy?: Date;
 }
 
@@ -41,8 +44,38 @@ const ORDEN = { danger: 0, warning: 1, info: 2 } as const;
 const plural = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`;
 
 /** Lo que espera al CEO, lo más grave primero. Solo incluye lo que hay: un día tranquilo da una lista vacía. */
-export function bandejaDelCeo({ campanas, leads, errores, tareasDiseno, tareasSistemas, miTareas, hoy = new Date() }: EntradaBandeja): PendienteCeo[] {
+export function bandejaDelCeo({ campanas, leads, errores, tareasDiseno, tareasSistemas, miTareas, informes = [], hoy = new Date() }: EntradaBandeja): PendienteCeo[] {
   const out: PendienteCeo[] = [];
+
+  // 0. Diseños en revisión: aprobar es solo suyo.
+  const enRevision = tareasDiseno.filter((t) => t.estado === 'EN_REVISION');
+  if (enRevision.length > 0) {
+    out.push({
+      id: 'disenos-por-aprobar',
+      tono: 'warning',
+      titulo: enRevision.length === 1 ? `«${enRevision[0].titulo}» espera tu aprobación` : `${enRevision.length} diseños esperan tu aprobación`,
+      detalle: 'Apruébalos o pide ajustes.',
+      enlace: enRevision.length === 1 ? `/diseno?tarea=${enRevision[0].id}` : '/diseno',
+      cuenta: enRevision.length,
+    });
+  }
+
+  // Informes que ya llegaron y no se han aprobado ni devuelto.
+  const escritos = new Map(informes.map((i) => [i.task_id, i]));
+  const porRevisar = miTareas.filter((t) => {
+    const i = escritos.get(t.id);
+    return !!i && esInforme(t) && t.estado === 'HECHA' && !i.aprobado_en;
+  });
+  if (porRevisar.length > 0) {
+    out.push({
+      id: 'informes-por-revisar',
+      tono: 'warning',
+      titulo: porRevisar.length === 1 ? `«${porRevisar[0].titulo}» llegó y espera tu revisión` : `${porRevisar.length} informes esperan tu revisión`,
+      detalle: 'Apruébalos o devuélvelos con una nota.',
+      enlace: porRevisar.length === 1 ? `/admin/informes?tab=pedidos&informe=${porRevisar[0].id}` : '/admin/informes?tab=pedidos',
+      cuenta: porRevisar.length,
+    });
+  }
 
   // 1. Campañas esperando su aprobación (la decisión es solo suya).
   const porAprobar = campanas.filter((c) => c.estado === 'PENDIENTE_APROBACION').sort((a, b) => a.actualizado_en.localeCompare(b.actualizado_en));

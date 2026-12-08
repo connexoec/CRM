@@ -6,7 +6,7 @@ import { HiloComentarios } from '@/components/HiloComentarios';
 import { useAuth } from '@/hooks/useAuth';
 import { useLeerAvisosDe } from '@/hooks/useNotificaciones';
 import { useAddComment, useComments, useDeleteTask, useMencionables, usePosts, useProfiles, useUpdateTask } from '@/hooks/useHub';
-import { puedeCambiarFechas } from '@/lib/permissions';
+import { isCeo, puedeCambiarFechas } from '@/lib/permissions';
 import { fmtDate } from '@/lib/format';
 import { ESTADO_TAREA_LABEL } from '@/lib/labels';
 import { ESTADO_TAREA_STYLE } from '@/lib/styles';
@@ -14,6 +14,7 @@ import { hostOf, safeUrl } from '@/lib/url';
 import { Field } from '@/components/shared';
 import { checklistDe, conChecklist } from '@/lib/checklist';
 import type { ItemChecklist, Task } from '@/types/domain';
+import { Aprobacion } from './Aprobacion';
 import { ChecklistTarea } from './Checklist';
 import { TaskFields, taskToValues, valuesToNewTask, type TaskFormValues } from './TaskForm';
 
@@ -77,6 +78,30 @@ export function TaskDrawer({ task, onClose }: TaskDrawerProps) {
 
   const entregables = (task?.metadata_json.entregables ?? []).filter((e) => safeUrl(e.url));
   const estadoStyle = task ? ESTADO_TAREA_STYLE[task.estado] : null;
+  const esDireccion = isCeo(profile);
+  // Cuando Dirección está decidiendo, los entregables van junto a los botones y no se repiten más abajo.
+  const decidiendo = esDireccion && task?.estado === 'EN_REVISION';
+  const listaEntregables = entregables.length > 0 && (
+    <div>
+      <p className="eyebrow mb-2">Entregables</p>
+      <ul className="flex flex-wrap gap-2">
+        {entregables.map((e, i) => (
+          <li key={i}>
+            <a
+              href={safeUrl(e.url)!}
+              target="_blank"
+              rel="noreferrer noopener"
+              className="inline-flex items-center gap-2 rounded-md border border-line-strong bg-surface-elevated/60 px-3 py-1.5 text-[12.5px] text-ink-primary transition-colors hover:border-accent/45"
+            >
+              <ExternalLink className="h-3.5 w-3.5 text-accent-text" />
+              {e.titulo}
+              <span className="text-ink-muted">{hostOf(e.url)}</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 
   return (
     <>
@@ -129,6 +154,10 @@ export function TaskDrawer({ task, onClose }: TaskDrawerProps) {
               </Field>
             </div>
 
+            <Aprobacion task={task} esDireccion={esDireccion} hayCambios={dirty}>
+              {listaEntregables || <p className="text-xs text-ink-muted">Todavía no tiene enlaces de entregables. Revisa los comentarios.</p>}
+            </Aprobacion>
+
             {postId && (
               <div className="flex items-center gap-2.5 rounded-md border border-info/25 bg-info/[0.07] px-3.5 py-2.5 text-[12.5px] text-ink-secondary">
                 <Share2 className="h-3.5 w-3.5 shrink-0 text-info" />
@@ -148,7 +177,15 @@ export function TaskDrawer({ task, onClose }: TaskDrawerProps) {
               </div>
             )}
 
-            <TaskFields values={values} onChange={(patch) => setValues({ ...values, ...patch })} profiles={profiles} readOnly={!canEdit} fechaBloqueada={fechaBloqueada} showEstado />
+            <TaskFields
+              values={values}
+              onChange={(patch) => setValues({ ...values, ...patch })}
+              profiles={profiles}
+              readOnly={!canEdit}
+              fechaBloqueada={fechaBloqueada}
+              puedeAprobar={esDireccion}
+              showEstado
+            />
 
             {!canEdit && (
               <p className="-mt-3 text-xs text-ink-muted">Tu rol puede consultar este requerimiento y comentar, pero no editarlo.</p>
@@ -156,27 +193,7 @@ export function TaskDrawer({ task, onClose }: TaskDrawerProps) {
 
             {(canEdit || checklist.length > 0) && <ChecklistTarea items={checklist} readOnly={!canEdit} onChange={guardarChecklist} />}
 
-            {entregables.length > 0 && (
-              <div>
-                <p className="eyebrow mb-2">Entregables</p>
-                <ul className="flex flex-wrap gap-2">
-                  {entregables.map((e, i) => (
-                    <li key={i}>
-                      <a
-                        href={safeUrl(e.url)!}
-                        target="_blank"
-                        rel="noreferrer noopener"
-                        className="inline-flex items-center gap-2 rounded-md border border-line-strong bg-surface-elevated/60 px-3 py-1.5 text-[12.5px] text-ink-primary transition-colors hover:border-accent/45"
-                      >
-                        <ExternalLink className="h-3.5 w-3.5 text-accent-text" />
-                        {e.titulo}
-                        <span className="text-ink-muted">{hostOf(e.url)}</span>
-                      </a>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
+            {!decidiendo && listaEntregables}
 
             <Comments taskId={task.id} meId={profile?.id} />
           </div>
