@@ -12,8 +12,18 @@ import { capasVisibles, guardarCapas, itemsDeCapas, leerCapas } from '@/features
 import { PlanCabecera } from '@/features/preparacion/PlanCabecera';
 import { PlanFormModal } from '@/features/preparacion/PlanFormModal';
 import { PlanesLista } from '@/features/preparacion/PlanesLista';
-import { useHorarios, useTasks } from '@/hooks/useHub';
-import { useActualizarActividad, useBorrarPlan, usePlanes, usePlanesCreanTareas, usePlanesDisponible, usePlanItems, useQuitarProgramacion, useRetirarPlan } from '@/hooks/usePlanes';
+import { useHorarios, usePosts, useTasks } from '@/hooks/useHub';
+import {
+  useActualizarActividad,
+  useBorrarPlan,
+  usePlanes,
+  usePlanesCreanPublicaciones,
+  usePlanesCreanTareas,
+  usePlanesDisponible,
+  usePlanItems,
+  useQuitarProgramacion,
+  useRetirarPlan,
+} from '@/hooks/usePlanes';
 import {
   ajustarEntrega,
   choqueDeActividad,
@@ -29,8 +39,9 @@ import {
   actividadesDe,
   AREA_PLAN_LABEL,
   dentroDelMes,
-  esTareaDeActividad,
+  elementoDeArea,
   inicioDelPeriodo,
+  llegaComoElemento,
   periodoDe,
   puedeEditarPlan,
   resumenPlan,
@@ -79,6 +90,9 @@ export function PreparacionTab({ perfiles, yo }: Props) {
   const areaTablero = activo ? TABLERO_DE_AREA[activo.area] : undefined;
   const creaTareas = usePlanesCreanTareas(habilitado).data === true && !!areaTablero;
   const tareasQ = useTasks(areaTablero, creaTareas);
+  // En Redes (con la 0020) las actividades marcadas como publicación se crean en Redes, en «Idea».
+  const creaPubs = usePlanesCreanPublicaciones(habilitado && activo?.area === 'REDES').data === true && activo?.area === 'REDES';
+  const postsQ = usePosts(creaPubs);
 
   const [anchor, setAnchor] = useState(() => startOfDay(new Date()));
   const [encendidos, setEncendidos] = useState<string[]>(() => leerCapas(yo?.id));
@@ -179,12 +193,21 @@ export function PreparacionTab({ perfiles, yo }: Props) {
   const delActivo = activo ? actividadesDe(actividades, activo.id) : [];
   const resumen = resumenPlan(delActivo);
   const editable = !!activo && puedeEditarPlan(activo);
-  const enTablero = creaTareas && activo ? (tareasQ.data ?? []).filter((t) => t.plan_id === activo.id) : [];
+  // Lo que este calendario ya tiene vivo en el área: tareas en el tablero o publicaciones en Redes (y cuáles ya se empezaron).
+  const enTablero: { plan_item_id: string | null | undefined; empezado: boolean }[] = !activo
+    ? []
+    : creaTareas
+      ? (tareasQ.data ?? []).filter((t) => t.plan_id === activo.id).map((t) => ({ plan_item_id: t.plan_item_id, empezado: t.estado !== 'PENDIENTE' }))
+      : creaPubs
+        ? (postsQ.data ?? []).filter((p) => p.plan_id === activo.id).map((p) => ({ plan_item_id: p.plan_item_id, empezado: p.estado !== 'IDEA' }))
+        : [];
   const conTarea = new Set(enTablero.map((t) => t.plan_item_id));
-  const marcadas = creaTareas && activo ? delActivo.filter((a) => esTareaDeActividad(activo.area, a)) : [];
+  const creaElementos = creaTareas || creaPubs;
+  const elemento = activo ? elementoDeArea(activo.area) : 'tarea';
+  const marcadas = creaElementos && activo ? delActivo.filter((a) => llegaComoElemento(activo.area, a)) : [];
   const yaEnTablero = marcadas.filter((a) => conTarea.has(a.id)).length;
-  const tablero = creaTareas
-    ? { tareas: marcadas.length, fechas: delActivo.length - marcadas.length, enTablero: enTablero.length, avanzadas: enTablero.filter((t) => t.estado !== 'PENDIENTE').length }
+  const tablero = creaElementos
+    ? { tareas: marcadas.length, fechas: delActivo.length - marcadas.length, enTablero: enTablero.length, avanzadas: enTablero.filter((t) => t.empezado).length, elemento }
     : null;
   const equipo = activo ? personasDelArea(perfiles, activo.area) : [];
   const personas = equipo.length;
@@ -309,10 +332,9 @@ export function PreparacionTab({ perfiles, yo }: Props) {
     try {
       const n = await retirar.mutateAsync(activo.id);
       const quedan = tablero?.avanzadas ?? 0;
-      notify(
-        `Retirado: ${n === 1 ? 'se quitó' : 'se quitaron'} ${textoActividades(n)}. El calendario volvió a «en espera».${quedan > 0 ? ` En el tablero ${quedan === 1 ? 'queda 1 tarea ya empezada' : `quedan ${quedan} tareas ya empezadas`}.` : ''}`,
-        'success',
-      );
+      const donde = elemento === 'publicacion' ? 'En Redes' : 'En el tablero';
+      const ya = elemento === 'publicacion' ? (quedan === 1 ? 'queda 1 publicación ya trabajada' : `quedan ${quedan} publicaciones ya trabajadas`) : quedan === 1 ? 'queda 1 tarea ya empezada' : `quedan ${quedan} tareas ya empezadas`;
+      notify(`Retirado: ${n === 1 ? 'se quitó' : 'se quitaron'} ${textoActividades(n)}. El calendario volvió a «en espera».${quedan > 0 ? ` ${donde} ${ya}.` : ''}`, 'success');
       setConfirmar(null);
     } catch {
       setConfirmar(null);
@@ -321,12 +343,24 @@ export function PreparacionTab({ perfiles, yo }: Props) {
 
   const borrarMensaje = activo
     ? `Se borrará «${activo.nombre}»${resumen.total > 0 ? ` con ${textoActividades(resumen.total)}` : ''}.${activo.estado === 'PROGRAMADO' ? ' También se cancela su envío programado.' : ''}${
-        enTablero.length === 0 ? ' Aún no se envió a nadie.' : enTablero.length === 1 ? ' La tarea que ya está en el tablero no se borra.' : ` Las ${enTablero.length} tareas que ya están en el tablero no se borran.`
+        enTablero.length === 0
+          ? ' Aún no se envió a nadie.'
+          : elemento === 'publicacion'
+            ? enTablero.length === 1
+              ? ' La publicación que ya está en Redes no se borra.'
+              : ` Las ${enTablero.length} publicaciones que ya están en Redes no se borran.`
+            : enTablero.length === 1
+              ? ' La tarea que ya está en el tablero no se borra.'
+              : ` Las ${enTablero.length} tareas que ya están en el tablero no se borran.`
       }`
     : '';
   const retirarMensaje = !activo
     ? ''
-    : tablero && tablero.enTablero > 0
+    : tablero && tablero.enTablero > 0 && tablero.elemento === 'publicacion'
+      ? `Se quitan del Calendario las fechas y de Redes las publicaciones que sigan en «Idea», sin diseño pedido ni enlazado.${
+          tablero.avanzadas > 0 ? ` ${tablero.avanzadas === 1 ? '1 publicación ya la trabajó Redes y se queda' : `${tablero.avanzadas} publicaciones ya las trabajó Redes y se quedan`}.` : ''
+        } También se retira el aviso. «${activo.nombre}» vuelve a «en espera» para corregirlo y volver a enviarlo.`
+      : tablero && tablero.enTablero > 0
       ? `Se quitan del Calendario las fechas y del tablero las tareas que sigan en «Pendiente» y sin comentarios.${
           tablero.avanzadas > 0 ? ` ${tablero.avanzadas === 1 ? '1 tarea ya está en marcha y se queda' : `${tablero.avanzadas} tareas ya están en marcha y se quedan`}.` : ''
         } También se retira el aviso. «${activo.nombre}» vuelve a «en espera» para corregirlo y volver a enviarlo.`
@@ -338,7 +372,7 @@ export function PreparacionTab({ perfiles, yo }: Props) {
         <EmptyState
           icon={<CalendarPlus className="h-5 w-5" />}
           title="Arma el calendario de un área"
-          hint="Crea un calendario para Diseño, Redes, Marketing, RR. HH., Ventas o Sistemas, ponle las actividades del mes y déjalo en espera. Cuando quieras, lo envías (ya o con fecha) y el área lo recibe con un aviso: en Diseño y Sistemas, las tareas entran a su tablero."
+          hint="Crea un calendario para Diseño, Redes, Marketing, RR. HH., Ventas o Sistemas, ponle las actividades del mes y déjalo en espera. Cuando quieras, lo envías (ya o con fecha) y el área lo recibe con un aviso: en Diseño y Sistemas, las tareas entran a su tablero y, en Redes, las publicaciones se crean en «Idea»."
           action={
             <Button onClick={() => setPlanModal({ plan: null })}>
               <CalendarPlus className="h-4 w-4" /> Crear el primer calendario
@@ -379,7 +413,7 @@ export function PreparacionTab({ perfiles, yo }: Props) {
                 onEliminar={() => setConfirmar('borrar')}
                 onRetirar={() => setConfirmar('retirar')}
                 onVerEnCalendario={() => navigate(`/calendario?mes=${activo.periodo}`)}
-                onVerTablero={() => navigate(activo.area === 'SISTEMAS' ? '/sistemas?tab=tareas' : '/diseno')}
+                onVerTablero={() => navigate(activo.area === 'SISTEMAS' ? '/sistemas?tab=tareas' : activo.area === 'REDES' ? '/redes' : '/diseno')}
               />
             )}
 
@@ -455,6 +489,7 @@ export function PreparacionTab({ perfiles, yo }: Props) {
           onClose={() => setEnvio(null)}
           plan={activo}
           tareas={marcadas.length - yaEnTablero}
+          elemento={elemento}
           fechas={delActivo.length - marcadas.length}
           yaEnTablero={yaEnTablero}
           personas={personas}

@@ -3,7 +3,7 @@ import { Send } from 'lucide-react';
 import { Button, Input, Modal } from '@/components/ui';
 import { useEnviarPlan, useProgramarPlan } from '@/hooks/usePlanes';
 import { fmtDate, fmtTime, toDateTimeInput } from '@/lib/format';
-import { AREA_PLAN_LABEL, textoActividades, textoTareasYFechas, validarProgramacion } from '@/lib/planes';
+import { AREA_PLAN_LABEL, textoActividades, textoElementosYFechas, validarProgramacion, type Elemento } from '@/lib/planes';
 import { notify } from '@/store/uiStore';
 import type { CalPlan } from '@/types/domain';
 
@@ -14,8 +14,10 @@ interface Props {
   modo: ModoEnvio;
   onClose: () => void;
   plan: CalPlan;
-  /** Actividades que entrarán al tablero como tareas nuevas, las que solo son fecha y las que ya tienen su tarea en el tablero. */
+  /** Actividades que entrarán al área como tareas o publicaciones nuevas, las que solo son fecha y las que ya tienen la suya. */
   tareas: number;
+  /** Qué crea el envío en el área: tareas en el tablero (Diseño, Sistemas) o publicaciones (Redes). */
+  elemento?: Elemento;
   fechas: number;
   yaEnTablero: number;
   /** Cuántas personas activas tiene el área (las que recibirán el aviso). */
@@ -33,7 +35,7 @@ function sugerida(): string {
 }
 
 /** Enviar el calendario ya, o dejarlo programado para que salga solo en la fecha y hora elegidas. */
-export function EnvioModal({ open, modo, onClose, plan, tareas, fechas, yaEnTablero, personas, choques }: Props) {
+export function EnvioModal({ open, modo, onClose, plan, tareas, elemento = 'tarea', fechas, yaEnTablero, personas, choques }: Props) {
   const enviar = useEnviarPlan();
   const programar = useProgramarPlan();
   const [cuando, setCuando] = useState('');
@@ -56,9 +58,11 @@ export function EnvioModal({ open, modo, onClose, plan, tareas, fechas, yaEnTabl
     try {
       if (modo === 'ahora') {
         const r = await enviar.mutateAsync(plan.id);
-        const cargado = r.tareas > 0 || r.conservadas > 0 ? textoTareasYFechas(r.tareas, r.eventos) || 'nada nuevo' : textoActividades(r.eventos);
+        const nuevos = elemento === 'publicacion' ? r.publicaciones : r.tareas;
+        const cargado = nuevos > 0 || r.conservadas > 0 ? textoElementosYFechas(nuevos, r.eventos, elemento) || 'nada nuevo' : textoActividades(r.eventos);
         const avisadas = r.avisados > 0 ? `; ${r.avisados} ${r.avisados === 1 ? 'persona avisada' : 'personas avisadas'}` : '';
-        const conservadas = r.conservadas > 0 ? ` ${r.conservadas === 1 ? '1 tarea ya estaba' : `${r.conservadas} tareas ya estaban`} en el tablero y no se ${r.conservadas === 1 ? 'tocó' : 'tocaron'}.` : '';
+        const ya = elemento === 'publicacion' ? ['1 publicación ya estaba', `${r.conservadas} publicaciones ya estaban`, 'en Redes'] : ['1 tarea ya estaba', `${r.conservadas} tareas ya estaban`, 'en el tablero'];
+        const conservadas = r.conservadas > 0 ? ` ${r.conservadas === 1 ? ya[0] : ya[1]} ${ya[2]} y no se ${r.conservadas === 1 ? 'tocó' : 'tocaron'}.` : '';
         notify(`Calendario enviado a ${area}: ${cargado}${avisadas}.${conservadas}`, 'success');
       } else {
         const err = validarProgramacion(cuando, new Date());
@@ -97,7 +101,15 @@ export function EnvioModal({ open, modo, onClose, plan, tareas, fechas, yaEnTabl
         <ul className="list-disc space-y-1 pl-5">
           {tareas > 0 && (
             <li>
-              {fuerte(tareas === 1 ? '1 tarea' : `${tareas} tareas`)} {tareas === 1 ? 'entra' : 'entran'} al tablero en «Pendiente», con su fecha límite en el Calendario. El área mueve su avance; la fecha solo la cambias tú.
+              {elemento === 'publicacion' ? (
+                <>
+                  {fuerte(tareas === 1 ? '1 publicación' : `${tareas} publicaciones`)} {tareas === 1 ? 'se crea' : 'se crean'} en Redes en «Idea», con su copy, sus redes y su fecha de publicación. Redes las trabaja desde ahí.
+                </>
+              ) : (
+                <>
+                  {fuerte(tareas === 1 ? '1 tarea' : `${tareas} tareas`)} {tareas === 1 ? 'entra' : 'entran'} al tablero en «Pendiente», con su fecha límite en el Calendario. El área mueve su avance; la fecha solo la cambias tú.
+                </>
+              )}
             </li>
           )}
           {fechas > 0 && (
@@ -105,7 +117,14 @@ export function EnvioModal({ open, modo, onClose, plan, tareas, fechas, yaEnTabl
               {fuerte(tareas + yaEnTablero > 0 ? (fechas === 1 ? '1 fecha' : `${fechas} fechas`) : textoActividades(fechas))} {fechas === 1 ? 'queda' : 'quedan'} en su Calendario, solo para esa área y en solo lectura.
             </li>
           )}
-          {yaEnTablero > 0 && <li>{yaEnTablero === 1 ? '1 tarea ya está' : `${yaEnTablero} tareas ya están`} en el tablero desde un envío anterior: no se duplican ni se cambian.</li>}
+          {yaEnTablero > 0 && (
+            <li>
+              {elemento === 'publicacion'
+                ? `${yaEnTablero === 1 ? '1 publicación ya está' : `${yaEnTablero} publicaciones ya están`} en Redes`
+                : `${yaEnTablero === 1 ? '1 tarea ya está' : `${yaEnTablero} tareas ya están`} en el tablero`}{' '}
+              desde un envío anterior: no se duplican ni se cambian.
+            </li>
+          )}
         </ul>
         <p>{aviso}</p>
         {choques.length > 0 && (
@@ -140,7 +159,7 @@ export function EnvioModal({ open, modo, onClose, plan, tareas, fechas, yaEnTabl
         )}
         {modo === 'ahora' && (
           <p className="text-xs text-ink-muted">
-            Si algo queda mal, puedes retirarlo y volver a dejarlo en espera{tareas > 0 ? ' (se borran las tareas que nadie haya empezado)' : ''}.
+            Si algo queda mal, puedes retirarlo y volver a dejarlo en espera{tareas > 0 ? (elemento === 'publicacion' ? ' (se borran las publicaciones que Redes no haya trabajado)' : ' (se borran las tareas que nadie haya empezado)') : ''}.
           </p>
         )}
       </div>

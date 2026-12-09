@@ -190,6 +190,8 @@ export interface Repo {
   planesDisponible(): Promise<boolean>;
   /** ¿Está aplicada la 0013 (las actividades de Diseño y Sistemas llegan como tareas)? Sin ella, todo llega como evento. */
   planesCreanTareas(): Promise<boolean>;
+  /** ¿Está la 0020 (las actividades de Redes llegan como publicaciones)? Sin ella, todo llega como evento. */
+  planesCreanPublicaciones(): Promise<boolean>;
   listPlanes(): Promise<CalPlan[]>;
   /** Todas las actividades de todos los calendarios (son pocas). */
   listPlanItems(): Promise<CalPlanItem[]>;

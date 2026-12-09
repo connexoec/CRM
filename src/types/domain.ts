@@ -152,6 +152,9 @@ export interface SocialPost {
   estado: PostEstado;
   responsable_id: string;
   creado_en: string;
+  /** 0020: el calendario de Preparación (y la actividad) de donde salió la publicación. Solo los escribe el servidor. */
+  plan_id?: string | null;
+  plan_item_id?: string | null;
 }
 
 export interface NewPost {
@@ -1316,6 +1319,8 @@ export interface DatosNotificacion {
   cantidad?: number;
   /** Cuántas de esas actividades llegaron como tarea al tablero (0013). */
   tareas?: number;
+  /** Cuántas llegaron como publicación a Redes (0020). */
+  publicaciones?: number;
   /** La tarea de «Mi espacio» es un informe que Dirección pidió (0016). */
   informe?: boolean;
   /** Pide la aprobación de Dirección General: un diseño en revisión o una campaña por aprobar (0018). */
@@ -1405,7 +1410,10 @@ export interface CalPlanItem {
   fecha_fin: string;
   creado_en: string;
   detalles?: DetallesActividad;
-  /** 0013. En un área con tablero (Diseño, Sistemas) llega como tarea salvo que sea `false` («solo fecha»). */
+  /**
+   * 0013 y 0020. En un área con tablero (Diseño, Sistemas) llega como tarea y en Redes como publicación, salvo que sea `false`
+   * («solo fecha»).
+   */
   es_tarea?: boolean;
 }
 
@@ -1431,12 +1439,14 @@ export interface NewCalPlanItem {
 
 export type CalPlanItemPatch = Partial<Pick<CalPlanItem, 'titulo' | 'descripcion' | 'fecha_inicio' | 'fecha_fin' | 'detalles' | 'es_tarea'>>;
 
-/** Lo que devuelve un envío: cuántos eventos y tareas se cargaron y a cuántas personas se avisó. */
+/** Lo que devuelve un envío: cuántos eventos, tareas y publicaciones se cargaron y a cuántas personas se avisó. */
 export interface EnvioPlan {
   eventos: number;
   avisados: number;
   /** Tareas nuevas en el tablero del área (0013). */
   tareas: number;
-  /** Actividades cuya tarea de un envío anterior sigue en el tablero: no se duplican. */
+  /** Publicaciones nuevas en Redes (0020). */
+  publicaciones: number;
+  /** Actividades cuya tarea o publicación de un envío anterior sigue viva: no se duplican. */
   conservadas: number;
 }

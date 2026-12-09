@@ -15,8 +15,12 @@
  *    pinta las tareas con fecha límite, así que no se crea además un evento.
  *  - **Fecha**: un evento del Calendario general, con visibilidad AREA, capa del área y una fila de acceso con el rol del área en
  *    solo lectura.
- * Retirar quita los eventos y las tareas que nadie ha empezado («Pendiente» y sin comentarios); las demás se quedan y, al volver a
- * enviar, no se duplican. El mes (`periodo`) es solo la ventana de edición de la pantalla: la base no limita fechas.
+ *  - **Publicación** (solo en Redes, y salvo que se marque «solo fecha»; migración 0020): una fila de `social_posts` en «Idea», con el
+ *    título, el copy (el detalle), las redes, el formato y el pilar de la actividad; `fecha_publicacion` es el inicio. Tampoco crea un
+ *    evento: el Calendario ya pinta las publicaciones por su fecha.
+ * Retirar quita los eventos, las tareas que nadie ha empezado («Pendiente» y sin comentarios) y las publicaciones que siguen como
+ * nacieron (en «Idea», sin diseño pedido ni enlazado); las demás se quedan y, al volver a enviar, no se duplican. El mes (`periodo`) es
+ * solo la ventana de edición de la pantalla: la base no limita fechas.
  */
 import { sanearDetalles } from '@/lib/camposActividad';
 import { AREAS_PLAN, COLORES_PLAN } from '@/types/domain';
@@ -32,6 +36,8 @@ import type {
   NewCalPlan,
   NewCalPlanItem,
   Profile,
+  RedSocial,
+  SocialPost,
   Task,
   TaskArea,
   TaskMeta,
@@ -97,6 +103,28 @@ export const areaConTablero = (area: AreaPlan): boolean => !!TABLERO_DE_AREA[are
 
 /** ¿Esta actividad llega como tarea? Solo en áreas con tablero, y salvo que se haya marcado «solo fecha». */
 export const esTareaDeActividad = (area: AreaPlan, a: Pick<CalPlanItem, 'es_tarea'>): boolean => areaConTablero(area) && a.es_tarea !== false;
+
+// ── ¿Publicación o solo fecha? (0020) ───────────────────────────────────────
+
+/** Las áreas cuyas actividades pueden llegar como publicación: Redes. */
+export const areaCreaPublicaciones = (area: AreaPlan): boolean => area === 'REDES';
+
+/** ¿Esta actividad llega como publicación de Redes? Solo en Redes, y salvo que se haya marcado «solo fecha». */
+export const esPublicacionDeActividad = (area: AreaPlan, a: Pick<CalPlanItem, 'es_tarea'>): boolean => areaCreaPublicaciones(area) && a.es_tarea !== false;
+
+/** ¿Llega como algo propio del área (una tarea o una publicación) en vez de como un evento del Calendario? */
+export const llegaComoElemento = (area: AreaPlan, a: Pick<CalPlanItem, 'es_tarea'>): boolean => esTareaDeActividad(area, a) || esPublicacionDeActividad(area, a);
+
+/** Lo que crea el envío en el área: tareas en el tablero o publicaciones en Redes. */
+export type Elemento = 'tarea' | 'publicacion';
+export const elementoDeArea = (area: AreaPlan): Elemento => (areaCreaPublicaciones(area) ? 'publicacion' : 'tarea');
+
+export const textoPublicaciones = (n: number) => `${n} ${n === 1 ? 'publicación' : 'publicaciones'}`;
+/** «3 tareas», «1 publicación»… según lo que cree el área. */
+export const textoElementos = (n: number, e: Elemento) => (e === 'publicacion' ? textoPublicaciones(n) : textoTareas(n));
+/** «3 publicaciones y 2 fechas». Con las dos en cero, cadena vacía. */
+export const textoElementosYFechas = (n: number, fechas: number, e: Elemento): string =>
+  [n > 0 ? textoElementos(n, e) : '', fechas > 0 ? textoFechas(fechas) : ''].filter(Boolean).join(' y ');
 
 // ── El mes del calendario ───────────────────────────────────────────────────
 
@@ -298,7 +326,7 @@ export function eventosDelPlan(
   const eventos: CalendarEvent[] = [];
   const acceso: CalendarEventAccess[] = [];
   for (const a of enOrden(actividades, plan.id)) {
-    if (esTareaDeActividad(plan.area, a)) continue;
+    if (llegaComoElemento(plan.area, a)) continue;
     const evId = id();
     eventos.push({
       id: evId,
@@ -372,6 +400,63 @@ export function tareasDelPlan(
     });
   }
   return { tareas, conservadas };
+}
+
+/**
+ * Espejo del `insert` de publicaciones de `cal__enviar` (0020): una publicación en «Idea» por actividad de Redes marcada como
+ * publicación. Redes, formato y pilar salen de las opciones de la actividad (sin redes válidas, Instagram); el copy es el detalle; la
+ * fecha de publicación es el inicio. El responsable es el de la actividad si su cuenta sigue activa y, si no, quien envía. Una actividad
+ * cuya publicación de un envío anterior sigue viva no se duplica (cuenta como «conservada»).
+ */
+export function publicacionesDelPlan(
+  plan: CalPlan,
+  actividades: CalPlanItem[],
+  actor: string,
+  ahoraIso: string,
+  id: () => string,
+  contexto: { perfiles: Profile[]; posts: Pick<SocialPost, 'plan_item_id'>[] },
+): { publicaciones: SocialPost[]; conservadas: number } {
+  const publicaciones: SocialPost[] = [];
+  let conservadas = 0;
+  if (!areaCreaPublicaciones(plan.area)) return { publicaciones, conservadas };
+  const yaCreadas = new Set(contexto.posts.map((p) => p.plan_item_id).filter(Boolean));
+  const activas = new Set(contexto.perfiles.filter((p) => p.activo).map((p) => p.id));
+  for (const a of enOrden(actividades, plan.id)) {
+    if (!esPublicacionDeActividad(plan.area, a)) continue;
+    if (yaCreadas.has(a.id)) {
+      conservadas += 1;
+      continue;
+    }
+    const d = sanearDetalles(plan.area, a.detalles);
+    const marcadas = Array.isArray(d.red_social) ? d.red_social : d.red_social ? [d.red_social] : [];
+    const redes: RedSocial[] = marcadas.length ? marcadas : ['INSTAGRAM'];
+    publicaciones.push({
+      id: id(),
+      task_id_relacionada: null,
+      red_social: redes[0],
+      redes,
+      titulo: a.titulo,
+      formato: d.formato ?? null,
+      pilar_contenido: d.pilar ?? null,
+      copy: a.descripcion ?? '',
+      fecha_publicacion: a.fecha_inicio,
+      estado: 'IDEA',
+      responsable_id: d.responsable_id && activas.has(d.responsable_id) ? d.responsable_id : actor,
+      creado_en: ahoraIso,
+      plan_id: plan.id,
+      plan_item_id: a.id,
+    });
+  }
+  return { publicaciones, conservadas };
+}
+
+/**
+ * Espejo del `delete` de publicaciones de `plan_retirar`: las de ese calendario que siguen como nacieron — en «Idea», sin diseño
+ * pedido (`task_id_relacionada`) y sin que ninguna tarea de Diseño la haya enlazado (`metadata_json.social_post_id`).
+ */
+export function postsQueSeRetiran(planId: string, posts: SocialPost[], tareas: Pick<Task, 'metadata_json'>[]): string[] {
+  const enlazadas = new Set(tareas.map((t) => t.metadata_json?.social_post_id).filter(Boolean));
+  return posts.filter((p) => p.plan_id === planId && p.estado === 'IDEA' && !p.task_id_relacionada && !enlazadas.has(p.id)).map((p) => p.id);
 }
 
 /** Espejo del `delete` de tareas de `plan_retirar`: las de ese calendario que nadie ha empezado («Pendiente» y sin comentarios). */

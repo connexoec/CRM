@@ -25,6 +25,10 @@ export const usePlanesDisponible = (enabled = true) =>
 export const usePlanesCreanTareas = (enabled = true) =>
   useQuery({ queryKey: qk.planesTareas, queryFn: () => repo.planesCreanTareas(), staleTime: 5 * 60_000, enabled });
 
+/** ¿Está la 0020? Sin ella, una actividad de Redes llega como evento y no hay «Publicación o solo fecha». */
+export const usePlanesCreanPublicaciones = (enabled = true) =>
+  useQuery({ queryKey: qk.planesPublicaciones, queryFn: () => repo.planesCreanPublicaciones(), staleTime: 5 * 60_000, enabled });
+
 export function usePlanes(enabled = true) {
   const { profile } = useAuth();
   return useQuery({
@@ -48,6 +52,7 @@ function useRefrescarPlanes() {
     if (conCalendario) {
       void qc.invalidateQueries({ queryKey: qk.events });
       void qc.invalidateQueries({ queryKey: ['tasks'] });
+      void qc.invalidateQueries({ queryKey: qk.posts });
       void qc.invalidateQueries({ queryKey: qk.access });
       void qc.invalidateQueries({ queryKey: qk.notificaciones });
     }

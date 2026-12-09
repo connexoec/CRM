@@ -552,6 +552,13 @@ export const supabaseRepo: Repo = {
     if (error.code === '42703' || esFaltaMigracion(error)) return false;
     fail(error);
   },
+  async planesCreanPublicaciones() {
+    // 42703 = la columna aún no existe (falta la 0020).
+    const { error } = await sb().from('social_posts').select('plan_item_id').limit(1);
+    if (!error) return true;
+    if (error.code === '42703' || esFaltaMigracion(error)) return false;
+    fail(error);
+  },
   async listPlanes() {
     const { data, error } = await sb().from('cal_planes').select('*').order('periodo', { ascending: false }).order('creado_en', { ascending: true });
     if (error) {
@@ -622,7 +629,13 @@ export const supabaseRepo: Repo = {
     const { data, error } = await sb().rpc('plan_enviar', { p_plan: id });
     if (error) fail(error);
     const r = (data ?? {}) as Partial<EnvioPlan>;
-    return { eventos: Number(r.eventos ?? 0), avisados: Number(r.avisados ?? 0), tareas: Number(r.tareas ?? 0), conservadas: Number(r.conservadas ?? 0) };
+    return {
+      eventos: Number(r.eventos ?? 0),
+      avisados: Number(r.avisados ?? 0),
+      tareas: Number(r.tareas ?? 0),
+      publicaciones: Number(r.publicaciones ?? 0),
+      conservadas: Number(r.conservadas ?? 0),
+    };
   },
   async programarPlan(id, cuando) {
     const { data, error } = await sb().rpc('plan_programar', { p_plan: id, p_cuando: cuando });

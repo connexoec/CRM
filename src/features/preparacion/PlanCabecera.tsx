@@ -1,7 +1,7 @@
 import { AlarmClockOff, CalendarClock, CalendarSearch, Pencil, Plus, Send, SquareKanban, Trash2, Undo2 } from 'lucide-react';
 import { Badge, Button } from '@/components/ui';
 import { fmtDate, fmtMonthYear, fmtTime } from '@/lib/format';
-import { AREA_PLAN_LABEL, ESTADO_PLAN_LABEL, estadoVisible, inicioDelPeriodo, textoActividades, textoFechas, textoTareas, textoTareasYFechas, type ResumenPlan } from '@/lib/planes';
+import { AREA_PLAN_LABEL, ESTADO_PLAN_LABEL, estadoVisible, inicioDelPeriodo, textoActividades, textoElementos, textoElementosYFechas, textoFechas, type Elemento, type ResumenPlan } from '@/lib/planes';
 import { PLAN_COLOR_STYLE } from '@/lib/styles';
 import type { CalPlan } from '@/types/domain';
 
@@ -10,8 +10,8 @@ const BADGE = { EN_ESPERA: 'default', PROGRAMADO: 'info', ATRASADO: 'warning', E
 interface Props {
   plan: CalPlan;
   resumen: ResumenPlan;
-  /** Solo en las áreas con tablero (Diseño, Sistemas): cómo se reparten sus actividades y lo que ya hay en el tablero. */
-  tablero: { tareas: number; fechas: number; enTablero: number; avanzadas: number } | null;
+  /** Solo en las áreas con tablero (Diseño, Sistemas) o publicaciones (Redes): cómo se reparten sus actividades y lo que ya hay vivo en el área. */
+  tablero: { tareas: number; fechas: number; enTablero: number; avanzadas: number; elemento: Elemento } | null;
   /** Personas activas del área (las que recibirán el aviso). */
   personas: number;
   ahora: Date;
@@ -45,7 +45,7 @@ export function PlanCabecera({ plan, resumen, tablero, personas, ahora, ocupado,
           <p className="mt-1.5 text-[13px] text-ink-secondary">
             Para <strong className="font-semibold text-ink-primary">{AREA_PLAN_LABEL[plan.area]}</strong> · {fmtMonthYear(inicioDelPeriodo(plan.periodo))} · {textoActividades(resumen.total)}
             {resumen.dias > 0 && ` en ${resumen.dias} ${resumen.dias === 1 ? 'día' : 'días'}`}
-            {tablero && resumen.total > 0 && plan.estado !== 'ENVIADO' && ` (${textoTareasYFechas(tablero.tareas, tablero.fechas)})`}
+            {tablero && resumen.total > 0 && plan.estado !== 'ENVIADO' && ` (${textoElementosYFechas(tablero.tareas, tablero.fechas, tablero.elemento)})`}
           </p>
           {plan.descripcion && <p className="mt-1 max-w-2xl text-[12.5px] text-ink-muted">{plan.descripcion}</p>}
         </div>
@@ -81,7 +81,7 @@ export function PlanCabecera({ plan, resumen, tablero, personas, ahora, ocupado,
             <>
               {tablero && tablero.enTablero > 0 && (
                 <Button variant="secondary" onClick={onVerTablero}>
-                  <SquareKanban className="h-4 w-4" /> Ver el tablero
+                  <SquareKanban className="h-4 w-4" /> {tablero.elemento === 'publicacion' ? 'Ver en Redes' : 'Ver el tablero'}
                 </Button>
               )}
               <Button variant="secondary" onClick={onVerEnCalendario}>
@@ -121,7 +121,7 @@ export function PlanCabecera({ plan, resumen, tablero, personas, ahora, ocupado,
         <p className="mt-3 rounded-md border border-success/30 bg-success/10 px-3 py-2 text-[12.5px] text-success">
           Enviado el {fmtDate(plan.enviado_en)} a las {fmtTime(plan.enviado_en)}:{' '}
           {tablero && tablero.enTablero > 0
-            ? `${textoTareas(tablero.enTablero)} en el tablero de ${AREA_PLAN_LABEL[plan.area]}${tablero.avanzadas > 0 ? ` (${tablero.avanzadas} ya en marcha)` : ''}${tablero.fechas > 0 ? ` y ${textoFechas(tablero.fechas)} en su Calendario` : ''}.`
+            ? `${textoElementos(tablero.enTablero, tablero.elemento)} ${tablero.elemento === 'publicacion' ? 'en Redes' : `en el tablero de ${AREA_PLAN_LABEL[plan.area]}`}${tablero.avanzadas > 0 ? (tablero.elemento === 'publicacion' ? ` (${tablero.avanzadas === 1 ? '1 ya trabajada' : `${tablero.avanzadas} ya trabajadas`})` : ` (${tablero.avanzadas} ya en marcha)`) : ''}${tablero.fechas > 0 ? ` y ${textoFechas(tablero.fechas)} en su Calendario` : ''}.`
             : `las actividades ya están en el Calendario de ${AREA_PLAN_LABEL[plan.area]}, solo lectura.`}{' '}
           Para corregirlo, retíralo (vuelve a «en espera»).
         </p>

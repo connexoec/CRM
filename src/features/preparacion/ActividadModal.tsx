@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { CalendarDays, SquareCheckBig, Trash2 } from 'lucide-react';
+import { CalendarDays, Megaphone, SquareCheckBig, Trash2, type LucideIcon } from 'lucide-react';
 import { Button, ConfirmModal, Input, Modal, Textarea } from '@/components/ui';
 import { useProfiles, useSysApps } from '@/hooks/useHub';
-import { useActualizarActividad, useBorrarActividad, useCrearActividad, usePlanesCreanTareas } from '@/hooks/usePlanes';
+import { useActualizarActividad, useBorrarActividad, useCrearActividad, usePlanesCreanPublicaciones, usePlanesCreanTareas } from '@/hooks/usePlanes';
 import {
   borradorDe,
   detallesDeBorrador,
@@ -30,9 +30,10 @@ import {
   ACTIVIDAD_TITULO_MAX,
   AREA_PLAN_LABEL,
   areaConTablero,
+  areaCreaPublicaciones,
   dentroDelMes,
-  esTareaDeActividad,
   inicioDelPeriodo,
+  llegaComoElemento,
   puedeEditarPlan,
   validarActividad,
 } from '@/lib/planes';
@@ -56,8 +57,8 @@ interface Props {
 
 /**
  * Una actividad del calendario: título, texto, inicio, fin y, en las áreas que las tienen, sus opciones (`lib/camposActividad.ts`).
- * En Diseño y Sistemas se elige además si llega como tarea al tablero o solo como fecha del Calendario. Solo se edita mientras el
- * calendario está en espera.
+ * En Diseño y Sistemas se elige además si llega como tarea al tablero o solo como fecha del Calendario; en Redes, si llega como
+ * publicación (en «Idea») o solo como fecha. Solo se edita mientras el calendario está en espera.
  */
 export function ActividadModal({ open, onClose, plan, actividad, dia, horarios, paraQuien }: Props) {
   const crear = useCrearActividad();
@@ -67,6 +68,9 @@ export function ActividadModal({ open, onClose, plan, actividad, dia, horarios, 
   const { data: apps = [] } = useSysApps(open && plan.area === 'SISTEMAS');
   const formulario = FORMULARIO_POR_AREA[plan.area];
   const conTablero = usePlanesCreanTareas(open && areaConTablero(plan.area)).data === true && areaConTablero(plan.area);
+  const conPubs = usePlanesCreanPublicaciones(open && areaCreaPublicaciones(plan.area)).data === true && areaCreaPublicaciones(plan.area);
+  /** Con «¿Qué es?»: llega como algo propio del área (tarea o publicación) o solo como fecha. */
+  const conElemento = conTablero || conPubs;
   const [esTarea, setEsTarea] = useState(true);
   const [opciones, setOpciones] = useState<BorradorDetalles>(() => borradorDe(plan.area, detallesIniciales(plan.area)));
   const [titulo, setTitulo] = useState('');
@@ -90,7 +94,7 @@ export function ActividadModal({ open, onClose, plan, actividad, dia, horarios, 
       setDetalle(actividad.descripcion ?? '');
       setInicio(toDateTimeInput(actividad.fecha_inicio));
       setFin(toDateTimeInput(actividad.fecha_fin));
-      setEsTarea(esTareaDeActividad(plan.area, actividad));
+      setEsTarea(llegaComoElemento(plan.area, actividad));
     } else {
       const s = dia ? new Date(dia) : inicioDelPeriodo(plan.periodo);
       s.setHours(9, 0, 0, 0);
@@ -147,7 +151,7 @@ export function ActividadModal({ open, onClose, plan, actividad, dia, horarios, 
     inicio !== toDateTimeInput(actividad.fecha_inicio) ||
     fin !== toDateTimeInput(actividad.fecha_fin) ||
     responsableId !== (actividad.detalles?.responsable_id ?? '') ||
-    esTarea !== esTareaDeActividad(plan.area, actividad);
+    esTarea !== llegaComoElemento(plan.area, actividad);
 
   async function guardar() {
     const tecleado = detallesDeBorrador(plan.area, opciones);
@@ -158,7 +162,7 @@ export function ActividadModal({ open, onClose, plan, actividad, dia, horarios, 
       fecha_inicio: inicio ? new Date(inicio).toISOString() : '',
       fecha_fin: fin ? new Date(fin).toISOString() : '',
       detalles: sanearDetalles(plan.area, tecleado),
-      ...(conTablero ? { es_tarea: esTarea } : {}),
+      ...(conElemento ? { es_tarea: esTarea } : {}),
     };
     const err = validarActividad(entrada) ?? errorOpciones;
     if (err) return setError(err);
@@ -192,6 +196,13 @@ export function ActividadModal({ open, onClose, plan, actividad, dia, horarios, 
       setConfirmar(false);
     }
   }
+
+  const opcionesDeQueEs: ReadonlyArray<readonly [boolean, LucideIcon, string, string]> = [
+    conPubs
+      ? [true, Megaphone, 'Publicación', 'Se crea en Redes como «Idea», con su copy, redes y fecha de publicación. Redes la trabaja desde ahí.']
+      : [true, SquareCheckBig, 'Tarea', `Entra al tablero de ${AREA_PLAN_LABEL[plan.area]}. Vence cuando termina y solo tú cambias la fecha.`],
+    [false, CalendarDays, 'Solo fecha', 'Se ve en el Calendario del área, sin poder moverla (reuniones, avisos).'],
+  ];
 
   const campoDetalle = (
     <Textarea
@@ -256,16 +267,11 @@ export function ActividadModal({ open, onClose, plan, actividad, dia, horarios, 
             placeholder={formulario?.tituloPlaceholder ?? 'Ej.: Entrega de banners de Navidad'}
             {...dis}
           />
-          {conTablero && (
+          {conElemento && (
             <fieldset>
               <legend className="eyebrow mb-1.5">¿Qué es?</legend>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {(
-                  [
-                    [true, SquareCheckBig, 'Tarea', `Entra al tablero de ${AREA_PLAN_LABEL[plan.area]}. Vence cuando termina y solo tú cambias la fecha.`],
-                    [false, CalendarDays, 'Solo fecha', 'Se ve en el Calendario del área, sin poder moverla (reuniones, avisos).'],
-                  ] as const
-                ).map(([valor, Icono, nombre, ayuda]) => (
+                {opcionesDeQueEs.map(([valor, Icono, nombre, ayuda]) => (
                   <button
                     key={nombre}
                     type="button"
@@ -365,7 +371,7 @@ export function ActividadModal({ open, onClose, plan, actividad, dia, horarios, 
       <ConfirmModal
         open={confirmar}
         title="Eliminar la actividad"
-        message={`Se quitará «${actividad?.titulo ?? ''}» de este calendario.${conTablero ? ' Si ya había llegado como tarea al tablero, esa tarea no se borra.' : ' Aún no se ha enviado a nadie.'}`}
+        message={`Se quitará «${actividad?.titulo ?? ''}» de este calendario.${conPubs ? ' Si ya había llegado como publicación a Redes, esa publicación no se borra.' : conTablero ? ' Si ya había llegado como tarea al tablero, esa tarea no se borra.' : ' Aún no se ha enviado a nadie.'}`}
         loading={borrar.isPending}
         onConfirm={() => void eliminar()}
         onClose={() => setConfirmar(false)}
