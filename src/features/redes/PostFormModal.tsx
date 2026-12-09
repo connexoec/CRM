@@ -4,12 +4,14 @@ import { Share2, Trash2 } from 'lucide-react';
 import { SelectorVarias } from '@/components/SelectorVarias';
 import { Button, ConfirmModal, Input, Modal, Select, Textarea } from '@/components/ui';
 import { useAuth } from '@/hooks/useAuth';
-import { useCreatePost, useDeletePost, useProfiles, useRedesMultiples, useUpdatePost } from '@/hooks/useHub';
+import { useCreatePost, useDeletePost, useProfiles, useRedesMultiples, useTasks, useUpdatePost } from '@/hooks/useHub';
+import { tareasDeLaPublicacion } from '@/lib/disenoEnlaces';
 import { addDays, toDateTimeInput } from '@/lib/format';
 import { ESTADO_POST_LABEL, FORMATOS_PIEZA, PILARES, RED_LABEL, ROL_CORTO } from '@/lib/labels';
 import { redesDe } from '@/lib/redes';
 import { RED_COLOR } from '@/lib/styles';
 import { notify } from '@/store/uiStore';
+import { DisenoEnDrive } from './DisenoEnDrive';
 import { ESTADOS_POST, REDES_SOCIALES } from '@/types/domain';
 import type { NewPost, PostEstado, RedSocial, SocialPost } from '@/types/domain';
 
@@ -97,6 +99,12 @@ export function PostFormModal({ open, post, onClose, borrador, onCreada }: PostF
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, post?.id]);
 
+  // Las tareas de Diseño de esta publicación (la que pidió Redes y las que quien diseña le enlazó): de ahí salen el estado y los enlaces del
+  // diseño. Sin permiso de ver Diseño, no se pide ni se pinta.
+  const verDiseno = can('DISENO', 'ver');
+  const { data: todasLasTareas = [] } = useTasks('DISENO', open && verDiseno && !!post);
+  const tareasDiseno = post ? tareasDeLaPublicacion(post, todasLasTareas) : [];
+
   const editing = !!post;
   const readOnly = editing ? !can('REDES_SOCIALES', 'editar') : !can('REDES_SOCIALES', 'crear');
   const set = (patch: Partial<FormValues>) => setV((x) => ({ ...x, ...patch }));
@@ -159,15 +167,36 @@ export function PostFormModal({ open, post, onClose, borrador, onCreada }: PostF
         }
       >
         <div className="space-y-4">
-          {post?.task_id_relacionada && (
-            <div className="flex items-center gap-2.5 rounded-md border border-info/25 bg-info/[0.07] px-3.5 py-2.5 text-[12.5px] text-ink-secondary">
-              <Share2 className="h-3.5 w-3.5 shrink-0 text-info" />
-              <span className="flex-1">Esta publicación tiene una pieza solicitada a Diseño.</span>
-              {can('DISENO', 'ver') && (
-                <Link to={`/diseno?tarea=${post.task_id_relacionada}`} className="text-xs font-medium text-info hover:underline">
-                  Abrir requerimiento
-                </Link>
-              )}
+          {post && (post.task_id_relacionada || tareasDiseno.length > 0) && (
+            <div className="space-y-2.5 rounded-md border border-info/25 bg-info/[0.07] px-3.5 py-2.5 text-[12.5px] text-ink-secondary">
+              <div className="flex items-center gap-2.5">
+                <Share2 className="h-3.5 w-3.5 shrink-0 text-info" />
+                <span className="flex-1">
+                  {post.task_id_relacionada
+                    ? 'Esta publicación tiene una pieza solicitada a Diseño.'
+                    : tareasDiseno.length === 1
+                      ? 'Diseño enlazó una pieza a esta publicación.'
+                      : `Diseño enlazó ${tareasDiseno.length} piezas a esta publicación.`}
+                </span>
+                {/* Sin la tarea a la vista (cargando o sin permiso para leerla) se deja el acceso directo al requerimiento pedido. */}
+                {verDiseno && post.task_id_relacionada && tareasDiseno.length === 0 && (
+                  <Link to={`/diseno?tarea=${post.task_id_relacionada}`} className="text-xs font-medium text-info hover:underline">
+                    Abrir requerimiento
+                  </Link>
+                )}
+              </div>
+              {/* El diseño de ESTA publicación: lo que quien diseña dejó en «Enlaces de entregables» de su tarea. */}
+              {tareasDiseno.map((t) => (
+                <div key={t.id} className="space-y-2">
+                  <div className="flex items-center gap-2.5 border-t border-info/20 pt-2.5">
+                    <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-ink-primary">{t.titulo}</span>
+                    <Link to={`/diseno?tarea=${t.id}`} className="shrink-0 text-xs font-medium text-info hover:underline">
+                      Abrir requerimiento
+                    </Link>
+                  </div>
+                  <DisenoEnDrive task={t} variante="detalle" />
+                </div>
+              ))}
             </div>
           )}
 

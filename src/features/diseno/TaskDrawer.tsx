@@ -13,6 +13,7 @@ import { ESTADO_TAREA_STYLE } from '@/lib/styles';
 import { hostOf, safeUrl } from '@/lib/url';
 import { Field } from '@/components/shared';
 import { checklistDe, conChecklist } from '@/lib/checklist';
+import { opcionesDePublicacion } from '@/lib/disenoEnlaces';
 import type { ItemChecklist, Task } from '@/types/domain';
 import { Aprobacion } from './Aprobacion';
 import { ChecklistTarea } from './Checklist';
@@ -46,8 +47,12 @@ export function TaskDrawer({ task, onClose }: TaskDrawerProps) {
   const dirty = !!values && !!initial && JSON.stringify(values) !== JSON.stringify(initial);
   const solicitante = profiles.find((p) => p.id === task?.creado_por);
   const postId = task?.metadata_json.social_post_id;
-  const posts = usePosts(can('REDES_SOCIALES', 'ver') && !!postId);
+  const verRedes = can('REDES_SOCIALES', 'ver');
+  const posts = usePosts(verRedes);
   const post = posts.data?.find((p) => p.id === postId);
+  // Si Redes la pidió desde su publicación, el enlace va en las dos direcciones y no se cambia desde aquí.
+  const pedidaPorRedes = !!task && !!post && post.task_id_relacionada === task.id;
+  const publicaciones = canEdit && posts.data ? opcionesDePublicacion(posts.data, initial?.social_post_id) : undefined;
 
   async function save() {
     if (!task || !values) return;
@@ -162,15 +167,15 @@ export function TaskDrawer({ task, onClose }: TaskDrawerProps) {
               <div className="flex items-center gap-2.5 rounded-md border border-info/25 bg-info/[0.07] px-3.5 py-2.5 text-[12.5px] text-ink-secondary">
                 <Share2 className="h-3.5 w-3.5 shrink-0 text-info" />
                 <span className="min-w-0 flex-1">
-                  Solicitado desde Redes Sociales
+                  {pedidaPorRedes ? 'Solicitado desde Redes Sociales' : post ? 'Para la publicación de Redes' : 'Enlazado a una publicación de Redes'}
                   {post && (
                     <>
                       : <strong className="font-medium text-ink-primary">{post.titulo}</strong>
                     </>
                   )}
                 </span>
-                {can('REDES_SOCIALES', 'ver') && (
-                  <Link to="/redes" className="shrink-0 text-xs font-medium text-info hover:underline">
+                {verRedes && (
+                  <Link to={`/redes?publicacion=${postId}`} className="shrink-0 text-xs font-medium text-info hover:underline">
                     Ver publicación
                   </Link>
                 )}
@@ -184,6 +189,9 @@ export function TaskDrawer({ task, onClose }: TaskDrawerProps) {
               readOnly={!canEdit}
               fechaBloqueada={fechaBloqueada}
               puedeAprobar={esDireccion}
+              paraRedes={!!values.social_post_id}
+              publicaciones={publicaciones}
+              publicacionBloqueada={pedidaPorRedes ? 'Esta tarea la pidió Redes desde su publicación, así que no se puede cambiar de publicación.' : undefined}
               showEstado
             />
 

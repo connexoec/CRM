@@ -5,6 +5,7 @@ import { toDateInput } from '@/lib/format';
 import { ESTADO_TAREA_LABEL, FORMATOS_PIEZA, PRIORIDAD_LABEL, ROL_CORTO } from '@/lib/labels';
 import { safeUrl } from '@/lib/url';
 import { ESTADOS_TAREA, PRIORIDADES } from '@/types/domain';
+import type { OpcionPublicacion } from '@/lib/disenoEnlaces';
 import type { Entregable, NewTask, Prioridad, Profile, Task, TaskEstado } from '@/types/domain';
 
 /** Valores editables de un requerimiento de Diseño (tal como los maneja el formulario). */
@@ -17,6 +18,8 @@ export interface TaskFormValues {
   fecha_limite: string; // YYYY-MM-DD
   formato: string;
   entregables: Entregable[];
+  /** Publicación de Redes para la que es este diseño (vacío = ninguna). Ahí Redes ve sus enlaces. */
+  social_post_id: string;
   etiquetas: string; // separadas por coma
 }
 
@@ -29,6 +32,7 @@ export const EMPTY_TASK_VALUES: TaskFormValues = {
   fecha_limite: '',
   formato: '',
   entregables: [],
+  social_post_id: '',
   etiquetas: '',
 };
 
@@ -42,6 +46,7 @@ export function taskToValues(t: Task): TaskFormValues {
     fecha_limite: toDateInput(t.fecha_limite),
     formato: t.metadata_json.formato ?? '',
     entregables: t.metadata_json.entregables ?? [],
+    social_post_id: t.metadata_json.social_post_id ?? '',
     etiquetas: t.etiquetas.join(', '),
   };
 }
@@ -73,6 +78,7 @@ export function valuesToNewTask(v: TaskFormValues, base?: Task): NewTask {
       ...(base?.metadata_json ?? {}),
       formato: v.formato.trim() || undefined,
       entregables: entregables.length ? entregables : undefined,
+      social_post_id: v.social_post_id || undefined,
     },
   };
 }
@@ -88,10 +94,16 @@ interface TaskFieldsProps {
   showEstado?: boolean;
   /** Dirección General: la única que pone o quita «Aprobado». */
   puedeAprobar?: boolean;
+  /** El requerimiento salió de una publicación de Redes: sus enlaces de entregables son los que Redes verá en ella. */
+  paraRedes?: boolean;
+  /** Si viene, se ofrece elegir la publicación de Redes para la que es el diseño (solo quien edita Diseño y ve Redes). */
+  publicaciones?: OpcionPublicacion[];
+  /** Por qué la publicación no se puede cambiar (p. ej. la pidió Redes); el selector queda fijo. */
+  publicacionBloqueada?: string;
   errors?: Partial<Record<'titulo', string>>;
 }
 
-export function TaskFields({ values: v, onChange, profiles, readOnly, fechaBloqueada, showEstado, puedeAprobar, errors }: TaskFieldsProps) {
+export function TaskFields({ values: v, onChange, profiles, readOnly, fechaBloqueada, showEstado, puedeAprobar, paraRedes, publicaciones, publicacionBloqueada, errors }: TaskFieldsProps) {
   const dis = readOnly ? { disabled: true } : {};
   const disFecha = readOnly || fechaBloqueada ? { disabled: true } : {};
   const setEntregable = (i: number, patch: Partial<Entregable>) =>
@@ -211,6 +223,11 @@ export function TaskFields({ values: v, onChange, profiles, readOnly, fechaBloqu
             </Button>
           )}
         </div>
+        {paraRedes && (
+          <p className="mb-2 text-xs text-ink-muted">
+            Redes ve estos enlaces en su publicación. Pega el del diseño final de esta tarea (por ejemplo, su carpeta en Drive) y guarda los cambios.
+          </p>
+        )}
         {v.entregables.length === 0 ? (
           <p className="rounded-md border border-dashed border-line-strong px-3 py-3 text-xs text-ink-muted">
             Pega aquí los enlaces de Figma, Drive o almacenamiento con el arte final.
@@ -236,6 +253,28 @@ export function TaskFields({ values: v, onChange, profiles, readOnly, fechaBloqu
           </ul>
         )}
       </div>
+
+      {publicaciones && (
+        <div>
+          <Select
+            id="publicacion-redes"
+            label="Publicación de Redes"
+            value={v.social_post_id}
+            onChange={(e) => onChange({ social_post_id: e.target.value })}
+            disabled={readOnly || !!publicacionBloqueada}
+          >
+            <option value="">Ninguna</option>
+            {publicaciones.map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.etiqueta}
+              </option>
+            ))}
+          </Select>
+          <p className="mt-1.5 text-xs text-ink-muted">
+            {publicacionBloqueada ?? 'Elige para qué publicación es este diseño: Redes verá ahí tu enlace y si Dirección ya lo aprobó.'}
+          </p>
+        </div>
+      )}
     </div>
   );
 }

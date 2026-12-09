@@ -8,6 +8,7 @@ import { VistasGuardadas } from '@/components/VistasGuardadas';
 import { useAuth } from '@/hooks/useAuth';
 import { usePosts, useProfiles, useRequestDesign, useTasks } from '@/hooks/useHub';
 import { veCalendarioDeArea } from '@/lib/areasCalendario';
+import { tareasDeLaPublicacion } from '@/lib/disenoEnlaces';
 import { addDays, fmtDay, fmtTime, startOfDay, toDateInput } from '@/lib/format';
 import { ESTADO_POST_LABEL, ESTADO_TAREA_LABEL, FORMATOS_PIEZA, RED_LABEL } from '@/lib/labels';
 import { nombresDeRedes, redesDe } from '@/lib/redes';
@@ -18,10 +19,14 @@ import type { NewPost, PostEstado, RedSocial, SocialPost } from '@/types/domain'
 import { TaskFormModal } from '@/features/diseno/TaskFormModal';
 import type { TaskFormValues } from '@/features/diseno/TaskForm';
 import { PostFormModal } from '@/features/redes/PostFormModal';
+import { DisenoEnDrive } from '@/features/redes/DisenoEnDrive';
 import { IdeasPanel } from '@/features/redes/IdeasPanel';
 import { VistaCalendario } from '@/features/calendario/VistaCalendario';
 
 type VistaRedes = 'parrilla' | 'calendario' | 'ideas';
+
+/** Cuántos diseños se listan en la celda de la parrilla; el resto se ve al abrir la publicación. */
+const MAX_DISENOS_EN_FILA = 3;
 
 /** Los filtros guardables de esta pantalla, sin filtrar (la búsqueda de texto no se guarda). */
 const VISTA_BASE = { red: 'todas', estado: 'todos' };
@@ -73,7 +78,6 @@ export default function Redes() {
   const [paraDiseno, setParaDiseno] = useState<SocialPost | null>(null);
 
   const people = useMemo(() => new Map(profiles.map((p) => [p.id, p])), [profiles]);
-  const taskById = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
 
   const filtradas = useMemo(() => {
     const needle = q.trim().toLowerCase();
@@ -259,7 +263,8 @@ export default function Redes() {
             <tbody>
               {filtradas.map((p) => {
                 const resp = people.get(p.responsable_id);
-                const t = p.task_id_relacionada ? taskById.get(p.task_id_relacionada) : undefined;
+                // Los diseños de esta publicación: el que pidió Redes y los que quien diseña le enlazó desde su tarea.
+                const disenos = tareasDeLaPublicacion(p, tasks);
                 const pasada = new Date(p.fecha_publicacion).getTime() < Date.now();
                 return (
                   <tr
@@ -295,14 +300,36 @@ export default function Redes() {
                       )}
                     </td>
                     <td className="px-4 py-3.5" onClick={(e) => e.stopPropagation()}>
-                      {p.task_id_relacionada ? (
+                      {disenos.length > 0 ? (
+                        <div className="space-y-1.5">
+                          {disenos.slice(0, MAX_DISENOS_EN_FILA).map((t) => (
+                            <div key={t.id} className="flex flex-wrap items-center gap-2">
+                              <Link
+                                to={`/diseno?tarea=${t.id}`}
+                                title={t.titulo}
+                                className="inline-flex items-center gap-2 rounded-md border border-line-strong bg-surface-elevated/60 px-2.5 py-1.5 text-[12px] text-ink-primary transition-colors hover:border-accent/45"
+                              >
+                                <span className={`h-2 w-2 rounded-full ${ESTADO_TAREA_STYLE[t.estado].dot}`} />
+                                {ESTADO_TAREA_LABEL[t.estado]}
+                              </Link>
+                              {/* El enlace de Drive de ESTE diseño: el que quien diseña dejó en su tarea. */}
+                              <DisenoEnDrive task={t} variante="fila" onMas={() => abrirPost(p)} />
+                            </div>
+                          ))}
+                          {disenos.length > MAX_DISENOS_EN_FILA && (
+                            <button type="button" onClick={() => abrirPost(p)} className="text-[11.5px] text-ink-muted hover:text-ink-primary hover:underline">
+                              +{disenos.length - MAX_DISENOS_EN_FILA} diseño(s) más
+                            </button>
+                          )}
+                        </div>
+                      ) : p.task_id_relacionada ? (
                         verDiseno ? (
                           <Link
                             to={`/diseno?tarea=${p.task_id_relacionada}`}
                             className="inline-flex items-center gap-2 rounded-md border border-line-strong bg-surface-elevated/60 px-2.5 py-1.5 text-[12px] text-ink-primary transition-colors hover:border-accent/45"
                           >
-                            <span className={`h-2 w-2 rounded-full ${t ? ESTADO_TAREA_STYLE[t.estado].dot : 'bg-ink-muted'}`} />
-                            {t ? ESTADO_TAREA_LABEL[t.estado] : 'En Diseño'}
+                            <span className="h-2 w-2 rounded-full bg-ink-muted" />
+                            En Diseño
                           </Link>
                         ) : (
                           <span className="text-[12px] text-ink-muted">Solicitada</span>

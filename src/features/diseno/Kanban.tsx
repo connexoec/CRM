@@ -176,7 +176,7 @@ function Card({ task: t, assignee, draggable, dragging, renderMeta, onOpen, onDr
             </span>
           )}
           {t.metadata_json.social_post_id && (
-            <span title="Solicitado desde Redes Sociales" className="text-info">
+            <span title="Ligado a una publicación de Redes" className="text-info">
               <Share2 className="h-3 w-3" />
             </span>
           )}
