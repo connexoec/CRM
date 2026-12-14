@@ -18,6 +18,7 @@ function useDatosCeo() {
   const erroresQ = useSysErrors();
   const disenoQ = useTasks('DISENO');
   const sistemasQ = useTasks('SISTEMAS');
+  const seoQ = useTasks('SEO');
   const perfilesQ = useProfiles();
   const { tareas: miTareas } = useMiEspacio();
   return {
@@ -26,6 +27,7 @@ function useDatosCeo() {
     errores: erroresQ.data ?? [],
     tareasDiseno: disenoQ.data ?? [],
     tareasSistemas: sistemasQ.data ?? [],
+    tareasSeo: seoQ.data ?? [],
     perfiles: perfilesQ.data ?? [],
     miTareas,
   };
@@ -76,8 +78,8 @@ export function PanelBandeja() {
 export function PanelCarga() {
   const d = useDatosCeo();
   const filas = useMemo(
-    () => cargaDelEquipo({ perfiles: d.perfiles, tareasDiseno: d.tareasDiseno, tareasSistemas: d.tareasSistemas, miTareas: d.miTareas }),
-    [d.perfiles, d.tareasDiseno, d.tareasSistemas, d.miTareas],
+    () => cargaDelEquipo({ perfiles: d.perfiles, tareasDiseno: d.tareasDiseno, tareasSistemas: d.tareasSistemas, tareasSeo: d.tareasSeo, miTareas: d.miTareas }),
+    [d.perfiles, d.tareasDiseno, d.tareasSistemas, d.tareasSeo, d.miTareas],
   );
   const conCarga = filas.filter((f) => f.total > 0);
   const libres = filas.length - conCarga.length;
@@ -109,7 +111,7 @@ export function PanelCarga() {
                     <span className="num shrink-0 text-[13px] text-ink-primary">{f.total}</span>
                   </div>
                   <p className="truncate text-[11.5px] text-ink-muted" title={ROL_LABEL[f.persona.rol_principal]}>
-                    {[f.diseno > 0 && `Diseño ${f.diseno}`, f.sistemas > 0 && `Sistemas ${f.sistemas}`, f.asignadas > 0 && `Asignadas ${f.asignadas}`].filter(Boolean).join(' · ')}
+                    {[f.diseno > 0 && `Diseño ${f.diseno}`, f.sistemas > 0 && `Sistemas ${f.sistemas}`, f.seo > 0 && `SEO ${f.seo}`, f.asignadas > 0 && `Asignadas ${f.asignadas}`].filter(Boolean).join(' · ')}
                   </p>
                 </div>
               </div>

@@ -14,6 +14,7 @@ const Marketing = lazy(() => import('@/pages/Marketing'));
 const RRHH = lazy(() => import('@/pages/RRHH'));
 const CRM = lazy(() => import('@/pages/CRM'));
 const Sistemas = lazy(() => import('@/pages/Sistemas'));
+const Seo = lazy(() => import('@/pages/Seo'));
 const Permisos = lazy(() => import('@/pages/Permisos'));
 const MiJornada = lazy(() => import('@/pages/MiJornada'));
 const MiEspacio = lazy(() => import('@/pages/MiEspacio'));
@@ -120,6 +121,14 @@ export default function App() {
             element={
               <RequireAccess rule={{ modulo: 'SISTEMAS' }}>
                 <Sistemas />
+              </RequireAccess>
+            }
+          />
+          <Route
+            path="seo"
+            element={
+              <RequireAccess rule={{ modulo: 'SEO' }}>
+                <Seo />
               </RequireAccess>
             }
           />

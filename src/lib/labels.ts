@@ -54,6 +54,7 @@ export const ROL_LABEL: Record<Rol, string> = {
   MARKETING: 'Marketing y Campañas',
   RRHH: 'RR. HH. y Capacitación',
   VENTAS: 'Ventas y Cuentas',
+  SEO: 'SEO y textos web',
 };
 
 export const ROL_CORTO: Record<Rol, string> = {
@@ -64,6 +65,7 @@ export const ROL_CORTO: Record<Rol, string> = {
   MARKETING: 'Marketing',
   RRHH: 'RR. HH.',
   VENTAS: 'Ventas',
+  SEO: 'SEO',
 };
 
 export const MODULO_LABEL: Record<Modulo, string> = {
@@ -74,6 +76,7 @@ export const MODULO_LABEL: Record<Modulo, string> = {
   RRHH: 'RR. HH.',
   VENTAS: 'CRM de ventas',
   SISTEMAS: 'Sistemas',
+  SEO: 'SEO',
 };
 
 export const ESTADO_TAREA_LABEL: Record<TaskEstado, string> = {
@@ -119,6 +122,7 @@ export const TIPO_EVENTO_LABEL: Record<TipoEvento, string> = {
   MARKETING: 'Marketing',
   RRHH: 'RR. HH.',
   VENTAS: 'Ventas',
+  SEO: 'SEO',
   GENERAL: 'General',
 };
 
@@ -396,6 +400,15 @@ export const ESTADO_TAREA_SISTEMAS_LABEL: Record<TaskEstado, string> = {
   EN_DISENO: 'En curso',
   EN_REVISION: 'En pruebas',
   AJUSTES: 'Bloqueada',
+  APROBADO: 'Hecha',
+};
+
+/** Las tareas de SEO con su propio vocabulario (mismos estados de `tasks`). */
+export const ESTADO_TAREA_SEO_LABEL: Record<TaskEstado, string> = {
+  PENDIENTE: 'Por hacer',
+  EN_DISENO: 'En curso',
+  EN_REVISION: 'En revisión',
+  AJUSTES: 'Ajustes',
   APROBADO: 'Hecha',
 };
 

@@ -226,12 +226,12 @@ export interface InformeTrabajo {
 export const SIN_RESPONSABLE = 'sin-responsable';
 
 export function informeTrabajo(
-  d: { perfiles: Profile[]; tareasDiseno: Task[]; tareasSistemas: Task[]; miTareas: UserTask[] },
+  d: { perfiles: Profile[]; tareasDiseno: Task[]; tareasSistemas: Task[]; tareasSeo?: Task[]; miTareas: UserTask[] },
   p: Rango,
   previo: Rango,
   ahora: number,
 ): InformeTrabajo {
-  const tareas = [...d.tareasDiseno, ...d.tareasSistemas];
+  const tareas = [...d.tareasDiseno, ...d.tareasSistemas, ...(d.tareasSeo ?? [])];
   const lista = trabajos(tareas, d.miTareas);
   const hoy = new Date(ahora);
   const carga = new Map(cargaDelEquipo({ ...d, hoy }).map((c) => [c.persona.id, c]));

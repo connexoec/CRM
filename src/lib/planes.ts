@@ -64,6 +64,7 @@ export const AREA_PLAN_LABEL: Record<AreaPlan, string> = {
   RRHH: 'RR. HH.',
   VENTAS: 'Ventas',
   SISTEMAS: 'Sistemas',
+  SEO: 'SEO',
 };
 
 export const ESTADO_PLAN_LABEL: Record<EstadoPlan | 'ATRASADO', string> = {
@@ -81,6 +82,7 @@ export const TIPO_EVENTO_DE_AREA: Record<AreaPlan, TipoEvento> = {
   RRHH: 'RRHH',
   VENTAS: 'VENTAS',
   SISTEMAS: 'SISTEMAS',
+  SEO: 'SEO',
 };
 
 /** Texto opcional: en blanco = nulo (como los triggers de Postgres). */
@@ -97,7 +99,7 @@ export const textoTareasYFechas = (tareas: number, fechas: number): string =>
 // ── ¿Tarea o solo fecha? (0013) ─────────────────────────────────────────────
 
 /** Las áreas con tablero de tareas: sus actividades pueden llegar como tarea. */
-export const TABLERO_DE_AREA: Partial<Record<AreaPlan, TaskArea>> = { DISENO: 'DISENO', SISTEMAS: 'SISTEMAS' };
+export const TABLERO_DE_AREA: Partial<Record<AreaPlan, TaskArea>> = { DISENO: 'DISENO', SISTEMAS: 'SISTEMAS', SEO: 'SEO' };
 
 export const areaConTablero = (area: AreaPlan): boolean => !!TABLERO_DE_AREA[area];
 
@@ -376,7 +378,7 @@ export function tareasDelPlan(
     if (area === 'DISENO') {
       if (d.formato) meta.formato = d.formato;
       if (d.enlaces) meta.entregables = d.enlaces;
-    } else {
+    } else if (area === 'SISTEMAS') {
       meta.categoria = d.categoria ?? 'MANTENIMIENTO';
       if (d.activo_id) meta.activo_id = d.activo_id;
     }

@@ -62,6 +62,20 @@ import { ensureNotificaciones } from './seedNotificaciones';
 import { ensureMejorasRol } from './seedMejorasRol';
 import { ensurePlanes } from './seedPlanes';
 import { ensurePedidos } from './seedPedidos';
+import { ensureSeo } from './seedSeo';
+import {
+  camposPublicados,
+  cargaDe,
+  descripcionDeEnvio,
+  esDeSistemas,
+  puedeRetirar,
+  sanearCampos,
+  tareaAbierta,
+  tieneCambios,
+  tituloDeEnvio,
+  validarBloque,
+  validarEnvio,
+} from '@/lib/seo';
 import { diaEc } from '@/lib/informes';
 import { cambiarActivo, enviarProgramado, filasDelPedido, guardarContenido, puedeVerInforme, revisarContenido, validarPedido } from '@/lib/pedidos';
 import { aplicarCambioTarea, COMENTARIO_MAX, crearTarea, marcarVista, NOTA_MAX, NOTA_TITULO_MAX, puedeComentar, puedeEliminarTarea, puedeVerTarea } from '@/lib/miEspacio';
@@ -82,7 +96,7 @@ import {
   type NuevoAviso,
 } from '@/lib/notificaciones';
 import { accionDeLatido, CIERRE_SIN_SENAL_MS, fechaLocal, periodoActualEn, sumarMeses, validarHorario, zonaValida } from '@/lib/jornada';
-import { CONCEPTOS_PAGO, MODOS_DISTRIBUCION, MODOS_PUENTE } from '@/types/domain';
+import { CONCEPTOS_PAGO, MODOS_DISTRIBUCION, MODOS_PUENTE, MODULOS } from '@/types/domain';
 import type {
   Accion,
   CalendarEvent,
@@ -139,7 +153,7 @@ function load(): DemoDB {
       if (parsed.version === DEMO_VERSION) {
         cache = parsed;
         // Una base guardada antes de existir Sistemas recibe esa área sin reiniciar el resto de la demo.
-        const nuevo = [ensureSistemas(cache), ensureJornadas(cache), ensureMiEspacio(cache), ensureNotificaciones(cache), ensureMejorasRol(cache), ensurePlanes(cache), ensurePedidos(cache)];
+        const nuevo = [ensureSistemas(cache), ensureJornadas(cache), ensureMiEspacio(cache), ensureNotificaciones(cache), ensureMejorasRol(cache), ensurePlanes(cache), ensurePedidos(cache), ensureSeo(cache)];
         if (nuevo.some(Boolean)) persist();
         return cache;
       }
@@ -226,8 +240,18 @@ function moduloDeArea(area: TaskArea): Modulo {
 
 /** Espejo de las políticas `tasks_select` + `tasks_select_solicitante` (0010): ve el área, o es una solicitud que pidió esa persona. */
 function veTarea(p: Profile, db: DemoDB, t: Task): boolean {
-  return canDo(p, db.permissions, moduloDeArea(t.area), 'ver') || esMiSolicitud(t, p.id);
+  if (canDo(p, db.permissions, moduloDeArea(t.area), 'ver') || esMiSolicitud(t, p.id)) return true;
+  // Política `tasks_select_seo` (0022): quien ve SEO sigue lo que ese área le envió a Sistemas.
+  return t.area === 'SISTEMAS' && !!t.metadata_json.seo_bloque_id && canDo(p, db.permissions, 'SEO', 'ver');
 }
+
+/** Errores de SEO con los textos de la base. */
+function bloqueSeo(db: DemoDB, id: string) {
+  const b = db.seoBloques.find((x) => x.id === id);
+  if (!b) throw new HubError('Ese bloque ya no existe.');
+  return b;
+}
+const tareaDelBloque = (db: DemoDB, taskId: string | null) => (taskId ? (db.tasks.find((t) => t.id === taskId) ?? null) : null);
 
 /**
  * Lo que en Postgres hacen los triggers de la migración 0009: crea los avisos (`notif__crear`) y, si una tarea cambió
@@ -439,7 +463,7 @@ function avisarAsignacion(db: DemoDB, lead: Lead, por: string | null) {
 /** Equivalente de `aplicar_permisos_por_defecto`: borra los permisos de la persona y deja los de su rol. */
 function aplicarPermisosPorDefecto(db: DemoDB, userId: string, rol: Profile['rol_principal']) {
   db.permissions = db.permissions.filter((x) => x.user_id !== userId);
-  for (const m of ['DISENO', 'REDES_SOCIALES', 'CALENDARIO', 'MARKETING', 'RRHH', 'VENTAS', 'SISTEMAS'] as Modulo[]) {
+  for (const m of MODULOS) {
     const f = flagsFor(rol, m);
     if (f.puede_ver) db.permissions.push({ id: uid(), user_id: userId, modulo: m, ...f });
   }
@@ -808,6 +832,154 @@ export const demoRepo: Repo = {
     persist();
     emitSistemas();
     return { ...t };
+  },
+
+  // ── SEO: mapa de la web (espejo de la 0022) ───────────────────────────────
+  async seoDisponible() {
+    return true;
+  },
+  async listSeoBloques() {
+    guard('SEO', 'ver');
+    return structuredClone(load().seoBloques).sort((a, b) => a.pagina.localeCompare(b.pagina) || a.orden - b.orden);
+  },
+  async createSeoBloque(input) {
+    const p = guard('SEO', 'crear');
+    const campos = sanearCampos(input.campos);
+    const err = validarBloque({ ...input, campos });
+    if (err) throw new HubError(err);
+    const db = load();
+    const iso = nowIso();
+    const b = {
+      ...input,
+      nombre: input.nombre.trim(),
+      campos,
+      id: uid(),
+      task_id: null,
+      publicado_en: null,
+      publicado_por: null,
+      creado_por: p.id,
+      creado_en: iso,
+      actualizado_por: p.id,
+      actualizado_en: iso,
+    };
+    db.seoBloques.push(b);
+    persist();
+    return structuredClone(b);
+  },
+  async updateSeoBloque(id, patch) {
+    const p = guard('SEO', 'editar');
+    const db = load();
+    const b = bloqueSeo(db, id);
+    const contenido = (['pagina', 'nombre', 'tipo', 'campos', 'comentario'] as const).some(
+      (k) => patch[k] !== undefined && JSON.stringify(patch[k]) !== JSON.stringify(b[k]),
+    );
+    if (contenido && tareaAbierta(tareaDelBloque(db, b.task_id))) {
+      throw new HubError('Este bloque ya está enviado a Sistemas. Retíralo o espera a que lo apliquen para cambiarlo.');
+    }
+    const next = { ...b, ...patch };
+    const err = validarBloque(next);
+    if (err) throw new HubError(err);
+    Object.assign(b, next, { nombre: next.nombre.trim(), actualizado_por: p.id, actualizado_en: nowIso() });
+    persist();
+    return structuredClone(b);
+  },
+  async deleteSeoBloque(id) {
+    guard('SEO', 'eliminar');
+    const db = load();
+    const b = bloqueSeo(db, id);
+    if (tareaAbierta(tareaDelBloque(db, b.task_id))) throw new HubError('Este bloque está enviado a Sistemas: retíralo antes de eliminarlo.');
+    db.seoBloques = db.seoBloques.filter((x) => x.id !== id);
+    persist();
+  },
+  async seoDisponibilidad(desde, hasta) {
+    guard('SEO', 'ver');
+    const db = load();
+    const personas = db.profiles.filter((p) => esDeSistemas(p, db.permissions)).sort((a, b) => a.nombre.localeCompare(b.nombre));
+    const ids = new Set(personas.map((p) => p.id));
+    const cargas: { user_id: string; fecha: string; n: number }[] = [];
+    for (const t of db.tasks) {
+      if (t.area !== 'SISTEMAS' || t.estado === 'APROBADO' || !t.asignado_a || !ids.has(t.asignado_a) || !t.fecha_limite) continue;
+      const fecha = diaEc(t.fecha_limite);
+      if (fecha < desde || fecha > hasta) continue;
+      const previa = cargaDe({ personas: [], cargas }, t.asignado_a, fecha);
+      if (previa) cargas.find((c) => c.user_id === t.asignado_a && c.fecha === fecha)!.n += 1;
+      else cargas.push({ user_id: t.asignado_a, fecha, n: 1 });
+    }
+    return {
+      personas: personas.map((p) => ({
+        id: p.id,
+        nombre: p.nombre,
+        horarios: structuredClone(db.horarios.filter((h) => h.user_id === p.id && h.periodo <= hasta.slice(0, 7))),
+      })),
+      cargas,
+    };
+  },
+  async enviarSeoBloque(id, envio) {
+    const p = guard('SEO', 'editar', 'No tienes permiso para enviar cambios de SEO.');
+    const db = load();
+    const b = bloqueSeo(db, id);
+    const aCargo = db.profiles.filter((x) => esDeSistemas(x, db.permissions)).map((x) => x.id);
+    const err = validarEnvio(b, tareaDelBloque(db, b.task_id), envio, aCargo);
+    if (err) throw new HubError(err);
+    const iso = nowIso();
+    const t: Task = {
+      id: uid(),
+      area: 'SISTEMAS',
+      titulo: tituloDeEnvio(b),
+      descripcion: descripcionDeEnvio(b, envio.nota),
+      estado: 'PENDIENTE',
+      prioridad: envio.prioridad,
+      creado_por: p.id,
+      asignado_a: envio.responsable_id,
+      fecha_inicio: null,
+      fecha_limite: envio.fecha_limite,
+      etiquetas: ['seo'],
+      metadata_json: { categoria: 'DESARROLLO', solicitud: true, seo_bloque_id: b.id },
+      creado_en: iso,
+      actualizado_en: iso,
+      completada_en: null,
+      fecha_de_direccion: isCeo(p),
+    };
+    db.tasks.unshift(t);
+    b.task_id = t.id;
+    b.actualizado_por = p.id;
+    b.actualizado_en = iso;
+    notificar(db, avisosDeTarea(null, t, p.id, db.profiles, db.permissions));
+    persist();
+    emitSistemas();
+    return { ...t };
+  },
+  async retirarSeoBloque(id) {
+    guard('SEO', 'editar', 'No tienes permiso para retirar envíos de SEO.');
+    const db = load();
+    const b = bloqueSeo(db, id);
+    const t = tareaDelBloque(db, b.task_id);
+    const err = puedeRetirar(t, t ? db.comments.filter((c) => c.task_id === t.id).length : 0);
+    if (err || !t) throw new HubError(err ?? 'Ese bloque no está enviado.');
+    db.tasks = db.tasks.filter((x) => x.id !== t.id);
+    db.notificaciones = avisosSinEntidad(db.notificaciones, t.id);
+    b.task_id = null;
+    persist();
+    emitSistemas();
+  },
+  async publicarSeoBloque(id) {
+    const p = guard('SEO', 'editar', 'No tienes permiso para publicar cambios de SEO.');
+    const db = load();
+    const b = bloqueSeo(db, id);
+    if (tareaAbierta(tareaDelBloque(db, b.task_id))) throw new HubError('La tarea de Sistemas sigue abierta: márcalo como publicado cuando la aprueben.');
+    if (!b.task_id && !tieneCambios(b)) throw new HubError('No hay cambios que publicar.');
+    const iso = nowIso();
+    Object.assign(b, {
+      campos: camposPublicados(b.campos),
+      comentario: '',
+      task_id: null,
+      publicado_en: iso,
+      publicado_por: p.id,
+      actualizado_por: p.id,
+      actualizado_en: iso,
+    });
+    persist();
+    return structuredClone(b);
   },
 
   // ── Calendario ────────────────────────────────────────────────────────────

@@ -413,7 +413,9 @@ export function PreparacionTab({ perfiles, yo }: Props) {
                 onEliminar={() => setConfirmar('borrar')}
                 onRetirar={() => setConfirmar('retirar')}
                 onVerEnCalendario={() => navigate(`/calendario?mes=${activo.periodo}`)}
-                onVerTablero={() => navigate(activo.area === 'SISTEMAS' ? '/sistemas?tab=tareas' : activo.area === 'REDES' ? '/redes' : '/diseno')}
+                onVerTablero={() =>
+                  navigate(activo.area === 'SISTEMAS' ? '/sistemas?tab=tareas' : activo.area === 'SEO' ? '/seo?tab=tareas' : activo.area === 'REDES' ? '/redes' : '/diseno')
+                }
               />
             )}
 

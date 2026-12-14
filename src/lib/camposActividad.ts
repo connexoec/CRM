@@ -109,6 +109,12 @@ export const FORMULARIO_POR_AREA: Partial<Record<AreaPlan, FormularioArea>> = {
       { ...ETIQUETAS, placeholder: 'backup, producción, seguridad' },
     ],
   },
+  SEO: {
+    tituloPlaceholder: 'Ej.: Reescribir los textos de la portada',
+    detalleEtiqueta: 'Detalle',
+    detallePlaceholder: 'Qué hay que investigar o escribir, palabras clave, páginas…',
+    campos: [PRIORIDAD, responsable('Responsable'), { ...ETIQUETAS, placeholder: 'palabras clave, portada, google' }],
+  },
 };
 
 export const camposDe = (area: AreaPlan): CampoActividad[] => FORMULARIO_POR_AREA[area]?.campos ?? [];

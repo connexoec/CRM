@@ -14,9 +14,11 @@ import {
   useVendedores,
 } from '@/hooks/useHub';
 import { useMiEspacio, useMisNotas } from '@/hooks/useMiEspacio';
+import { useSeoBloques, useSeoDisponible } from '@/hooks/useSeo';
 import { agregarReciente, indexar, leerRecientes, type EntradaIndexada, type Reciente } from '@/lib/busqueda';
 import {
   entradasAplicaciones,
+  entradasBloquesWeb,
   entradasCampanas,
   entradasCandidatos,
   entradasClientes,
@@ -27,6 +29,7 @@ import {
   entradasProspectos,
   entradasPublicaciones,
   entradasRequerimientos,
+  entradasTareasSeo,
   entradasTareasSistemas,
   entradasVendedores,
   nombreDePerfiles,
@@ -48,10 +51,14 @@ export function useIndiceBusqueda(activo: boolean): { indice: EntradaIndexada[];
   const verRrhh = ver('RRHH');
   const verVentas = ver('VENTAS');
   const verSis = ver('SISTEMAS');
+  const seoOk = useSeoDisponible(ver('SEO'));
+  const verSeo = ver('SEO') && seoOk.data === true;
 
   const perfilesQ = useProfiles();
   const disenoQ = useTasks('DISENO', verDiseno);
   const sistemasQ = useTasks('SISTEMAS', verSis);
+  const seoQ = useTasks('SEO', verSeo);
+  const bloquesQ = useSeoBloques(verSeo);
   const postsQ = usePosts(verRedes);
   const eventosQ = useEvents(verCal);
   const campanasQ = useCampaigns(verMkt);
@@ -64,7 +71,7 @@ export function useIndiceBusqueda(activo: boolean): { indice: EntradaIndexada[];
   const mi = useMiEspacio();
   const notasQ = useMisNotas(activo && mi.disponible);
 
-  const consultas = [disenoQ, sistemasQ, postsQ, eventosQ, campanasQ, candidatosQ, leadsQ, clientesQ, vendedoresQ, appsQ, erroresQ, notasQ];
+  const consultas = [disenoQ, sistemasQ, postsQ, eventosQ, campanasQ, candidatosQ, leadsQ, clientesQ, vendedoresQ, appsQ, erroresQ, notasQ, seoQ, bloquesQ];
   // Solo cuenta la primera carga: con datos en caché se busca al instante y se refresca por detrás.
   const cargando = activo && (mi.cargando || consultas.some((q) => q.isFetching && q.data === undefined));
 
@@ -83,6 +90,8 @@ export function useIndiceBusqueda(activo: boolean): { indice: EntradaIndexada[];
       ...entradasClientes(clientesQ.data ?? [], (id) => vendedoresQ.data?.find((v) => v.id === id)?.nombre ?? null),
       ...entradasVendedores(vendedoresQ.data ?? []),
       ...entradasTareasSistemas(sistemasQ.data ?? [], nombre),
+      ...entradasBloquesWeb(bloquesQ.data ?? []),
+      ...entradasTareasSeo(seoQ.data ?? [], nombre),
       ...entradasAplicaciones(appsQ.data ?? []),
       ...entradasErrores(erroresQ.data ?? [], appsQ.data ?? []),
     ];
@@ -105,6 +114,8 @@ export function useIndiceBusqueda(activo: boolean): { indice: EntradaIndexada[];
     sistemasQ.data,
     appsQ.data,
     erroresQ.data,
+    seoQ.data,
+    bloquesQ.data,
   ]);
 
   return { indice, cargando };

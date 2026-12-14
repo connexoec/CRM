@@ -72,6 +72,7 @@ export function CifrasTab() {
   const perfiles = useProfiles();
   const diseno = useTasks('DISENO');
   const sistemas = useTasks('SISTEMAS');
+  const seo = useTasks('SEO');
   const mias = useMiEspacio();
   const horarios = useHorarios();
   const sesiones = useSesiones(previo.desde, periodo.hasta);
@@ -88,7 +89,7 @@ export function CifrasTab() {
   const errores = useSysErrors();
 
   const grupos = {
-    trabajo: [perfiles, diseno, sistemas],
+    trabajo: [perfiles, diseno, sistemas, seo],
     jornadas: [perfiles, horarios, sesiones, actividad],
     comercial: [ventas, leads, vendedores, lecturas, campanas, metricas, presupuestos],
     resto: [candidatos, errores, sistemas],
@@ -97,7 +98,7 @@ export function CifrasTab() {
   const falla = (g: { isError: boolean }[]) => g.some((q) => q.isError);
 
   const informe = {
-    trabajo: informeTrabajo({ perfiles: perfiles.data ?? [], tareasDiseno: diseno.data ?? [], tareasSistemas: sistemas.data ?? [], miTareas: mias.tareas }, periodo, previo, ahora),
+    trabajo: informeTrabajo({ perfiles: perfiles.data ?? [], tareasDiseno: diseno.data ?? [], tareasSistemas: sistemas.data ?? [], tareasSeo: seo.data ?? [], miTareas: mias.tareas }, periodo, previo, ahora),
     jornadas: informeJornadas({ perfiles: perfiles.data ?? [], horarios: horarios.data ?? [], sesiones: sesiones.data ?? [], actividad: actividad.data ?? [] }, periodo, previo, ahora),
     comercial: informeComercial(
       {

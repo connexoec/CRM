@@ -387,6 +387,7 @@ export interface DatosCifras {
   perfiles: Profile[];
   tareasDiseno?: Task[];
   tareasSistemas?: Task[];
+  tareasSeo?: Task[];
   miTareas?: UserTask[];
   horarios?: WorkSchedule[];
   sesiones?: WorkSession[];
@@ -423,6 +424,16 @@ export function cifrasDelArea(persona: Profile, d: DatosCifras, r: Rango, ahora:
       dato('Requerimientos nuevos', t.creadas);
       dato('Requerimientos aprobados', t.terminadas);
       dato('Aprobados a tiempo', puntualidad(t.aTiempo, t.conFecha));
+      break;
+    }
+    case 'SEO': {
+      const envios = (d.tareasSistemas ?? []).filter((t) => {
+        if (!t.metadata_json?.seo_bloque_id || t.creado_por !== persona.id) return false;
+        const dia = diaEc(t.creado_en);
+        return dia >= r.desde && dia <= r.hasta;
+      });
+      dato('Cambios de la web enviados', envios.length);
+      dato('De ellos, ya hechos', envios.filter((t) => t.estado === 'APROBADO').length);
       break;
     }
     case 'REDES': {
@@ -486,7 +497,7 @@ export function cifrasDelArea(persona: Profile, d: DatosCifras, r: Rango, ahora:
   }
 
   const suyo = informeTrabajo(
-    { perfiles: d.perfiles, tareasDiseno: d.tareasDiseno ?? [], tareasSistemas: d.tareasSistemas ?? [], miTareas: d.miTareas ?? [] },
+    { perfiles: d.perfiles, tareasDiseno: d.tareasDiseno ?? [], tareasSistemas: d.tareasSistemas ?? [], tareasSeo: d.tareasSeo ?? [], miTareas: d.miTareas ?? [] },
     r,
     r,
     ahora,

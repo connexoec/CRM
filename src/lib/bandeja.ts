@@ -179,6 +179,7 @@ export interface CargaPersona {
   persona: Profile;
   diseno: number;
   sistemas: number;
+  seo: number;
   /** Tareas de Mi espacio que Dirección le asignó y siguen abiertas. */
   asignadas: number;
   vencidas: number;
@@ -191,6 +192,7 @@ interface EntradaCarga {
   perfiles: Profile[];
   tareasDiseno: Task[];
   tareasSistemas: Task[];
+  tareasSeo?: Task[];
   miTareas: UserTask[];
   hoy?: Date;
 }
@@ -199,8 +201,8 @@ interface EntradaCarga {
  * Cuánto tiene cada persona activa (menos el CEO). Quien tiene más vencidas y, luego, más trabajo va primero; quien está libre queda al
  * final, en orden alfabético. No mide horas ni esfuerzo: solo cuenta lo abierto, porque el Hub no tiene estimaciones.
  */
-export function cargaDelEquipo({ perfiles, tareasDiseno, tareasSistemas, miTareas, hoy = new Date() }: EntradaCarga): CargaPersona[] {
-  const abiertasTareas = [...tareasDiseno, ...tareasSistemas].filter((t) => !tareaHecha(t));
+export function cargaDelEquipo({ perfiles, tareasDiseno, tareasSistemas, tareasSeo = [], miTareas, hoy = new Date() }: EntradaCarga): CargaPersona[] {
+  const abiertasTareas = [...tareasDiseno, ...tareasSistemas, ...tareasSeo].filter((t) => !tareaHecha(t));
   const asignadas = miTareas.filter((t) => esAsignada(t) && estaAbierta(t));
   return perfiles
     .filter((p) => p.activo && p.rol_principal !== 'CEO')
@@ -210,14 +212,16 @@ export function cargaDelEquipo({ perfiles, tareasDiseno, tareasSistemas, miTarea
       const vencidas = suyas.filter((t) => tareaVencida(t, hoy)).length + asig.filter((t) => plazoDe(t, hoy) === 'VENCIDA').length;
       const diseno = suyas.filter((t) => t.area === 'DISENO').length;
       const sistemas = suyas.filter((t) => t.area === 'SISTEMAS').length;
+      const seo = suyas.filter((t) => t.area === 'SEO').length;
       return {
         persona,
         diseno,
         sistemas,
+        seo,
         asignadas: asig.length,
         vencidas,
         sinAbrir: asig.filter((t) => !t.visto_en).length,
-        total: diseno + sistemas + asig.length,
+        total: diseno + sistemas + seo + asig.length,
       };
     })
     .sort((a, b) => b.vencidas - a.vencidas || b.total - a.total || a.persona.nombre.localeCompare(b.persona.nombre, 'es'));

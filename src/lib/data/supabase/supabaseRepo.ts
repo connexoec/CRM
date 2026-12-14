@@ -31,6 +31,8 @@ import type {
   PrivacyAcceptance,
   Profile,
   Sede,
+  SeoBloque,
+  SeoDisponibilidad,
   SocialIdea,
   SocialPost,
   SyncRun,
@@ -110,6 +112,10 @@ const RESTRICCIONES: [RegExp, string][] = [
   [/cal_plan_items_titulo_check/, 'El título de la actividad debe tener entre 1 y 160 caracteres.'],
   [/cal_plan_items_descripcion_check/, 'El detalle de la actividad es demasiado largo (máximo 2000 caracteres).'],
   [/chk_plan_item_fechas/, 'El fin debe ser posterior al inicio, y una actividad dura hasta 31 días.'],
+  [/seo_bloques_pagina_check/, 'La ruta de la página debe empezar con «/» y usar solo minúsculas, números y guiones.'],
+  [/seo_bloques_nombre_check/, 'El nombre del bloque debe tener entre 1 y 120 caracteres.'],
+  [/seo_bloques_campos_check/, 'Algún texto no es válido: hasta 60 textos de 2000 caracteres por bloque.'],
+  [/seo_bloques_comentario_check/, 'El comentario es muy largo (máximo 4000 caracteres).'],
 ];
 
 /** La migración 0007 (jornadas) todavía no se aplicó: la tabla o la función no existen para PostgREST. */
@@ -483,6 +489,52 @@ export const supabaseRepo: Repo = {
         p_fecha_limite: input.fecha_limite ?? null,
       }),
     );
+  },
+
+  // ── SEO: mapa de la web (migración 0022) ──────────────────────────────────
+  async seoDisponible() {
+    const { data, error } = await sb().rpc('seo_disponible');
+    if (error) {
+      if (esFaltaMigracion(error)) return false;
+      fail(error);
+    }
+    return data === true;
+  },
+  async listSeoBloques() {
+    return must<SeoBloque[]>(sb().from('seo_bloques').select('*').order('pagina').order('orden').order('creado_en'));
+  },
+  async createSeoBloque(input) {
+    const creado_por = await uidOrThrow();
+    return must<SeoBloque>(sb().from('seo_bloques').insert({ ...input, creado_por }).select().single());
+  },
+  async updateSeoBloque(id, patch) {
+    return must<SeoBloque>(sb().from('seo_bloques').update(patch).eq('id', id).select().single());
+  },
+  async deleteSeoBloque(id) {
+    const { data, error } = await sb().from('seo_bloques').delete().eq('id', id).select('id');
+    if (error) fail(error);
+    if (!data?.length) throw new HubError('No tienes permiso para hacer esto, o el elemento ya no existe.');
+  },
+  async seoDisponibilidad(desde, hasta) {
+    return must<SeoDisponibilidad>(sb().rpc('seo_disponibilidad', { p_desde: desde, p_hasta: hasta }));
+  },
+  async enviarSeoBloque(id, envio) {
+    return must<Task>(
+      sb().rpc('seo_enviar', {
+        p_bloque: id,
+        p_responsable: envio.responsable_id,
+        p_fecha_limite: envio.fecha_limite,
+        p_prioridad: envio.prioridad,
+        p_nota: envio.nota,
+      }),
+    );
+  },
+  async retirarSeoBloque(id) {
+    const { error } = await sb().rpc('seo_retirar', { p_bloque: id });
+    if (error) fail(error);
+  },
+  async publicarSeoBloque(id) {
+    return must<SeoBloque>(sb().rpc('seo_publicar', { p_bloque: id }));
   },
 
   // ── Calendario ────────────────────────────────────────────────────────────

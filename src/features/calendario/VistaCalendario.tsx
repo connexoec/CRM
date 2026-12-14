@@ -39,6 +39,7 @@ export function VistaCalendario({ area, onAbrir, onCrearDia }: VistaCalendarioPr
   const canCreate = can('CALENDARIO', 'crear');
   const editaDiseno = can('DISENO', 'editar');
   const editaSistemas = can('SISTEMAS', 'editar');
+  const editaSeo = can('SEO', 'editar');
   const actualizarTarea = useUpdateTask();
 
   const propias = useMemo(() => areasDeCalendario(profile, perms), [profile, perms]);
@@ -50,13 +51,16 @@ export function VistaCalendario({ area, onAbrir, onCrearDia }: VistaCalendarioPr
   const conSistemas = incluye('SISTEMAS');
   const conRrhh = incluye('RRHH');
   const conVentas = incluye('VENTAS');
+  const conSeo = incluye('SEO');
 
   const events = useEvents(verEventos);
   const access = useEventAccess(verEventos);
   const tasks = useTasks('DISENO', conDiseno);
   const posts = usePosts(conRedes);
   const campanas = useCampaigns(conMarketing);
-  const tareasSistemas = useTasks('SISTEMAS', conSistemas);
+  // Quien sigue SEO también lee lo que ese área mandó a Sistemas (la base solo le entrega esas tareas).
+  const tareasSistemas = useTasks('SISTEMAS', conSistemas || conSeo);
+  const tareasSeo = useTasks('SEO', conSeo);
   const activosSistemas = useSysApps(conSistemas);
   const candidatos = useCandidates(conRrhh);
   const leads = useLeads(conVentas);
@@ -80,7 +84,10 @@ export function VistaCalendario({ area, onAbrir, onCrearDia }: VistaCalendarioPr
     // Lo que no entra se descarta aunque ya esté en caché por otra pantalla.
     const diseno = conDiseno ? (tasks.data ?? []) : [];
     const sistemas = conSistemas ? (tareasSistemas.data ?? []) : [];
-    const tareaPorId = new Map([...diseno, ...sistemas].map((t) => [t.id, t]));
+    const seo = conSeo ? (tareasSeo.data ?? []) : [];
+    // En «Calendario» con ambas áreas ya salen en la capa de Sistemas; no se repiten.
+    const envios = conSeo && !conSistemas ? (tareasSistemas.data ?? []).filter((t) => !!t.metadata_json.seo_bloque_id) : [];
+    const tareaPorId = new Map([...diseno, ...sistemas, ...seo].map((t) => [t.id, t]));
     return buildItems({
       events: eventos,
       tasks: diseno,
@@ -90,16 +97,18 @@ export function VistaCalendario({ area, onAbrir, onCrearDia }: VistaCalendarioPr
       activos: conSistemas ? (activosSistemas.data ?? []) : [],
       candidatos: conRrhh ? (candidatos.data ?? []) : [],
       leads: conVentas ? (leads.data ?? []) : [],
+      tareasSeo: seo,
+      enviosSeo: envios,
       incluirHechas: !!area,
       capas: area ? new Set(TIPOS_EVENTO) : capas,
     }).map((i) => {
-      const edita = !i.hecho && ((i.origen === 'tarea' && editaDiseno) || (i.origen === 'tarea-sistemas' && editaSistemas));
+      const edita = !i.hecho && ((i.origen === 'tarea' && editaDiseno) || (i.origen === 'tarea-sistemas' && editaSistemas) || (i.origen === 'tarea-seo' && editaSeo));
       const tarea = edita ? tareaPorId.get(i.refId) : undefined;
       // La fecha que manda Dirección General solo la mueve un CEO.
       if (tarea && !puedeCambiarFechas(profile, tarea, profiles)) return { ...i, movible: false, sub: 'Fecha fijada por Dirección General' };
       return { ...i, movible: edita };
     });
-  }, [eventos, tasks.data, posts.data, campanas.data, tareasSistemas.data, activosSistemas.data, candidatos.data, leads.data, conDiseno, conRedes, conMarketing, conSistemas, conRrhh, conVentas, area, capas, editaDiseno, editaSistemas, profile, profiles]);
+  }, [eventos, tasks.data, posts.data, campanas.data, tareasSistemas.data, tareasSeo.data, activosSistemas.data, candidatos.data, leads.data, conDiseno, conRedes, conMarketing, conSistemas, conRrhh, conVentas, conSeo, area, capas, editaDiseno, editaSistemas, editaSeo, profile, profiles]);
 
   const hayMovibles = items.some((i) => i.movible);
   const eventById = useMemo(() => new Map(eventos.map((e) => [e.id, e])), [eventos]);
@@ -146,12 +155,14 @@ export function VistaCalendario({ area, onAbrir, onCrearDia }: VistaCalendarioPr
     else if (item.origen === 'activo') navigate(`/sistemas?tab=aplicaciones&app=${item.refId}`);
     else if (item.origen === 'candidato') navigate(`/rrhh?tab=pipeline&candidato=${item.refId}`);
     else if (item.origen === 'lead') navigate(`/crm?tab=leads&lead=${item.refId}`);
+    else if (item.origen === 'tarea-seo') navigate(`/seo?tab=tareas&tarea=${item.refId}`);
+    else if (item.origen === 'envio-seo') navigate(`/seo?bloque=${item.refId}`);
     else navigate(`/redes?publicacion=${item.refId}`);
   }
 
   /** Arrastrar una tarea a otro día cambia su fecha límite (la base vuelve a comprobar el permiso). */
   function reprogramar(item: CalItem, desde: Date, hasta: Date) {
-    const lista = item.origen === 'tarea' ? tasks.data : tareasSistemas.data;
+    const lista = item.origen === 'tarea' ? tasks.data : item.origen === 'tarea-seo' ? tareasSeo.data : tareasSistemas.data;
     const tarea = lista?.find((t) => t.id === item.refId);
     const patch = tarea ? moverTarea(tarea, desde, hasta) : null;
     if (!tarea || !patch) return;

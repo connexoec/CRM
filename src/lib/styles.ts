@@ -55,6 +55,7 @@ export const TIPO_EVENTO_STYLE: Record<TipoEvento, { dot: string; chip: string; 
   MARKETING: { dot: 'bg-rose', chip: 'border-rose/30 bg-rose/10 text-rose', bar: 'border-l-rose' },
   RRHH: { dot: 'bg-teal', chip: 'border-teal/30 bg-teal/10 text-teal', bar: 'border-l-teal' },
   VENTAS: { dot: 'bg-lime', chip: 'border-lime/30 bg-lime/10 text-lime', bar: 'border-l-lime' },
+  SEO: { dot: 'bg-fucsia', chip: 'border-fucsia/30 bg-fucsia/10 text-fucsia', bar: 'border-l-fucsia' },
   GENERAL: { dot: 'bg-ink-muted', chip: 'border-line-strong bg-veil/[0.06] text-ink-secondary', bar: 'border-l-ink-muted' },
 };
 

@@ -5,7 +5,8 @@
  * donde la persona tiene «ver». Estas funciones solo eligen qué texto se muestra, qué se puede buscar y a dónde lleva.
  * Lógica pura (sin React): `lib/busqueda.ts` hace la búsqueda.
  */
-import type { Campaign, Candidate, CalendarEvent, Cliente, Lead, Profile, SocialPost, SysApp, SysError, Task, UserNote, UserTask, Vendedor } from '@/types/domain';
+import type { Campaign, Candidate, CalendarEvent, Cliente, Lead, Profile, SeoBloque, SocialPost, SysApp, SysError, Task, UserNote, UserTask, Vendedor } from '@/types/domain';
+import { nombreDePagina, tieneCambios } from '@/lib/seo';
 import type { EntradaBusqueda } from '@/lib/busqueda';
 import { fmtDay } from '@/lib/format';
 import {
@@ -18,6 +19,7 @@ import {
   ESTADO_MI_TAREA_LABEL,
   ESTADO_POST_LABEL,
   ESTADO_TAREA_LABEL,
+  ESTADO_TAREA_SEO_LABEL,
   ESTADO_TAREA_SISTEMAS_LABEL,
   ESTADO_CAMPANA_LABEL,
   ETAPA_LABEL,
@@ -157,6 +159,40 @@ export function entradasVendedores(vendedores: Vendedor[]): EntradaBusqueda[] {
     campos: [v.email ?? '', v.ruc ?? ''],
     reciente: v.sync_en,
   }));
+}
+
+// ── SEO ────────────────────────────────────────────────────────────────────
+
+export function entradasBloquesWeb(bloques: SeoBloque[]): EntradaBusqueda[] {
+  return bloques.map((b) => ({
+    clave: clave('BLOQUE_WEB', b.id),
+    tipo: 'BLOQUE_WEB',
+    titulo: b.nombre,
+    detalle: unir('SEO', nombreDePagina(b.pagina), tieneCambios(b) && 'Con cambios'),
+    ruta: `/seo?bloque=${b.id}`,
+    campos: [
+      b.campos
+        .map((c) => `${c.actual} ${c.nuevo ?? ''}`)
+        .join(' ')
+        .slice(0, 1500),
+      corto(b.comentario),
+    ],
+    reciente: b.actualizado_en,
+  }));
+}
+
+export function entradasTareasSeo(tareas: Task[], nombre: NombreDe): EntradaBusqueda[] {
+  return tareas
+    .filter((t) => t.area === 'SEO')
+    .map((t) => ({
+      clave: clave('TAREA_SEO', t.id),
+      tipo: 'TAREA_SEO',
+      titulo: t.titulo,
+      detalle: unir(ESTADO_TAREA_SEO_LABEL[t.estado], nombre(t.asignado_a) ?? 'Sin asignar'),
+      ruta: `/seo?tab=tareas&tarea=${t.id}`,
+      campos: [corto(t.descripcion), t.etiquetas.join(' ')],
+      reciente: t.actualizado_en,
+    }));
 }
 
 // ── Sistemas ───────────────────────────────────────────────────────────────

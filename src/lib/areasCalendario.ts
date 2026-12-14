@@ -14,6 +14,7 @@ export const MODULO_DE_AREA: Record<AreaPlan, Modulo> = {
   RRHH: 'RRHH',
   VENTAS: 'VENTAS',
   SISTEMAS: 'SISTEMAS',
+  SEO: 'SEO',
 };
 
 /** Capas del calendario que son de cada área. */
@@ -24,6 +25,7 @@ export const TIPOS_DE_AREA: Record<AreaPlan, readonly TipoEvento[]> = {
   RRHH: ['RRHH', 'CAPACITACION'],
   VENTAS: ['VENTAS'],
   SISTEMAS: ['SISTEMAS'],
+  SEO: ['SEO'],
 };
 
 /** Es su área (y puede ver el módulo), o trabaja en ella porque el CEO le dio permiso de editar. */

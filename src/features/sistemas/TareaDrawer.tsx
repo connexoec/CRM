@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Bug, CalendarDays, Server, Trash2 } from 'lucide-react';
+import { Bug, CalendarDays, LayoutTemplate, Server, Trash2 } from 'lucide-react';
 import { Avatar, Button, ConfirmModal, Drawer } from '@/components/ui';
 import { Field } from '@/components/shared';
 import { Comments } from '@/features/diseno/TaskDrawer';
@@ -114,6 +114,17 @@ export function TareaDrawer({ task, activos, errores, onClose, onAbrirError, onA
                 <span className="num">{fmtDate(task.creado_en)}</span>
               </Field>
             </div>
+
+            {task.metadata_json.seo_bloque_id && can('SEO', 'ver') && (
+              <Link
+                to={`/seo?bloque=${task.metadata_json.seo_bloque_id}`}
+                className="flex items-center gap-2.5 rounded-md border border-info/30 bg-info/[0.07] px-3.5 py-2.5 text-[12.5px] text-ink-secondary transition-colors hover:bg-info/[0.12]"
+              >
+                <LayoutTemplate className="h-3.5 w-3.5 shrink-0 text-info" aria-hidden />
+                <span className="min-w-0 flex-1">Cambio de textos de la web pedido por SEO.</span>
+                <span className="shrink-0 text-xs font-medium text-info">Ver la vista previa</span>
+              </Link>
+            )}
 
             {(errorOrigen || activo) && (
               <div className="space-y-2">

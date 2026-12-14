@@ -26,6 +26,8 @@ export type TipoBusqueda =
   | 'PROSPECTO'
   | 'CLIENTE'
   | 'VENDEDOR'
+  | 'BLOQUE_WEB'
+  | 'TAREA_SEO'
   | 'TAREA_SISTEMAS'
   | 'APLICACION'
   | 'ERROR';
@@ -43,6 +45,8 @@ export const TIPOS_BUSQUEDA: TipoBusqueda[] = [
   'PROSPECTO',
   'CLIENTE',
   'VENDEDOR',
+  'BLOQUE_WEB',
+  'TAREA_SEO',
   'TAREA_SISTEMAS',
   'APLICACION',
   'ERROR',
@@ -61,6 +65,8 @@ export const TIPO_BUSQUEDA_GRUPO: Record<TipoBusqueda, string> = {
   PROSPECTO: 'Prospectos',
   CLIENTE: 'Clientes',
   VENDEDOR: 'Vendedores',
+  BLOQUE_WEB: 'Textos de la web',
+  TAREA_SEO: 'Tareas de SEO',
   TAREA_SISTEMAS: 'Tareas de Sistemas',
   APLICACION: 'Aplicaciones',
   ERROR: 'Errores',
@@ -79,6 +85,8 @@ export const TIPO_BUSQUEDA_SINGULAR: Record<TipoBusqueda, string> = {
   PROSPECTO: 'Prospecto',
   CLIENTE: 'Cliente',
   VENDEDOR: 'Vendedor',
+  BLOQUE_WEB: 'Bloque web',
+  TAREA_SEO: 'Tarea de SEO',
   TAREA_SISTEMAS: 'Tarea de Sistemas',
   APLICACION: 'Aplicación',
   ERROR: 'Error',

@@ -9,6 +9,7 @@ import { ensureMiEspacio } from './seedMiEspacio';
 import { ensureNotificaciones } from './seedNotificaciones';
 import { ensureMejorasRol } from './seedMejorasRol';
 import { ensurePlanes } from './seedPlanes';
+import { ensureSeo } from './seedSeo';
 import { ensurePedidos } from './seedPedidos';
 import { WIKI_RRHH_INDICADORES, WIKI_RRHH_PIPELINE, WIKI_RRHH_RUC } from './seedWikiRrhh';
 import { WIKI_MKT_APROBACION, WIKI_MKT_METRICAS, WIKI_MKT_UTM } from './seedWikiMarketing';
@@ -46,6 +47,7 @@ import type {
   UtmLink,
   WikiDoc,
   Rol,
+  SeoBloque,
 } from '@/types/domain';
 
 /** Estado completo de la base en modo demo. */
@@ -106,6 +108,8 @@ export interface DemoDB {
   // Pedidos de Dirección (0016; los agrega `ensurePedidos`; ver seedPedidos.ts). Las tareas viven en `miTareas`.
   informes: InformeEscrito[];
   pedidos: PedidoProgramado[];
+  // Área SEO (0022; la agrega `ensureSeo`; ver seedSeo.ts): el mapa de la web. Sus tareas y su guía viven en tasks / wiki.
+  seoBloques: SeoBloque[];
 }
 
 /** Súbelo cuando cambie la forma o el contenido de la semilla: fuerza a re-sembrar la demo. */
@@ -620,5 +624,6 @@ export function buildSeed(): DemoDB {
   ensureMejorasRol(db);
   ensurePlanes(db);
   ensurePedidos(db);
+  ensureSeo(db);
   return db;
 }

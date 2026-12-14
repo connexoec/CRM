@@ -37,6 +37,7 @@ const TIPO_POR_ROL: Record<Rol, TipoEvento> = {
   MARKETING: 'CAMPANA',
   RRHH: 'CAPACITACION',
   VENTAS: 'VENTAS',
+  SEO: 'SEO',
 };
 
 const VIS_ICON = { GLOBAL: Globe, AREA: Users, PRIVADO: Lock } as const;

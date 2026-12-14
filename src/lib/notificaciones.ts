@@ -1,6 +1,6 @@
 import { canDo } from '@/lib/permissions';
 import { fmtDay, fmtMonthYear, parseDia } from '@/lib/format';
-import { ESTADO_TAREA_LABEL, ESTADO_TAREA_SISTEMAS_LABEL, MODULO_LABEL } from '@/lib/labels';
+import { ESTADO_TAREA_LABEL, ESTADO_TAREA_SEO_LABEL, ESTADO_TAREA_SISTEMAS_LABEL, MODULO_LABEL } from '@/lib/labels';
 import { AREA_PLAN_LABEL, inicioDelPeriodo, TABLERO_DE_AREA, textoActividades, textoElementosYFechas, textoTareasYFechas } from '@/lib/planes';
 import type {
   CalPlan,
@@ -343,7 +343,9 @@ export function textoAviso(n: Notificacion, perfiles: Profile[]): TextoAviso {
   const titulo = d.titulo?.trim() || 'Sin título';
   const area = d.area ? MODULO_LABEL[d.area] : '';
   const sistemas = d.area === 'SISTEMAS';
-  const cosa = sistemas ? 'una tarea' : 'un requerimiento';
+  // En Sistemas y en SEO se habla de tareas; en Diseño, de requerimientos.
+  const deTareas = sistemas || d.area === 'SEO';
+  const cosa = deTareas ? 'una tarea' : 'un requerimiento';
   const extracto = d.fragmento?.trim() || undefined;
 
   switch (n.tipo) {
@@ -354,12 +356,12 @@ export function textoAviso(n: Notificacion, perfiles: Profile[]): TextoAviso {
     case 'TAREA_COMENTARIO':
       return { titulo: `${actor} comentó una tarea`, detalle: titulo, extracto };
     case 'REQ_NUEVO':
-      return { titulo: `${actor} creó ${sistemas ? 'una tarea nueva' : 'un requerimiento nuevo'} en ${area}`, detalle: titulo };
+      return { titulo: `${actor} creó ${deTareas ? 'una tarea nueva' : 'un requerimiento nuevo'} en ${area}`, detalle: titulo };
     case 'REQ_ASIGNADO':
       return { titulo: `${actor} te asignó ${cosa}`, detalle: titulo };
     case 'REQ_ESTADO': {
       if (d.aprobar) return { titulo: `${actor} envió ${n.entidad_tipo === 'CAMPANA' ? 'una campaña' : 'un diseño'} para tu aprobación`, detalle: titulo };
-      const etiquetas = sistemas ? ESTADO_TAREA_SISTEMAS_LABEL : ESTADO_TAREA_LABEL;
+      const etiquetas = sistemas ? ESTADO_TAREA_SISTEMAS_LABEL : d.area === 'SEO' ? ESTADO_TAREA_SEO_LABEL : ESTADO_TAREA_LABEL;
       return { titulo: `${actor} movió ${cosa} a «${d.estado ? etiquetas[d.estado] : 'otro estado'}»`, detalle: titulo };
     }
     case 'REQ_COMENTARIO':
@@ -401,7 +403,7 @@ export function textoAviso(n: Notificacion, perfiles: Profile[]): TextoAviso {
  * A dónde lleva el aviso (los enlaces profundos que ya existen en cada módulo). Una solicitud a Sistemas la abre Sistemas en su
  * tablero; quien la pidió y no tiene permiso en ese módulo la ve en «Mi espacio → Solicitudes».
  */
-export function enlaceAviso(n: Pick<Notificacion, 'entidad_tipo' | 'entidad_id' | 'datos'>, opciones: { veSistemas?: boolean } = {}): string {
+export function enlaceAviso(n: Pick<Notificacion, 'entidad_tipo' | 'entidad_id' | 'datos'>, opciones: { veSistemas?: boolean; veSeo?: boolean } = {}): string {
   // Un calendario enviado: quien lo recibe no ve el calendario (es de Dirección). Si trajo tareas, va a su tablero; si solo trajo
   // fechas, al Calendario de ese mes.
   if (n.entidad_tipo === 'PLAN') {
@@ -409,13 +411,17 @@ export function enlaceAviso(n: Pick<Notificacion, 'entidad_tipo' | 'entidad_id' 
     if (n.datos.publicaciones && n.datos.rol === 'REDES') return '/redes';
     if (tablero === 'DISENO') return '/diseno';
     if (tablero === 'SISTEMAS') return '/sistemas?tab=tareas';
+    if (tablero === 'SEO') return '/seo?tab=tareas';
     return n.datos.periodo ? `/calendario?mes=${n.datos.periodo}` : '/calendario';
   }
   if (n.entidad_tipo === 'CAMPANA') return `/marketing?tab=campanas&campana=${n.entidad_id}`;
   if (n.entidad_tipo === 'MI_TAREA') return `/mi-espacio?tarea=${n.entidad_id}`;
   if (n.datos.area === 'SISTEMAS') {
-    return opciones.veSistemas === false ? `/mi-espacio?tab=solicitudes&solicitud=${n.entidad_id}` : `/sistemas?tab=tareas&tarea=${n.entidad_id}`;
+    if (opciones.veSistemas !== false) return `/sistemas?tab=tareas&tarea=${n.entidad_id}`;
+    // Quien no ve Sistemas: si es de SEO, el envío salió del mapa de la web (la página de SEO abre su bloque); si no, es una solicitud.
+    return opciones.veSeo ? `/seo?envio=${n.entidad_id}` : `/mi-espacio?tab=solicitudes&solicitud=${n.entidad_id}`;
   }
+  if (n.datos.area === 'SEO') return `/seo?tab=tareas&tarea=${n.entidad_id}`;
   return `/diseno?tarea=${n.entidad_id}`;
 }
 

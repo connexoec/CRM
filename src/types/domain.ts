@@ -6,10 +6,10 @@
 
 // ── Roles y módulos ─────────────────────────────────────────────────────────
 
-export const ROLES = ['CEO', 'SISTEMAS', 'DISENO', 'REDES', 'MARKETING', 'RRHH', 'VENTAS'] as const;
+export const ROLES = ['CEO', 'SISTEMAS', 'DISENO', 'REDES', 'MARKETING', 'RRHH', 'VENTAS', 'SEO'] as const;
 export type Rol = (typeof ROLES)[number];
 
-export const MODULOS = ['DISENO', 'REDES_SOCIALES', 'CALENDARIO', 'MARKETING', 'RRHH', 'VENTAS', 'SISTEMAS'] as const;
+export const MODULOS = ['DISENO', 'REDES_SOCIALES', 'CALENDARIO', 'MARKETING', 'RRHH', 'VENTAS', 'SISTEMAS', 'SEO'] as const;
 export type Modulo = (typeof MODULOS)[number];
 
 export type Accion = 'ver' | 'crear' | 'editar' | 'eliminar';
@@ -39,7 +39,7 @@ export interface ModulePermission extends Flags {
 
 // ── Tareas / requerimientos ─────────────────────────────────────────────────
 
-export type TaskArea = 'DISENO' | 'REDES_SOCIALES' | 'MARKETING' | 'RRHH' | 'SISTEMAS';
+export type TaskArea = 'DISENO' | 'REDES_SOCIALES' | 'MARKETING' | 'RRHH' | 'SISTEMAS' | 'SEO';
 
 export const ESTADOS_TAREA = ['PENDIENTE', 'EN_DISENO', 'EN_REVISION', 'AJUSTES', 'APROBADO'] as const;
 export type TaskEstado = (typeof ESTADOS_TAREA)[number];
@@ -78,6 +78,8 @@ export interface TaskMeta {
   activo_id?: string;
   /** Sistemas: error que originó la tarea (`sys_errors.id`). */
   error_id?: string;
+  /** Sistemas: cambios de texto de la web enviados desde el mapa del área SEO (`seo_bloques.id`). */
+  seo_bloque_id?: string;
 }
 
 export interface Task {
@@ -213,7 +215,7 @@ export interface NuevaSolicitud {
 // ── Calendario ──────────────────────────────────────────────────────────────
 
 /** Capas del Calendario. MARKETING, RRHH y VENTAS llegan con la migración 0011 (las usan los calendarios en preparación). */
-export const TIPOS_EVENTO = ['DISENO', 'REDES', 'CAMPANA', 'CAPACITACION', 'SISTEMAS', 'MARKETING', 'RRHH', 'VENTAS', 'GENERAL'] as const;
+export const TIPOS_EVENTO = ['DISENO', 'REDES', 'CAMPANA', 'CAPACITACION', 'SISTEMAS', 'MARKETING', 'RRHH', 'VENTAS', 'SEO', 'GENERAL'] as const;
 export type TipoEvento = (typeof TIPOS_EVENTO)[number];
 
 export const VISIBILIDADES = ['GLOBAL', 'AREA', 'PRIVADO'] as const;
@@ -1345,7 +1347,7 @@ export interface Notificacion {
 // ── Calendarios en preparación (migración 0011; «Mi espacio → Preparación», solo Dirección General) ─────────
 
 /** Las áreas a las que se puede enviar un calendario. Coinciden con el rol que verá los eventos y con la capa del Calendario. */
-export const AREAS_PLAN = ['DISENO', 'REDES', 'MARKETING', 'RRHH', 'VENTAS', 'SISTEMAS'] as const;
+export const AREAS_PLAN = ['DISENO', 'REDES', 'MARKETING', 'RRHH', 'VENTAS', 'SISTEMAS', 'SEO'] as const;
 export type AreaPlan = (typeof AREAS_PLAN)[number];
 
 export const ESTADOS_PLAN = ['EN_ESPERA', 'PROGRAMADO', 'ENVIADO'] as const;
@@ -1449,4 +1451,85 @@ export interface EnvioPlan {
   publicaciones: number;
   /** Actividades cuya tarea o publicación de un envío anterior sigue viva: no se duplican. */
   conservadas: number;
+}
+
+// ── SEO: mapa de la web (migración 0022) ────────────────────────────────────
+
+/** Qué es cada texto de un bloque de la web (decide cómo se dibuja en la vista previa). */
+export const SEO_ROLES_CAMPO = [
+  'ETIQUETA',
+  'TITULO',
+  'SUBTITULO',
+  'PARRAFO',
+  'BOTON',
+  'ITEM',
+  'TARJETA_TITULO',
+  'TARJETA_TEXTO',
+  'META_TITULO',
+  'META_DESCRIPCION',
+  'ENLACE',
+] as const;
+export type SeoRol = (typeof SEO_ROLES_CAMPO)[number];
+
+export const SEO_TIPOS_BLOQUE = ['PORTADA', 'TEXTO', 'TARJETAS', 'LISTA', 'BANDA', 'PIE', 'GOOGLE'] as const;
+export type SeoTipoBloque = (typeof SEO_TIPOS_BLOQUE)[number];
+
+export interface SeoCampo {
+  /** Estable dentro del bloque. */
+  id: string;
+  rol: SeoRol;
+  /** Lo que la web muestra hoy. */
+  actual: string;
+  /** El texto propuesto; `null` si no cambia. */
+  nuevo: string | null;
+  /** Junta los campos de una misma tarjeta. */
+  grupo?: number;
+}
+
+export interface SeoBloque {
+  id: string;
+  /** Ruta de la página en connexoapp.com. */
+  pagina: string;
+  nombre: string;
+  tipo: SeoTipoBloque;
+  orden: number;
+  campos: SeoCampo[];
+  comentario: string;
+  /** Tarea de Sistemas con la que se envió (la escribe el servidor). */
+  task_id: string | null;
+  publicado_en: string | null;
+  publicado_por: string | null;
+  creado_por: string;
+  creado_en: string;
+  actualizado_por: string | null;
+  actualizado_en: string;
+}
+
+export type NewSeoBloque = Pick<SeoBloque, 'pagina' | 'nombre' | 'tipo' | 'orden' | 'campos' | 'comentario'>;
+export type SeoBloquePatch = Partial<NewSeoBloque>;
+
+/** Alguien a cargo de Sistemas, con el horario que ha armado (el vigente y los siguientes). */
+export interface SeoPersona {
+  id: string;
+  nombre: string;
+  horarios: Pick<WorkSchedule, 'user_id' | 'periodo' | 'zona_horaria' | 'patron' | 'excepciones' | 'desde'>[];
+}
+
+/** Cuántas tareas abiertas de Sistemas le vencen a esa persona ese día (hora de Ecuador). */
+export interface SeoCarga {
+  user_id: string;
+  fecha: string;
+  n: number;
+}
+
+export interface SeoDisponibilidad {
+  personas: SeoPersona[];
+  cargas: SeoCarga[];
+}
+
+export interface SeoEnvio {
+  responsable_id: string | null;
+  fecha_limite: string;
+  prioridad: Prioridad;
+  nota: string;
 }

@@ -9,6 +9,7 @@ import type { Campaign, CalendarEvent, Candidate, Lead, SocialPost, SysApp, Task
  *  - fechas de entrega de Diseño (capa «Diseño»),
  *  - publicaciones programadas de Redes (capa «Redes»),
  *  - inicio y cierre de las campañas de pauta de Marketing (capa «Campañas»),
+ *  - tareas del área SEO y lo que ese área envió a Sistemas (capa «SEO»),
  *  - tareas y vencimientos de Sistemas, la próxima acción de cada candidato (RR. HH.) y de cada prospecto (Ventas).
  */
 export interface CalItem {
@@ -18,7 +19,8 @@ export interface CalItem {
   fin: Date;
   tipo: TipoEvento;
   /** `plan` = una actividad de un calendario en preparación (solo en «Mi espacio → Preparación»; `refId` es la actividad). */
-  origen: 'evento' | 'tarea' | 'post' | 'campana' | 'tarea-sistemas' | 'activo' | 'candidato' | 'lead' | 'plan';
+  /** `envio-seo` = un cambio de la web enviado a Sistemas, visto desde SEO (`refId` es el bloque). */
+  origen: 'evento' | 'tarea' | 'post' | 'campana' | 'tarea-sistemas' | 'activo' | 'candidato' | 'lead' | 'plan' | 'tarea-seo' | 'envio-seo';
   refId: string;
   visibilidad?: Visibilidad;
   /** Atenuado: entregado / publicado. */
@@ -68,6 +70,10 @@ export function buildItems(input: {
   candidatos?: Candidate[];
   /** Próxima acción de cada prospecto abierto (Ventas). */
   leads?: Lead[];
+  /** Tareas del área SEO. */
+  tareasSeo?: Task[];
+  /** Tareas de Sistemas que salieron del mapa de la web, para quien las sigue desde SEO sin ver Sistemas. */
+  enviosSeo?: Task[];
   /** Las tareas ya aprobadas salen tachadas (calendario de un área); si no, no salen. */
   incluirHechas?: boolean;
   capas: Set<TipoEvento>;
@@ -144,6 +150,27 @@ export function buildItems(input: {
       tipo: 'SISTEMAS',
       origen: 'tarea-sistemas',
       refId: t.id,
+      hecho: cerrada(t),
+    });
+  }
+  // SEO: sus tareas y los cambios de la web que mandó a Sistemas (mismo trato: tramo si empiezan otro día).
+  const deSeo: { t: Task; origen: 'tarea-seo' | 'envio-seo' }[] = [
+    ...(input.tareasSeo ?? []).map((t) => ({ t, origen: 'tarea-seo' as const })),
+    ...(input.enviosSeo ?? []).map((t) => ({ t, origen: 'envio-seo' as const })),
+  ];
+  for (const { t, origen } of deSeo) {
+    if (!t.fecha_limite || (cerrada(t) && !input.incluirHechas)) continue;
+    const lim = new Date(t.fecha_limite);
+    const ini = t.fecha_inicio ? new Date(t.fecha_inicio) : null;
+    const tramo = !!ini && startOfDay(ini).getTime() < startOfDay(lim).getTime();
+    out.push({
+      key: `seo-${t.id}`,
+      titulo: origen === 'envio-seo' ? t.titulo : `Tarea · ${t.titulo}`,
+      inicio: tramo ? ini! : lim,
+      fin: tramo ? lim : new Date(lim.getTime() + 30 * MIN),
+      tipo: 'SEO',
+      origen,
+      refId: origen === 'envio-seo' ? (t.metadata_json.seo_bloque_id ?? t.id) : t.id,
       hecho: cerrada(t),
     });
   }

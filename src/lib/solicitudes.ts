@@ -56,12 +56,17 @@ export function validarSolicitud(s: NuevaSolicitud): string | null {
 }
 
 /** Espejo del freno del RPC: 10 solicitudes por persona en 24 horas (Dirección General sin tope). */
-export function solicitudesRecientes(tareas: Pick<Task, 'area' | 'creado_por' | 'creado_en'>[], yo: string, ahora: Date = new Date()): number {
+export function solicitudesRecientes(
+  tareas: (Pick<Task, 'area' | 'creado_por' | 'creado_en'> & Partial<Pick<Task, 'metadata_json'>>)[],
+  yo: string,
+  ahora: Date = new Date(),
+): number {
   const desde = ahora.getTime() - DIA;
-  return tareas.filter((t) => t.area === 'SISTEMAS' && t.creado_por === yo && new Date(t.creado_en).getTime() > desde).length;
+  // Los envíos desde el mapa de SEO no cuentan para el límite.
+  return tareas.filter((t) => t.area === 'SISTEMAS' && t.creado_por === yo && !t.metadata_json?.seo_bloque_id && new Date(t.creado_en).getTime() > desde).length;
 }
 
-export function superaLimite(tareas: Pick<Task, 'area' | 'creado_por' | 'creado_en'>[], yo: string, esCeo: boolean, ahora: Date = new Date()): boolean {
+export function superaLimite(tareas: (Pick<Task, 'area' | 'creado_por' | 'creado_en'> & Partial<Pick<Task, 'metadata_json'>>)[], yo: string, esCeo: boolean, ahora: Date = new Date()): boolean {
   return !esCeo && solicitudesRecientes(tareas, yo, ahora) >= SOLICITUDES_MAX_24H;
 }
 

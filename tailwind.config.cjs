@@ -58,6 +58,7 @@ module.exports = {
         rose: channel('rose'),
         teal: channel('teal'),
         lime: channel('lime'),
+        fucsia: channel('fucsia'),
       },
       fontFamily: {
         sans: ['Space Grotesk', 'system-ui', 'sans-serif'],

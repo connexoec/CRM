@@ -19,6 +19,7 @@ import { Meter } from '@/features/marketing/charts';
 import { calcularAlertasRrhh } from '@/features/rrhh/alertas';
 import { enProceso, esActivo, estaEstancado } from '@/lib/rrhh';
 import { PanelMisTareasSistemas, PanelSistemas, StatSistemas } from '@/features/sistemas/DashboardPanel';
+import { PanelSeo, StatSeo } from '@/features/seo/DashboardPanel';
 import { PanelMiDia, StatMisTareas } from '@/features/miEspacio/MiDiaPanel';
 import { calcularAlertasCrm } from '@/features/crm/alertas';
 import { PanelVentasDia } from '@/features/crm/MiDiaVentas';
@@ -46,6 +47,7 @@ export default function Dashboard() {
   const verRrhh = veCalendarioDeArea(profile, perms, 'RRHH');
   const verVentas = veCalendarioDeArea(profile, perms, 'VENTAS');
   const verSis = veCalendarioDeArea(profile, perms, 'SISTEMAS');
+  const verSeo = veCalendarioDeArea(profile, perms, 'SEO');
 
   const tasksQ = useTasks('DISENO', verDiseno);
   const postsQ = usePosts(verRedes);
@@ -156,6 +158,7 @@ export default function Dashboard() {
     RRHH: verRrhh && <Stat label="Candidatos en proceso" value={rrhh.enProceso} hint={rrhh.estancados > 0 ? `${rrhh.estancados} estancados` : 'Ninguno estancado'} />,
     PROSPECTOS: verVentas && <Stat label="Prospectos abiertos" value={crm.abiertos} hint={crm.sinContacto > 0 ? `${crm.sinContacto} sin contacto a tiempo` : 'Todos atendidos a tiempo'} />,
     SISTEMAS: verSis && <StatSistemas />,
+    SEO: verSeo && <StatSeo />,
   };
 
   const paneles: Record<PanelId, ReactNode> = {
@@ -323,6 +326,7 @@ export default function Dashboard() {
     ),
     SISTEMAS: verSis && <PanelSistemas />,
     SISTEMAS_MIS: verSis && <PanelMisTareasSistemas />,
+    SEO: verSeo && <PanelSeo />,
     MIS_REQ: verDiseno && (
       <Panel
         title="Mis requerimientos"

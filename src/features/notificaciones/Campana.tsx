@@ -112,7 +112,7 @@ function PanelAvisos({ avisos, sinLeer, cargando, onCerrar }: { avisos: Notifica
   function abrir(n: Notificacion) {
     if (!n.leido_en) marcar.mutate({ ids: [n.id], leida: true });
     onCerrar();
-    navigate(enlaceAviso(n, { veSistemas: can('SISTEMAS', 'ver') }));
+    navigate(enlaceAviso(n, { veSistemas: can('SISTEMAS', 'ver'), veSeo: can('SEO', 'ver') }));
   }
 
   async function activarNavegador() {

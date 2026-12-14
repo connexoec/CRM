@@ -77,7 +77,8 @@ export function TareasTab({ tareas, activos, onAbrir }: TareasTabProps) {
     const c = t.metadata_json.categoria;
     const nombre = t.metadata_json.activo_id ? nombreApp.get(t.metadata_json.activo_id) : undefined;
     const pidio = t.metadata_json.solicitud ? (profiles.get(t.creado_por)?.nombre ?? 'alguien del equipo') : null;
-    if (!c && !nombre && !t.metadata_json.error_id && !pidio) return null;
+    const deSeo = !!t.metadata_json.seo_bloque_id;
+    if (!c && !nombre && !t.metadata_json.error_id && !pidio && !deSeo) return null;
     return (
       <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
         {pidio && (
@@ -86,6 +87,7 @@ export function TareasTab({ tareas, activos, onAbrir }: TareasTabProps) {
             <span className="truncate">Pide {pidio.split(/\s+/)[0]}</span>
           </span>
         )}
+        {deSeo && <span className="rounded-sm border border-info/40 bg-info/10 px-1.5 py-px text-[10.5px] font-medium text-info">Textos web · SEO</span>}
         {c && <span className="rounded-sm border border-line bg-veil/[0.05] px-1.5 py-px text-[10.5px] text-ink-secondary">{CATEGORIA_SISTEMAS_LABEL[c]}</span>}
         {nombre && (
           <span className="inline-flex min-w-0 items-center gap-1 text-[10.5px] text-ink-muted">
@@ -291,6 +293,7 @@ function TablaTareas({ tareas, profiles, nombreApp, onAbrir }: { tareas: Task[];
                 <td className="px-4 py-3">
                   <p className="max-w-[420px] truncate text-[13.5px] font-medium text-ink-primary">{t.titulo}</p>
                   <p className="mt-0.5 truncate text-[11.5px] text-ink-muted">
+                    {t.metadata_json.seo_bloque_id && <span className="mr-2 font-medium text-info">Textos web · SEO</span>}
                     {t.metadata_json.solicitud && (
                       <span className="mr-2 inline-flex items-center gap-1 font-medium text-accent-text">
                         <Headset className="h-3 w-3" aria-hidden /> Solicitud de {profiles.get(t.creado_por)?.nombre.split(/\s+/)[0] ?? 'alguien'}
