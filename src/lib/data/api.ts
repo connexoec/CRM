@@ -183,7 +183,7 @@ export interface Repo {
   /** Crea una tarea de Sistemas a nombre de quien llama, aunque no tenga permiso en ese módulo. Ver lib/solicitudes.ts. */
   solicitarSistemas(input: NuevaSolicitud): Promise<Task>;
 
-  // ── SEO: mapa de la web (migración 0022) ──────────────────────────────────
+  // ── SEO: plan de trabajo (migraciones 0022 y 0023) ────────────────────────
   // El área también usa listTasks/… con area = 'SEO' (su tablero). Los bloques guardan los textos actuales y los propuestos.
   /** Falso si la migración 0022 no está aplicada. */
   seoDisponible(): Promise<boolean>;

@@ -1,7 +1,7 @@
 import { patronLaboral, periodoActualEn, ZONA_ECUADOR } from '@/lib/jornada';
 import { PERMISOS_POR_ROL } from '@/lib/permissions';
 import { PRIVACIDAD_VERSION } from '@/lib/privacidad';
-import { siguienteOrden } from '@/lib/seo';
+import { DETALLES_VACIOS, siguienteOrden } from '@/lib/seo';
 import { BLOQUES_WEB, camposDeBase } from '@/lib/seoWeb';
 import type { ModulePermission, PrivacyAcceptance, Profile, SeoBloque, Task, WikiDoc, WorkSchedule } from '@/types/domain';
 
@@ -20,25 +20,25 @@ const HORA = 3_600_000;
 
 export const GUIA_SEO = `# Cómo trabaja SEO en el Hub
 
-1. **Mapa de la web**: cada tarjeta es una zona real de connexoapp.com. Ábrela y escribe el texto nuevo debajo del actual; la vista previa te enseña cómo quedaría.
-2. **Enviar a Sistemas**: elige el día de entrega viendo quién está disponible. Llega una tarea con el antes y el después de cada texto y aparece en el Calendario.
-3. Mientras Sistemas trabaja, el bloque queda bloqueado. Si todavía no empezaron, puedes **retirarlo** y corregirlo.
-4. Cuando Sistemas lo marque como hecho, revisa la web y pulsa **Marcar como publicado**: el texto nuevo pasa a ser el actual.
+1. **Plan de trabajo**: anota ahí todo lo que vas a hacer con «Nuevo trabajo»: de qué tipo es, la explicación, los textos (lo que hay y cómo debe quedar), las palabras clave, los pasos y los enlaces de apoyo.
+2. Abajo están las **secciones de la web** con los textos que tiene hoy. Para cambiar uno, ábrela y escribe el nuevo.
+3. **Enviar a Sistemas**: elige el día viendo quién está disponible. Les llega todo lo que anotaste y aparece en el Calendario.
+4. Mientras Sistemas trabaja, el trabajo queda bloqueado (los pasos sí se pueden marcar). Si todavía no empezaron, puedes **retirarlo**.
+5. Cuando Sistemas lo marque como hecho, revisa la web y pulsa **Marcar como hecho**. Lo que no necesita a Sistemas también se marca así.
 
-## Reglas rápidas de SEO
+## Antes de escribir
 
-- **Título en Google**: hasta 60 caracteres, con la palabra clave al principio.
-- **Descripción en Google**: hasta 160 caracteres, con una invitación a entrar.
-- Un solo título principal por página, y que diga qué es Connexo.
-- Escribe como habla tu cliente: «cobrar con QR», «menú digital», «tarjeta NFC».
+- El **título en Google** se corta hacia los 60 caracteres y la **descripción** hacia los 160.
+- Una sola idea principal por título, con la palabra que la gente buscaría.
+- No prometas lo que el producto no hace.
 `;
 
 /**
- * Añade el área SEO a una base de la demo ya guardada (sin subir `DEMO_VERSION`): su persona de ejemplo, los permisos, el mapa de la
- * web, unas tareas y la guía. Devuelve `true` si cambió algo.
+ * Añade el área SEO a una base de la demo ya guardada (sin subir `DEMO_VERSION`): su persona de ejemplo, los permisos, las secciones
+ * de la web, unos trabajos del plan, unas tareas y la guía. Devuelve `true` si cambió algo.
  */
 export function ensureSeo(db: BaseConSeo): boolean {
-  if (db.seoBloques) return false;
+  if (db.seoBloques) return alPlanDeTrabajo(db);
   const ahora = Date.now();
   const hace = (horas: number) => new Date(ahora - horas * HORA).toISOString();
   const dia = (d: number, h: number) => {
@@ -104,6 +104,9 @@ export function ensureSeo(db: BaseConSeo): boolean {
       orden: siguienteOrden(bloques, base.pagina),
       campos: camposDeBase(base),
       comentario: '',
+      origen: 'WEB',
+      detalles: { ...DETALLES_VACIOS },
+      pasos: [],
       task_id: null,
       publicado_en: null,
       publicado_por: null,
@@ -125,7 +128,7 @@ export function ensureSeo(db: BaseConSeo): boolean {
   };
   proponer('/', 'Portada', 'TITULO', 'Tu negocio en un solo enlace: cobra, atiende y vende', 'La palabra «enlace» es la que más se busca junto a «cobrar».');
   proponer('/', 'Google', 'META_DESCRIPCION', 'Connexo: tu menú digital, cobros con QR y tarjeta NFC en un solo enlace. Crea tu página y empieza a vender hoy.');
-  db.seoBloques = bloques;
+  db.seoBloques = [...bloques, ...trabajosDeEjemplo(ceo, seo)];
 
   const tarea = (id: string, titulo: string, descripcion: string, estado: Task['estado'], prioridad: Task['prioridad'], limite: string): Task => ({
     id,
@@ -155,4 +158,88 @@ export function ensureSeo(db: BaseConSeo): boolean {
     db.wiki.push({ id: 'w-seo-1', area: 'SEO', titulo: 'Guía del área SEO', contenido_markdown: GUIA_SEO, actualizado_por: ceo, actualizado_en: hace(24) });
   }
   return true;
+}
+
+/** Una demo guardada con el «mapa de la web» pasa al plan de trabajo sin perder lo escrito. */
+function alPlanDeTrabajo(db: BaseConSeo): boolean {
+  const bloques = db.seoBloques ?? [];
+  if (bloques.every((b) => b.origen)) return false;
+  db.seoBloques = bloques.map((b) => ({ ...b, origen: 'WEB', detalles: { ...DETALLES_VACIOS }, pasos: [] }));
+  const ceo = db.profiles.find((p) => p.rol_principal === 'CEO' && p.activo)?.id ?? 'u-ceo';
+  const seo = db.profiles.find((p) => p.rol_principal === 'SEO' && p.activo)?.id ?? ceo;
+  db.seoBloques.push(...trabajosDeEjemplo(ceo, seo));
+  const guia = db.wiki.find((w) => w.id === 'w-seo-1');
+  if (guia) guia.contenido_markdown = GUIA_SEO;
+  return true;
+}
+
+/** Unos trabajos ya anotados, para ver cómo se usa el plan. */
+function trabajosDeEjemplo(ceo: string, seo: string): SeoBloque[] {
+  const ahora = Date.now();
+  const hace = (horas: number) => new Date(ahora - horas * HORA).toISOString();
+  const base = (n: number, horas: number, datos: Pick<SeoBloque, 'pagina' | 'nombre' | 'comentario' | 'campos' | 'detalles' | 'pasos'>): SeoBloque => ({
+    id: `seo-plan-${n}`,
+    tipo: 'TEXTO',
+    origen: 'PLAN',
+    orden: 1000 + n,
+    task_id: null,
+    publicado_en: null,
+    publicado_por: null,
+    creado_por: seo,
+    creado_en: hace(horas + 2),
+    actualizado_por: seo,
+    actualizado_en: hace(horas),
+    ...datos,
+  });
+  const paso = (i: number, texto: string, hecho = false) => ({ id: `p${i}`, texto, hecho });
+  return [
+    base(1, 2, {
+      pagina: '/',
+      nombre: 'Aparecer cuando buscan «menú digital»',
+      comentario:
+        'Hoy la portada habla de «identidad digital», que casi nadie busca. La gente escribe «menú digital para restaurante» o «cobrar con QR».\n\n1. Cambiar el título y la descripción que muestra Google.\n2. Añadir una sección corta para restaurantes, con fotos reales.\n3. Pedir a dos clientes que enlacen su perfil desde sus redes.',
+      campos: [
+        { id: 'c1', rol: 'META_TITULO', donde: 'Lo que sale en Google', actual: 'Connexo · Tu identidad digital como motor de ventas', nuevo: 'Menú digital y cobros con QR para tu negocio · Connexo' },
+        { id: 'c2', rol: 'SUBTITULO', donde: 'Sección nueva para restaurantes', actual: '', nuevo: 'Tu carta en un QR, siempre al día' },
+      ],
+      detalles: {
+        trabajos: ['TEXTOS', 'GOOGLE', 'PALABRAS', 'CONTENIDO'],
+        palabras: ['menú digital', 'menú QR para restaurante', 'cobrar con QR'],
+        enlaces: [{ titulo: 'Búsquedas y competencia (hoja de cálculo)', url: 'https://docs.google.com/spreadsheets/d/ejemplo-connexo' }],
+      },
+      pasos: [paso(1, 'Revisar qué buscan los dueños de restaurantes', true), paso(2, 'Escribir los textos nuevos', true), paso(3, 'Pedir fotos a Diseño'), paso(4, 'Enviar a Sistemas')],
+    }),
+    base(2, 20, {
+      pagina: '/',
+      nombre: 'Describir las imágenes de la portada',
+      comentario: 'Las fotos no tienen texto alternativo: Google no sabe qué muestran.',
+      campos: [
+        { id: 'c1', rol: 'ALT', donde: 'Foto principal', actual: '', nuevo: 'Cliente pagando con QR en una cafetería' },
+        { id: 'c2', rol: 'ALT', donde: 'Tarjeta NFC', actual: '', nuevo: 'Tarjeta NFC de Connexo junto a un celular' },
+      ],
+      detalles: { trabajos: ['IMAGENES'], palabras: [], enlaces: [] },
+      pasos: [paso(1, 'Listar las imágenes sin descripción', true), paso(2, 'Escribir las descripciones')],
+    }),
+    base(3, 30, {
+      pagina: '/preguntas',
+      nombre: 'Crear la página de preguntas frecuentes',
+      comentario: 'Una página nueva con las preguntas que repiten los clientes. Cada pregunta como título para que Google la muestre directamente.',
+      campos: [],
+      detalles: { trabajos: ['CONTENIDO', 'TECNICO'], palabras: ['qué es una tarjeta NFC', 'cómo cobrar con QR en Ecuador'], enlaces: [] },
+      pasos: [paso(1, 'Juntar las preguntas con Ventas'), paso(2, 'Escribir las respuestas'), paso(3, 'Sistemas publica la página')],
+    }),
+    {
+      ...base(4, 50, {
+        pagina: '/',
+        nombre: 'Registrar la web en Google Search Console',
+        comentario: 'Sirve para ver por qué palabras nos encuentran.',
+        campos: [],
+        detalles: { trabajos: ['TECNICO'], palabras: [], enlaces: [] },
+        pasos: [paso(1, 'Verificar el dominio', true), paso(2, 'Enviar el mapa del sitio', true)],
+      }),
+      publicado_en: hace(48),
+      publicado_por: seo,
+      creado_por: ceo,
+    },
+  ];
 }

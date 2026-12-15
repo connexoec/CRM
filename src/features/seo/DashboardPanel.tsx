@@ -7,7 +7,7 @@ import { useTasks } from '@/hooks/useHub';
 import { useSeoBloques, useSeoDisponible } from '@/hooks/useSeo';
 import { veCalendarioDeArea } from '@/lib/areasCalendario';
 import { ESTADO_TAREA_SEO_LABEL } from '@/lib/labels';
-import { camposCambiados, estadoDelBloque, nombreDePagina } from '@/lib/seo';
+import { estadoDelBloque, nombreDePagina } from '@/lib/seo';
 import { PRIORIDAD_BAR } from '@/lib/styles';
 import { ChipBloque } from './parts';
 
@@ -41,7 +41,7 @@ function useSeoInicio() {
 export function StatSeo() {
   const s = useSeoInicio();
   if (!s.activo) return null;
-  return <Stat label="Textos web sin enviar" value={s.sinEnviar} hint={s.enSistemas > 0 ? `${s.enSistemas} en Sistemas` : 'Nada en Sistemas'} />;
+  return <Stat label="SEO sin enviar" value={s.sinEnviar} hint={s.enSistemas > 0 ? `${s.enSistemas} en Sistemas` : 'Nada en Sistemas'} />;
 }
 
 export function PanelSeo() {
@@ -50,10 +50,10 @@ export function PanelSeo() {
   if (!s.activo) return null;
   return (
     <Panel
-      title="SEO · textos de la web"
+      title="SEO · plan de trabajo"
       action={
         <Link to="/seo" className="inline-flex items-center gap-1 text-xs font-medium text-accent-text hover:underline">
-          Abrir el mapa <ArrowUpRight className="h-3 w-3" />
+          Abrir el plan <ArrowUpRight className="h-3 w-3" />
         </Link>
       }
     >
@@ -61,7 +61,7 @@ export function PanelSeo() {
         {[
           { etiqueta: 'Sin enviar', valor: s.sinEnviar },
           { etiqueta: 'En Sistemas', valor: s.enSistemas },
-          { etiqueta: 'Por publicar', valor: s.porPublicar },
+          { etiqueta: 'Por revisar', valor: s.porPublicar },
         ].map((k) => (
           <div key={k.etiqueta} className="px-4 py-4">
             <p className="eyebrow">{k.etiqueta}</p>
@@ -80,9 +80,7 @@ export function PanelSeo() {
               <button onClick={() => navigate(`/seo?bloque=${bloque.id}`)} className="flex w-full flex-wrap items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-veil/[0.04]">
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[13px] font-medium text-ink-primary">{bloque.nombre}</span>
-                  <span className="block truncate text-[12px] text-ink-muted">
-                    {nombreDePagina(bloque.pagina)} · {camposCambiados(bloque).length} {camposCambiados(bloque).length === 1 ? 'texto cambia' : 'textos cambian'}
-                  </span>
+                  <span className="block truncate text-[12px] text-ink-muted">{nombreDePagina(bloque.pagina)}</span>
                 </span>
                 <ChipBloque estado={estado} corto />
               </button>

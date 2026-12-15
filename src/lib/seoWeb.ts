@@ -1,4 +1,4 @@
-// Los textos que hoy muestra connexoapp.com, bloque por bloque. Es el punto de partida del «Mapa de la web» del área SEO:
+// Los textos que hoy muestra connexoapp.com, bloque por bloque. Son las «secciones de la web» del área SEO:
 // la migración 0022 siembra estos mismos bloques en la base (si la tabla está vacía) y la demo los usa tal cual.
 // Sirve de borrador: cada bloque se edita desde el Hub cuando la web cambie.
 

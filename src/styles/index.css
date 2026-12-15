@@ -508,59 +508,6 @@ html[data-theme='light'] {
 
 /* Scrollbar WebKit */
 /* ── Impresión / «Guardar como PDF» (la usa Informes; el menú y la barra se ocultan con `print:hidden`) ── */
-/* ── SEO: maqueta de connexoapp.com (los colores de la web, iguales en tema claro y oscuro) ─────────────── */
-@layer components {
-  .web-preview {
-    background: #000;
-    color: #f4f4f5;
-    font-family: 'Space Grotesk', system-ui, sans-serif;
-    padding: 28px 24px;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    text-align: left;
-    overflow-wrap: anywhere;
-  }
-  .web-portada { align-items: center; text-align: center; padding-block: 44px; background: radial-gradient(120% 120% at 50% 0%, rgba(255, 102, 0, 0.16) 0%, #000 60%); }
-  .web-banda { align-items: center; text-align: center; background: linear-gradient(135deg, rgba(255, 102, 0, 0.22), rgba(255, 102, 0, 0.05)), #0a0a0a; }
-  .web-pie { background: #050505; border-top: 1px solid #1c1c1c; font-size: 12px; gap: 8px; }
-  .web-vacio { color: #a1a1aa; font-size: 13px; }
-  .web-etiqueta { color: #ff6600; font-size: 11px; font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase; }
-  .web-titulo { font-family: 'Tomorrow', system-ui, sans-serif; font-style: italic; font-weight: 600; font-size: 24px; line-height: 1.15; }
-  .web-portada .web-titulo { font-size: 30px; max-width: 24ch; }
-  .web-subtitulo { font-size: 16px; font-weight: 600; color: #e4e4e7; }
-  .web-parrafo { font-size: 13.5px; line-height: 1.6; color: #a1a1aa; max-width: 68ch; }
-  .web-pie .web-parrafo { font-size: 12px; }
-  .web-botones { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; }
-  .web-portada .web-botones, .web-banda .web-botones { justify-content: center; }
-  .web-boton { display: inline-block; border-radius: 999px; background: #ff6600; color: #000; font-weight: 600; font-size: 13px; padding: 9px 18px; }
-  .web-boton-linea { background: transparent; color: #f4f4f5; box-shadow: inset 0 0 0 1px #3f3f46; }
-  .web-enlaces { display: flex; flex-wrap: wrap; gap: 6px 18px; }
-  .web-enlace { color: #d4d4d8; font-size: 12.5px; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: #3f3f46; }
-  .web-lista { display: flex; flex-direction: column; gap: 6px; }
-  .web-item { position: relative; padding-left: 16px; font-size: 13.5px; line-height: 1.5; color: #d4d4d8; text-align: left; }
-  .web-item::before { content: ''; position: absolute; left: 0; top: 0.55em; width: 6px; height: 6px; border-radius: 99px; background: #ff6600; }
-  .web-tarjetas { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; margin-top: 4px; width: 100%; text-align: left; }
-  .web-tarjeta { background: #0a0a0a; border: 1px solid #1c1c1c; border-radius: 12px; padding: 14px; }
-  .web-tarjeta-titulo { font-weight: 600; font-size: 13.5px; }
-  .web-tarjeta-texto { margin-top: 4px; font-size: 12.5px; line-height: 1.5; color: #a1a1aa; }
-  .web-compacta { padding: 18px 16px; gap: 8px; }
-  .web-compacta.web-portada { padding-block: 26px; }
-  .web-compacta .web-titulo { font-size: 18px; }
-  .web-compacta .web-parrafo, .web-compacta .web-item { font-size: 12px; }
-  .web-compacta .web-tarjetas { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
-  /* Lo que cambia, marcado en la propia maqueta. */
-  .web-cambiado { outline: 1.5px dashed #ffb020; outline-offset: 3px; border-radius: 4px; background-color: rgba(255, 176, 32, 0.14); }
-  .web-boton.web-cambiado { background: #ffb020; color: #000; }
-
-  .web-google { background: #fff; color: #4d5156; font-family: arial, sans-serif; padding: 18px 20px; text-align: left; overflow-wrap: anywhere; }
-  .web-google-url { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: #202124; }
-  .web-google-favicon { width: 18px; height: 18px; border-radius: 99px; background: #000; box-shadow: inset 0 0 0 5px #ff6600; }
-  .web-google-titulo { margin-top: 6px; font-size: 19px; line-height: 1.3; color: #1a0dab; }
-  .web-google-desc { margin-top: 4px; font-size: 13.5px; line-height: 1.55; }
-  .web-google .web-cambiado { outline-color: #b45309; background-color: rgba(255, 176, 32, 0.2); }
-}
-
 @media print {
   @page { margin: 12mm; }
   * {

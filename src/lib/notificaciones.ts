@@ -418,7 +418,7 @@ export function enlaceAviso(n: Pick<Notificacion, 'entidad_tipo' | 'entidad_id' 
   if (n.entidad_tipo === 'MI_TAREA') return `/mi-espacio?tarea=${n.entidad_id}`;
   if (n.datos.area === 'SISTEMAS') {
     if (opciones.veSistemas !== false) return `/sistemas?tab=tareas&tarea=${n.entidad_id}`;
-    // Quien no ve Sistemas: si es de SEO, el envío salió del mapa de la web (la página de SEO abre su bloque); si no, es una solicitud.
+    // Quien no ve Sistemas: si es de SEO, el envío salió del plan de SEO (la página de SEO abre su trabajo); si no, es una solicitud.
     return opciones.veSeo ? `/seo?envio=${n.entidad_id}` : `/mi-espacio?tab=solicitudes&solicitud=${n.entidad_id}`;
   }
   if (n.datos.area === 'SEO') return `/seo?tab=tareas&tarea=${n.entidad_id}`;

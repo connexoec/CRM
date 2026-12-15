@@ -72,7 +72,7 @@ export function buildItems(input: {
   leads?: Lead[];
   /** Tareas del área SEO. */
   tareasSeo?: Task[];
-  /** Tareas de Sistemas que salieron del mapa de la web, para quien las sigue desde SEO sin ver Sistemas. */
+  /** Tareas de Sistemas que salieron del plan de SEO, para quien las sigue desde SEO sin ver Sistemas. */
   enviosSeo?: Task[];
   /** Las tareas ya aprobadas salen tachadas (calendario de un área); si no, no salen. */
   incluirHechas?: boolean;

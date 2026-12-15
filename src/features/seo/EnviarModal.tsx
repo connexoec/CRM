@@ -11,6 +11,8 @@ import { notify } from '@/store/uiStore';
 import { PRIORIDADES } from '@/types/domain';
 import type { Prioridad, SeoBloque, Task } from '@/types/domain';
 
+const cuantos = (n: number, uno: string, varios: string) => (n === 0 ? '' : `${n} ${n === 1 ? uno : varios}`);
+
 const SEMANAS = 5;
 const DIAS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
 
@@ -49,7 +51,16 @@ export function EnviarModal({ bloque, onClose, onEnviado }: EnviarModalProps) {
   const elegido = dia?.personas.find((p) => p.id === responsable);
   const listo = !!dia && diaElegible(dia) && elegido?.turno.estado !== 'LIBRE';
   const entrega = dia && listo ? instanteDeEntrega(dia, responsable || null) : null;
-  const cambios = bloque ? camposCambiados(bloque).length : 0;
+  const resumen = bloque
+    ? [
+        cuantos(camposCambiados(bloque).length, 'texto', 'textos'),
+        cuantos(bloque.detalles.palabras.length, 'palabra clave', 'palabras clave'),
+        cuantos(bloque.pasos.length, 'paso', 'pasos'),
+        cuantos(bloque.detalles.enlaces.length, 'enlace', 'enlaces'),
+      ]
+        .filter(Boolean)
+        .join(', ')
+    : '';
 
   async function confirmar() {
     if (!bloque || !entrega) return;
@@ -91,8 +102,8 @@ export function EnviarModal({ bloque, onClose, onEnviado }: EnviarModalProps) {
       {bloque && (
         <div className="space-y-5">
           <p className="text-[13px] text-ink-secondary">
-            <strong className="font-medium text-ink-primary">{bloque.nombre}</strong>: {cambios === 0 ? 'va el comentario' : cambios === 1 ? '1 texto cambia' : `${cambios} textos cambian`}. Sistemas
-            recibe el antes y el después de cada uno.
+            <strong className="font-medium text-ink-primary">{bloque.nombre}</strong>: Sistemas recibe todo lo anotado
+            {resumen ? ` (${resumen})` : ''}.
           </p>
 
           {disponibilidad.isLoading ? (

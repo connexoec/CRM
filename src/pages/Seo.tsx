@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { BookOpen, CalendarDays, KanbanSquare, LayoutTemplate, NotebookPen, SearchCheck } from 'lucide-react';
+import { BookOpen, CalendarDays, KanbanSquare, ListTodo, NotebookPen, SearchCheck } from 'lucide-react';
 import { Spinner, Tabs } from '@/components/ui';
 import { EmptyState, PageHeader } from '@/components/layout/PageHeader';
 import { VistaCalendario } from '@/features/calendario/VistaCalendario';
 import { WikiDocs } from '@/features/diseno/BrandWiki';
 import { BloqueDrawer } from '@/features/seo/BloqueDrawer';
 import { EnviarModal } from '@/features/seo/EnviarModal';
-import { MapaWeb } from '@/features/seo/MapaWeb';
+import { PlanSeo } from '@/features/seo/PlanSeo';
 import { NuevaTareaSeo, TareaSeoDrawer } from '@/features/seo/TareaSeo';
 import { TareasSeoTab } from '@/features/seo/TareasSeoTab';
 import { useAuth } from '@/hooks/useAuth';
@@ -16,8 +16,8 @@ import { useSeoBloques, useSeoDisponible } from '@/hooks/useSeo';
 import { veCalendarioDeArea } from '@/lib/areasCalendario';
 import type { SeoBloque, Task } from '@/types/domain';
 
-type Tab = 'mapa' | 'tareas' | 'calendario' | 'guia';
-const TABS: Tab[] = ['mapa', 'tareas', 'calendario', 'guia'];
+type Tab = 'plan' | 'tareas' | 'calendario' | 'guia';
+const TABS: Tab[] = ['plan', 'tareas', 'calendario', 'guia'];
 
 export default function Seo() {
   const { can, profile, perms } = useAuth();
@@ -26,7 +26,7 @@ export default function Seo() {
   const activo = disponible.data === true;
   const bloquesQ = useSeoBloques(activo);
   const tareasQ = useTasks('SEO', activo);
-  // Lo enviado desde el mapa vive en el tablero de Sistemas; de ahí solo interesa lo que salió de SEO.
+  // Lo enviado desde el plan vive en el tablero de Sistemas; de ahí solo interesa lo que salió de SEO.
   const sistemasQ = useTasks('SISTEMAS', activo);
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
@@ -38,14 +38,13 @@ export default function Seo() {
   const cargando = disponible.isLoading || (activo && (bloquesQ.isLoading || tareasQ.isLoading || sistemasQ.isLoading));
 
   const tabParam = params.get('tab') as Tab | null;
-  const tab: Tab = tabParam && TABS.includes(tabParam) ? tabParam : 'mapa';
+  const tab: Tab = tabParam && TABS.includes(tabParam) ? tabParam : 'plan';
   const bloqueId = params.get('bloque');
   const tareaId = params.get('tarea');
   const envioId = params.get('envio');
   const bloque = bloques.find((b) => b.id === bloqueId) ?? null;
   const tarea = tareas.find((t) => t.id === tareaId) ?? null;
 
-  const [pagina, setPagina] = useState('/');
   const [enviando, setEnviando] = useState<SeoBloque | null>(null);
   const [nueva, setNueva] = useState(false);
 
@@ -55,7 +54,7 @@ export default function Seo() {
         (p) => {
           const n = new URLSearchParams(p);
           if (cambios.tab !== undefined) {
-            if (cambios.tab === 'mapa') n.delete('tab');
+            if (cambios.tab === 'plan') n.delete('tab');
             else n.set('tab', cambios.tab);
           }
           // Un solo cajón a la vez.
@@ -74,17 +73,13 @@ export default function Seo() {
     [setParams],
   );
 
-  // Un enlace directo lleva a la página del bloque; uno a algo que ya no existe se limpia solo.
-  const paginaDelBloque = bloque?.pagina;
-  useEffect(() => {
-    if (paginaDelBloque) setPagina(paginaDelBloque);
-  }, [paginaDelBloque]);
+  // Un enlace a algo que ya no existe se limpia solo.
   useEffect(() => {
     if (cargando || !activo) return;
     if ((bloqueId && !bloque) || (tareaId && !tarea)) ir({ bloque: null, tarea: null });
   }, [cargando, activo, bloqueId, bloque, tareaId, tarea, ir]);
 
-  // Un aviso de la campana sobre una tarea de Sistemas: si salió del mapa, abre su bloque; si no, es una solicitud suya.
+  // Un aviso de la campana sobre una tarea de Sistemas: si salió del plan, abre su trabajo; si no, es una solicitud suya.
   const sistemasData = sistemasQ.data;
   useEffect(() => {
     if (!envioId || cargando || !activo || !sistemasData) return;
@@ -102,7 +97,7 @@ export default function Seo() {
       <PageHeader
         eyebrow="Posicionamiento"
         title="SEO"
-        description="Los textos de la web de Connexo, sección por sección: propón los cambios, mira cómo quedan y envíalos a Sistemas con fecha."
+        description="El plan de posicionamiento de la web: anota cada trabajo con todo lo que necesita y envíalo a Sistemas con fecha."
         actions={
           <Link to="/mi-espacio?tab=notas" className="inline-flex h-9 items-center gap-2 rounded-md border border-line-strong px-3 text-[13px] font-medium text-ink-secondary transition-colors hover:border-accent/45 hover:text-ink-primary">
             <NotebookPen className="h-3.5 w-3.5" aria-hidden /> Mis notas
@@ -123,14 +118,14 @@ export default function Seo() {
             value={tab}
             onChange={(t) => ir({ tab: t })}
             items={[
-              { value: 'mapa', label: 'Mapa de la web', icon: <LayoutTemplate className="h-3.5 w-3.5" /> },
+              { value: 'plan', label: 'Plan de trabajo', icon: <ListTodo className="h-3.5 w-3.5" /> },
               { value: 'tareas', label: 'Tareas', icon: <KanbanSquare className="h-3.5 w-3.5" /> },
               ...(conCalendario ? [{ value: 'calendario' as const, label: 'Calendario', icon: <CalendarDays className="h-3.5 w-3.5" /> }] : []),
               { value: 'guia', label: 'Notas y guía', icon: <BookOpen className="h-3.5 w-3.5" /> },
             ]}
           />
 
-          {tab === 'mapa' && <MapaWeb bloques={bloques} tareaDe={tareaDe} pagina={pagina} onPagina={setPagina} onAbrir={abrirBloque} puedeCrear={can('SEO', 'crear')} />}
+          {tab === 'plan' && <PlanSeo bloques={bloques} tareaDe={tareaDe} onAbrir={abrirBloque} puedeCrear={can('SEO', 'crear')} />}
           {tab === 'tareas' && (
             <TareasSeoTab
               tareas={tareas}
@@ -141,7 +136,7 @@ export default function Seo() {
                 if (id && bloques.some((b) => b.id === id)) abrirBloque(id);
               }}
               onNueva={() => setNueva(true)}
-              onIrAlMapa={() => ir({ tab: 'mapa' })}
+              onIrAlPlan={() => ir({ tab: 'plan' })}
             />
           )}
           {tab === 'calendario' && (
@@ -159,7 +154,7 @@ export default function Seo() {
         </>
       )}
 
-      <BloqueDrawer bloque={bloque} tarea={bloque ? tareaDe(bloque) : null} onClose={cerrar} onEnviar={setEnviando} />
+      <BloqueDrawer bloque={bloque} tarea={bloque ? tareaDe(bloque) : null} bloques={bloques} onClose={cerrar} onEnviar={setEnviando} onAbrir={abrirBloque} />
       <EnviarModal bloque={enviando} onClose={() => setEnviando(null)} onEnviado={() => setEnviando(null)} />
       <TareaSeoDrawer task={tarea} onClose={cerrar} />
       <NuevaTareaSeo open={nueva} onClose={() => setNueva(false)} onCreada={(t) => abrirTarea(t.id)} />

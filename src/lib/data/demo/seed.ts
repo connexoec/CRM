@@ -108,7 +108,7 @@ export interface DemoDB {
   // Pedidos de Dirección (0016; los agrega `ensurePedidos`; ver seedPedidos.ts). Las tareas viven en `miTareas`.
   informes: InformeEscrito[];
   pedidos: PedidoProgramado[];
-  // Área SEO (0022; la agrega `ensureSeo`; ver seedSeo.ts): el mapa de la web. Sus tareas y su guía viven en tasks / wiki.
+  // Área SEO (0022; la agrega `ensureSeo`; ver seedSeo.ts): el plan de trabajo y las secciones de la web. Sus tareas y su guía viven en tasks / wiki.
   seoBloques: SeoBloque[];
 }
 

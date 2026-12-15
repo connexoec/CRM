@@ -66,12 +66,14 @@ import { ensureSeo } from './seedSeo';
 import {
   camposPublicados,
   cargaDe,
+  DETALLES_VACIOS,
   descripcionDeEnvio,
   esDeSistemas,
   puedeRetirar,
   sanearCampos,
+  sanearDetalles,
   tareaAbierta,
-  tieneCambios,
+  tieneContenido,
   tituloDeEnvio,
   validarBloque,
   validarEnvio,
@@ -248,7 +250,7 @@ function veTarea(p: Profile, db: DemoDB, t: Task): boolean {
 /** Errores de SEO con los textos de la base. */
 function bloqueSeo(db: DemoDB, id: string) {
   const b = db.seoBloques.find((x) => x.id === id);
-  if (!b) throw new HubError('Ese bloque ya no existe.');
+  if (!b) throw new HubError('Ese trabajo ya no existe.');
   return b;
 }
 const tareaDelBloque = (db: DemoDB, taskId: string | null) => (taskId ? (db.tasks.find((t) => t.id === taskId) ?? null) : null);
@@ -834,7 +836,7 @@ export const demoRepo: Repo = {
     return { ...t };
   },
 
-  // ── SEO: mapa de la web (espejo de la 0022) ───────────────────────────────
+  // ── SEO: plan de trabajo (espejo de la 0022 y la 0023) ───────────────────────────────
   async seoDisponible() {
     return true;
   },
@@ -845,7 +847,8 @@ export const demoRepo: Repo = {
   async createSeoBloque(input) {
     const p = guard('SEO', 'crear');
     const campos = sanearCampos(input.campos);
-    const err = validarBloque({ ...input, campos });
+    const detalles = sanearDetalles(input.detalles);
+    const err = validarBloque({ ...input, campos, detalles });
     if (err) throw new HubError(err);
     const db = load();
     const iso = nowIso();
@@ -853,6 +856,8 @@ export const demoRepo: Repo = {
       ...input,
       nombre: input.nombre.trim(),
       campos,
+      detalles,
+      origen: 'PLAN' as const,
       id: uid(),
       task_id: null,
       publicado_en: null,
@@ -870,11 +875,11 @@ export const demoRepo: Repo = {
     const p = guard('SEO', 'editar');
     const db = load();
     const b = bloqueSeo(db, id);
-    const contenido = (['pagina', 'nombre', 'tipo', 'campos', 'comentario'] as const).some(
+    const contenido = (['pagina', 'nombre', 'tipo', 'campos', 'comentario', 'detalles'] as const).some(
       (k) => patch[k] !== undefined && JSON.stringify(patch[k]) !== JSON.stringify(b[k]),
     );
     if (contenido && tareaAbierta(tareaDelBloque(db, b.task_id))) {
-      throw new HubError('Este bloque ya está enviado a Sistemas. Retíralo o espera a que lo apliquen para cambiarlo.');
+      throw new HubError('Este trabajo ya está enviado a Sistemas. Retíralo o espera a que lo apliquen para cambiarlo.');
     }
     const next = { ...b, ...patch };
     const err = validarBloque(next);
@@ -887,7 +892,7 @@ export const demoRepo: Repo = {
     guard('SEO', 'eliminar');
     const db = load();
     const b = bloqueSeo(db, id);
-    if (tareaAbierta(tareaDelBloque(db, b.task_id))) throw new HubError('Este bloque está enviado a Sistemas: retíralo antes de eliminarlo.');
+    if (tareaAbierta(tareaDelBloque(db, b.task_id))) throw new HubError('Este trabajo está enviado a Sistemas: retíralo antes de eliminarlo.');
     db.seoBloques = db.seoBloques.filter((x) => x.id !== id);
     persist();
   },
@@ -955,7 +960,7 @@ export const demoRepo: Repo = {
     const b = bloqueSeo(db, id);
     const t = tareaDelBloque(db, b.task_id);
     const err = puedeRetirar(t, t ? db.comments.filter((c) => c.task_id === t.id).length : 0);
-    if (err || !t) throw new HubError(err ?? 'Ese bloque no está enviado.');
+    if (err || !t) throw new HubError(err ?? 'Este trabajo no está enviado.');
     db.tasks = db.tasks.filter((x) => x.id !== t.id);
     db.notificaciones = avisosSinEntidad(db.notificaciones, t.id);
     b.task_id = null;
@@ -966,12 +971,12 @@ export const demoRepo: Repo = {
     const p = guard('SEO', 'editar', 'No tienes permiso para publicar cambios de SEO.');
     const db = load();
     const b = bloqueSeo(db, id);
-    if (tareaAbierta(tareaDelBloque(db, b.task_id))) throw new HubError('La tarea de Sistemas sigue abierta: márcalo como publicado cuando la aprueben.');
-    if (!b.task_id && !tieneCambios(b)) throw new HubError('No hay cambios que publicar.');
+    if (tareaAbierta(tareaDelBloque(db, b.task_id))) throw new HubError('La tarea de Sistemas sigue abierta: márcalo como hecho cuando la aprueben.');
+    if (!b.task_id && !tieneContenido(b)) throw new HubError('No hay nada que marcar como hecho.');
     const iso = nowIso();
     Object.assign(b, {
-      campos: camposPublicados(b.campos),
-      comentario: '',
+      // Un trabajo del plan queda como historial; una sección de la web pasa a mostrar los textos nuevos.
+      ...(b.origen === 'WEB' ? { campos: camposPublicados(b.campos), comentario: '', detalles: { ...DETALLES_VACIOS }, pasos: [] } : {}),
       task_id: null,
       publicado_en: iso,
       publicado_por: p.id,

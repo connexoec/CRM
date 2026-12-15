@@ -53,6 +53,7 @@ import type {
   WorkSchedule,
   WorkSession,
 } from '@/types/domain';
+import { normalizarBloque } from '@/lib/seo';
 
 /**
  * Backend real: Supabase (Postgres + Auth + RLS). Toda la autorización vive en la base
@@ -113,9 +114,11 @@ const RESTRICCIONES: [RegExp, string][] = [
   [/cal_plan_items_descripcion_check/, 'El detalle de la actividad es demasiado largo (máximo 2000 caracteres).'],
   [/chk_plan_item_fechas/, 'El fin debe ser posterior al inicio, y una actividad dura hasta 31 días.'],
   [/seo_bloques_pagina_check/, 'La ruta de la página debe empezar con «/» y usar solo minúsculas, números y guiones.'],
-  [/seo_bloques_nombre_check/, 'El nombre del bloque debe tener entre 1 y 120 caracteres.'],
-  [/seo_bloques_campos_check/, 'Algún texto no es válido: hasta 60 textos de 2000 caracteres por bloque.'],
-  [/seo_bloques_comentario_check/, 'El comentario es muy largo (máximo 4000 caracteres).'],
+  [/seo_bloques_nombre_check/, 'El título debe tener entre 1 y 120 caracteres.'],
+  [/seo_bloques_campos_check/, 'Algún texto no es válido: hasta 150 textos de 2000 caracteres.'],
+  [/seo_bloques_detalles_check/, 'Revisa las palabras clave y los enlaces: hay algo que no es válido.'],
+  [/seo_bloques_pasos_check/, 'Hasta 80 pasos de 200 caracteres.'],
+  [/seo_bloques_comentario_check/, 'La explicación es muy larga (máximo 20 000 caracteres).'],
 ];
 
 /** La migración 0007 (jornadas) todavía no se aplicó: la tabla o la función no existen para PostgREST. */
@@ -491,7 +494,7 @@ export const supabaseRepo: Repo = {
     );
   },
 
-  // ── SEO: mapa de la web (migración 0022) ──────────────────────────────────
+  // ── SEO: plan de trabajo (migraciones 0022 y 0023) ──────────────────────────────────
   async seoDisponible() {
     const { data, error } = await sb().rpc('seo_disponible');
     if (error) {
@@ -501,14 +504,15 @@ export const supabaseRepo: Repo = {
     return data === true;
   },
   async listSeoBloques() {
-    return must<SeoBloque[]>(sb().from('seo_bloques').select('*').order('pagina').order('orden').order('creado_en'));
+    const filas = await must<SeoBloque[]>(sb().from('seo_bloques').select('*').order('pagina').order('orden').order('creado_en'));
+    return filas.map(normalizarBloque);
   },
   async createSeoBloque(input) {
     const creado_por = await uidOrThrow();
-    return must<SeoBloque>(sb().from('seo_bloques').insert({ ...input, creado_por }).select().single());
+    return normalizarBloque(await must<SeoBloque>(sb().from('seo_bloques').insert({ ...input, creado_por }).select().single()));
   },
   async updateSeoBloque(id, patch) {
-    return must<SeoBloque>(sb().from('seo_bloques').update(patch).eq('id', id).select().single());
+    return normalizarBloque(await must<SeoBloque>(sb().from('seo_bloques').update(patch).eq('id', id).select().single()));
   },
   async deleteSeoBloque(id) {
     const { data, error } = await sb().from('seo_bloques').delete().eq('id', id).select('id');
@@ -534,7 +538,7 @@ export const supabaseRepo: Repo = {
     if (error) fail(error);
   },
   async publicarSeoBloque(id) {
-    return must<SeoBloque>(sb().rpc('seo_publicar', { p_bloque: id }));
+    return normalizarBloque(await must<SeoBloque>(sb().rpc('seo_publicar', { p_bloque: id })));
   },
 
   // ── Calendario ────────────────────────────────────────────────────────────

@@ -62,7 +62,7 @@ export function solicitudesRecientes(
   ahora: Date = new Date(),
 ): number {
   const desde = ahora.getTime() - DIA;
-  // Los envíos desde el mapa de SEO no cuentan para el límite.
+  // Los envíos desde el plan de SEO no cuentan para el límite.
   return tareas.filter((t) => t.area === 'SISTEMAS' && t.creado_por === yo && !t.metadata_json?.seo_bloque_id && new Date(t.creado_en).getTime() > desde).length;
 }
 

@@ -12,15 +12,15 @@ import type { Task, TaskEstado } from '@/types/domain';
 interface TareasSeoTabProps {
   /** Las del tablero del área. */
   tareas: Task[];
-  /** Las de Sistemas que salieron del mapa de la web. */
+  /** Las de Sistemas que salieron del plan de SEO. */
   envios: Task[];
   onAbrir: (id: string) => void;
   onAbrirEnvio: (tarea: Task) => void;
   onNueva: () => void;
-  onIrAlMapa: () => void;
+  onIrAlPlan: () => void;
 }
 
-export function TareasSeoTab({ tareas, envios, onAbrir, onAbrirEnvio, onNueva, onIrAlMapa }: TareasSeoTabProps) {
+export function TareasSeoTab({ tareas, envios, onAbrir, onAbrirEnvio, onNueva, onIrAlPlan }: TareasSeoTabProps) {
   const { can } = useAuth();
   const { data: lista = [] } = useProfiles();
   const profiles = useMemo(() => new Map(lista.map((p) => [p.id, p])), [lista]);
@@ -37,13 +37,13 @@ export function TareasSeoTab({ tareas, envios, onAbrir, onAbrirEnvio, onNueva, o
       <section>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 className="card-title">Cambios enviados a Sistemas</h2>
-          <Button variant="secondary" size="sm" onClick={onIrAlMapa}>
-            <Send className="h-3.5 w-3.5" /> Enviar otro desde el mapa
+          <Button variant="secondary" size="sm" onClick={onIrAlPlan}>
+            <Send className="h-3.5 w-3.5" /> Enviar otro desde el plan
           </Button>
         </div>
         {enOrden.length === 0 ? (
           <p className="glass-panel rounded-lg px-5 py-6 text-center text-sm text-ink-muted">
-            Todavía no se ha enviado ningún cambio. Abre un bloque del mapa, escribe el texto nuevo y pulsa «Enviar a Sistemas».
+            Todavía no se ha enviado ningún cambio. Abre un trabajo del plan, completa lo que hay que hacer y pulsa «Enviar a Sistemas».
           </p>
         ) : (
           <ul className="space-y-2">

@@ -65,9 +65,9 @@ export function progresoChecklist(items: readonly Pick<ItemChecklist, 'hecho'>[]
 }
 
 /** Agrega un elemento al final. Devuelve la misma lista si el texto está vacío, ya existe igual o se llegó al tope. */
-export function agregarItem(items: ItemChecklist[], texto: string): ItemChecklist[] {
-  const t = texto.trim().replace(/\s+/g, ' ').slice(0, CHECKLIST_TEXTO_MAX);
-  if (!t || items.length >= CHECKLIST_MAX_ITEMS) return items;
+export function agregarItem(items: ItemChecklist[], texto: string, maxItems = CHECKLIST_MAX_ITEMS, maxTexto = CHECKLIST_TEXTO_MAX): ItemChecklist[] {
+  const t = texto.trim().replace(/\s+/g, ' ').slice(0, maxTexto);
+  if (!t || items.length >= maxItems) return items;
   if (items.some((i) => i.texto.toLowerCase() === t.toLowerCase())) return items;
   return [...items, { id: nuevoIdItem(), texto: t, hecho: false }];
 }
@@ -82,7 +82,7 @@ export function quitarItem(items: ItemChecklist[], id: string): ItemChecklist[] 
 
 /** Añade la lista estándar sin repetir lo que ya hay y sin pasar el tope. */
 export function conListaEstandar(items: ItemChecklist[]): ItemChecklist[] {
-  return CHECKLIST_ESTANDAR.reduce((acc, t) => agregarItem(acc, t), items);
+  return CHECKLIST_ESTANDAR.reduce<ItemChecklist[]>((acc, t) => agregarItem(acc, t), items);
 }
 
 /** Pone la lista dentro de `metadata_json`; una lista vacía quita la clave (no deja `[]` suelto). */

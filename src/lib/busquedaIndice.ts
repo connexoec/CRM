@@ -6,7 +6,7 @@
  * Lógica pura (sin React): `lib/busqueda.ts` hace la búsqueda.
  */
 import type { Campaign, Candidate, CalendarEvent, Cliente, Lead, Profile, SeoBloque, SocialPost, SysApp, SysError, Task, UserNote, UserTask, Vendedor } from '@/types/domain';
-import { nombreDePagina, tieneCambios } from '@/lib/seo';
+import { nombreDePagina, tieneContenido, TRABAJO_LABEL } from '@/lib/seo';
 import type { EntradaBusqueda } from '@/lib/busqueda';
 import { fmtDay } from '@/lib/format';
 import {
@@ -168,14 +168,15 @@ export function entradasBloquesWeb(bloques: SeoBloque[]): EntradaBusqueda[] {
     clave: clave('BLOQUE_WEB', b.id),
     tipo: 'BLOQUE_WEB',
     titulo: b.nombre,
-    detalle: unir('SEO', nombreDePagina(b.pagina), tieneCambios(b) && 'Con cambios'),
+    detalle: unir('SEO', nombreDePagina(b.pagina), tieneContenido(b) && 'Con cambios'),
     ruta: `/seo?bloque=${b.id}`,
     campos: [
       b.campos
-        .map((c) => `${c.actual} ${c.nuevo ?? ''}`)
+        .map((c) => `${c.donde ?? ''} ${c.actual} ${c.nuevo ?? ''}`)
         .join(' ')
         .slice(0, 1500),
       corto(b.comentario),
+      [...b.detalles.trabajos.map((t) => TRABAJO_LABEL[t]), ...b.detalles.palabras, ...b.pasos.map((p) => p.texto)].join(' ').slice(0, 800),
     ],
     reciente: b.actualizado_en,
   }));

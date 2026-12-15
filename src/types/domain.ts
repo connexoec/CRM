@@ -78,7 +78,7 @@ export interface TaskMeta {
   activo_id?: string;
   /** Sistemas: error que originó la tarea (`sys_errors.id`). */
   error_id?: string;
-  /** Sistemas: cambios de texto de la web enviados desde el mapa del área SEO (`seo_bloques.id`). */
+  /** Sistemas: trabajos enviados desde el plan del área SEO (`seo_bloques.id`). */
   seo_bloque_id?: string;
 }
 
@@ -1453,7 +1453,7 @@ export interface EnvioPlan {
   conservadas: number;
 }
 
-// ── SEO: mapa de la web (migración 0022) ────────────────────────────────────
+// ── SEO: plan de trabajo (migraciones 0022 y 0023) ──────────────────────────
 
 /** Qué es cada texto de un bloque de la web (decide cómo se dibuja en la vista previa). */
 export const SEO_ROLES_CAMPO = [
@@ -1468,16 +1468,37 @@ export const SEO_ROLES_CAMPO = [
   'META_TITULO',
   'META_DESCRIPCION',
   'ENLACE',
+  'ALT',
+  'URL',
 ] as const;
 export type SeoRol = (typeof SEO_ROLES_CAMPO)[number];
 
 export const SEO_TIPOS_BLOQUE = ['PORTADA', 'TEXTO', 'TARJETAS', 'LISTA', 'BANDA', 'PIE', 'GOOGLE'] as const;
 export type SeoTipoBloque = (typeof SEO_TIPOS_BLOQUE)[number];
 
+/** En qué consiste un trabajo de SEO (puede ser varias cosas a la vez). */
+export const SEO_TRABAJOS = ['TEXTOS', 'GOOGLE', 'PALABRAS', 'IMAGENES', 'ENLACES', 'TECNICO', 'CONTENIDO', 'OTRO'] as const;
+export type SeoTrabajo = (typeof SEO_TRABAJOS)[number];
+
+export interface SeoEnlace {
+  titulo: string;
+  url: string;
+}
+
+export interface SeoDetalles {
+  trabajos: SeoTrabajo[];
+  /** Palabras clave que se quieren posicionar. */
+  palabras: string[];
+  /** Documentos, referencias o páginas de apoyo. */
+  enlaces: SeoEnlace[];
+}
+
 export interface SeoCampo {
   /** Estable dentro del bloque. */
   id: string;
   rol: SeoRol;
+  /** En qué parte de la página va («título de la portada»). */
+  donde?: string;
   /** Lo que la web muestra hoy. */
   actual: string;
   /** El texto propuesto; `null` si no cambia. */
@@ -1494,7 +1515,13 @@ export interface SeoBloque {
   tipo: SeoTipoBloque;
   orden: number;
   campos: SeoCampo[];
+  /** La explicación completa del trabajo. */
   comentario: string;
+  /** `WEB`: una sección de la web con sus textos de hoy. `PLAN`: un trabajo que anotó el equipo. Lo fija el servidor. */
+  origen: 'PLAN' | 'WEB';
+  detalles: SeoDetalles;
+  /** Lo que se va haciendo; se puede marcar aunque el resto esté bloqueado. */
+  pasos: ItemChecklist[];
   /** Tarea de Sistemas con la que se envió (la escribe el servidor). */
   task_id: string | null;
   publicado_en: string | null;
@@ -1505,7 +1532,7 @@ export interface SeoBloque {
   actualizado_en: string;
 }
 
-export type NewSeoBloque = Pick<SeoBloque, 'pagina' | 'nombre' | 'tipo' | 'orden' | 'campos' | 'comentario'>;
+export type NewSeoBloque = Pick<SeoBloque, 'pagina' | 'nombre' | 'tipo' | 'orden' | 'campos' | 'comentario' | 'detalles' | 'pasos'>;
 export type SeoBloquePatch = Partial<NewSeoBloque>;
 
 /** Alguien a cargo de Sistemas, con el horario que ha armado (el vigente y los siguientes). */

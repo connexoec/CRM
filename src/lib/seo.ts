@@ -1,21 +1,27 @@
 /**
- * Área SEO: el «Mapa de la web». Lógica pura, espejo de la migración 0022 (`seo_bloques`, `seo_enviar`, `seo_retirar`,
+ * Área SEO: el plan de trabajo. Lógica pura, espejo de las migraciones 0022 y 0023 (`seo_bloques`, `seo_enviar`, `seo_retirar`,
  * `seo_publicar`, `seo_disponibilidad`): si cambias una regla, cámbiala también allí y en `demoRepo.ts`.
+ *
+ * Cada fila de `seo_bloques` es un trabajo que anotó el equipo (`origen` PLAN) o una sección de la web con sus textos de hoy (`WEB`),
+ * que entra en el plan en cuanto se le propone algo.
  */
 import { turnoDe, type EstadoDisponible, type Turno } from '@/lib/disponibilidad';
 import { parseDia, toDateInput } from '@/lib/format';
 import { fechaLocal, localAUtc, ZONA_ECUADOR } from '@/lib/jornada';
 import { canDo } from '@/lib/permissions';
+import { safeUrl } from '@/lib/url';
+import { SEO_TRABAJOS } from '@/types/domain';
 import type {
   ModulePermission,
   Profile,
   Prioridad,
   SeoBloque,
   SeoCampo,
+  SeoDetalles,
   SeoDisponibilidad,
   SeoPersona,
   SeoRol,
-  SeoTipoBloque,
+  SeoTrabajo,
   Task,
   WorkSchedule,
 } from '@/types/domain';
@@ -35,7 +41,7 @@ export const nombreDePagina = (ruta: string): string => PAGINAS_WEB.find((p) => 
 const RUTA = /^\/[a-z0-9/_-]*$/;
 export const rutaValida = (ruta: string): boolean => RUTA.test(ruta) && ruta.length <= 120;
 
-/** Las páginas conocidas y, además, cualquier otra que ya tenga bloques. */
+/** Las páginas conocidas y, además, cualquier otra que ya tenga trabajos. */
 export function paginasDe(bloques: Pick<SeoBloque, 'pagina'>[]): { ruta: string; nombre: string }[] {
   const extra = [...new Set(bloques.map((b) => b.pagina))].filter((r) => !PAGINAS_WEB.some((p) => p.ruta === r)).sort();
   return [...PAGINAS_WEB, ...extra.map((ruta) => ({ ruta, nombre: ruta }))];
@@ -44,11 +50,22 @@ export function paginasDe(bloques: Pick<SeoBloque, 'pagina'>[]): { ruta: string;
 export const bloquesDePagina = (bloques: SeoBloque[], pagina: string): SeoBloque[] =>
   bloques.filter((b) => b.pagina === pagina).sort((a, b) => a.orden - b.orden || a.creado_en.localeCompare(b.creado_en));
 
-/** Un bloque nuevo va al final de su página. */
+/** Un trabajo nuevo va al final de su página. */
 export const siguienteOrden = (bloques: Pick<SeoBloque, 'pagina' | 'orden'>[], pagina: string): number =>
   Math.max(0, ...bloques.filter((b) => b.pagina === pagina).map((b) => b.orden)) + 10;
 
-// ── Campos y cambios ────────────────────────────────────────────────────────
+// ── Lo que se puede anotar ──────────────────────────────────────────────────
+
+export const TRABAJO_LABEL: Record<SeoTrabajo, string> = {
+  TEXTOS: 'Textos',
+  GOOGLE: 'Cómo sale en Google',
+  PALABRAS: 'Palabras clave',
+  IMAGENES: 'Imágenes',
+  ENLACES: 'Enlaces',
+  TECNICO: 'Técnico',
+  CONTENIDO: 'Contenido nuevo',
+  OTRO: 'Otro',
+};
 
 export const ROL_CAMPO_LABEL: Record<SeoRol, string> = {
   ETIQUETA: 'Etiqueta',
@@ -62,49 +79,19 @@ export const ROL_CAMPO_LABEL: Record<SeoRol, string> = {
   META_TITULO: 'Título en Google',
   META_DESCRIPCION: 'Descripción en Google',
   ENLACE: 'Enlace',
+  ALT: 'Texto de imagen (alt)',
+  URL: 'Dirección (URL)',
 };
-
-export const TIPO_BLOQUE_LABEL: Record<SeoTipoBloque, string> = {
-  PORTADA: 'Portada',
-  TEXTO: 'Texto',
-  TARJETAS: 'Tarjetas',
-  LISTA: 'Lista',
-  BANDA: 'Banda con botón',
-  PIE: 'Pie de página',
-  GOOGLE: 'Resultado en Google',
-};
-
-/** Los campos con los que arranca un bloque creado desde cero, según su tipo. */
-export const PLANTILLA_BLOQUE: Record<SeoTipoBloque, SeoRol[]> = {
-  PORTADA: ['ETIQUETA', 'TITULO', 'PARRAFO', 'BOTON'],
-  TEXTO: ['TITULO', 'PARRAFO'],
-  TARJETAS: ['TITULO', 'TARJETA_TITULO', 'TARJETA_TEXTO', 'TARJETA_TITULO', 'TARJETA_TEXTO'],
-  LISTA: ['TITULO', 'ITEM', 'ITEM', 'ITEM'],
-  BANDA: ['TITULO', 'PARRAFO', 'BOTON'],
-  PIE: ['PARRAFO', 'ENLACE', 'ENLACE'],
-  GOOGLE: ['META_TITULO', 'META_DESCRIPCION'],
-};
-
-export function camposDePlantilla(tipo: SeoTipoBloque): SeoCampo[] {
-  let grupo = 0;
-  return PLANTILLA_BLOQUE[tipo].map((rol, i) => {
-    if (rol === 'TARJETA_TITULO') grupo += 1;
-    const deTarjeta = rol === 'TARJETA_TITULO' || rol === 'TARJETA_TEXTO';
-    return { id: `c${i + 1}`, rol, actual: '', nuevo: null, ...(deTarjeta ? { grupo } : {}) };
-  });
-}
-
-/** Un identificador que no choque con los que ya tiene el bloque. */
-export function nuevoCampoId(campos: Pick<SeoCampo, 'id'>[]): string {
-  const usados = new Set(campos.map((c) => c.id));
-  let n = campos.length + 1;
-  while (usados.has(`c${n}`)) n += 1;
-  return `c${n}`;
-}
 
 export const LIMITE_TEXTO = 2000;
-export const LIMITE_COMENTARIO = 4000;
-export const LIMITE_CAMPOS = 60;
+export const LIMITE_COMENTARIO = 20_000;
+export const LIMITE_CAMPOS = 150;
+export const LIMITE_DONDE = 120;
+export const LIMITE_PALABRAS = 60;
+export const LIMITE_PALABRA = 80;
+export const LIMITE_ENLACES = 30;
+export const LIMITE_PASOS = 80;
+export const LIMITE_PASO = 200;
 /** Donde Google suele cortar. */
 export const META_TITULO_MAX = 60;
 export const META_DESCRIPCION_MAX = 160;
@@ -112,61 +99,138 @@ export const META_DESCRIPCION_MAX = 160;
 export const limiteDeGoogle = (rol: SeoRol): number | null =>
   rol === 'META_TITULO' ? META_TITULO_MAX : rol === 'META_DESCRIPCION' ? META_DESCRIPCION_MAX : null;
 
+export const DETALLES_VACIOS: SeoDetalles = { trabajos: [], palabras: [], enlaces: [] };
+
+/** Lo que llega de la base puede venir incompleto (`{}` en filas antiguas). */
+export function normalizarBloque(b: SeoBloque): SeoBloque {
+  return {
+    ...b,
+    origen: b.origen ?? 'WEB',
+    detalles: { ...DETALLES_VACIOS, ...(b.detalles ?? {}) },
+    pasos: Array.isArray(b.pasos) ? b.pasos : [],
+  };
+}
+
+/** Un identificador que no choque con los que ya hay. */
+export function nuevoCampoId(campos: Pick<SeoCampo, 'id'>[]): string {
+  const usados = new Set(campos.map((c) => c.id));
+  let n = campos.length + 1;
+  while (usados.has(`c${n}`)) n += 1;
+  return `c${n}`;
+}
+
+const HUECOS_POR_TRABAJO: Partial<Record<SeoTrabajo, SeoRol[]>> = {
+  TEXTOS: ['TITULO', 'PARRAFO'],
+  GOOGLE: ['META_TITULO', 'META_DESCRIPCION'],
+  IMAGENES: ['ALT'],
+  ENLACES: ['URL'],
+};
+
+/** Los huecos con los que arranca un trabajo nuevo, según de qué sea. */
+export function camposIniciales(trabajos: SeoTrabajo[]): SeoCampo[] {
+  const roles = [...new Set(SEO_TRABAJOS.filter((t) => trabajos.includes(t)).flatMap((t) => HUECOS_POR_TRABAJO[t] ?? []))];
+  return roles.map((rol, i) => ({ id: `c${i + 1}`, rol, actual: '', nuevo: null }));
+}
+
+/** Añade palabras clave (una o varias separadas por comas o líneas) sin repetir. */
+export function agregarPalabras(actuales: string[], entrada: string): string[] {
+  const out = [...actuales];
+  const vistas = new Set(out.map((p) => p.toLowerCase()));
+  for (const cruda of entrada.split(/[,;\n]+/)) {
+    const palabra = cruda.trim().replace(/\s+/g, ' ').slice(0, LIMITE_PALABRA);
+    if (!palabra || vistas.has(palabra.toLowerCase()) || out.length >= LIMITE_PALABRAS) continue;
+    vistas.add(palabra.toLowerCase());
+    out.push(palabra);
+  }
+  return out;
+}
+
+// ── Cambios de texto y contenido ────────────────────────────────────────────
+
 export const cambia = (c: Pick<SeoCampo, 'actual' | 'nuevo'>): boolean => c.nuevo != null && c.nuevo !== c.actual;
 
 export const camposCambiados = (b: Pick<SeoBloque, 'campos'>): SeoCampo[] => b.campos.filter(cambia);
 
-export const tieneCambios = (b: Pick<SeoBloque, 'campos' | 'comentario'>): boolean => b.comentario.trim() !== '' || b.campos.some(cambia);
-
-/** El texto que se vería en la web con los cambios puestos. */
-export const textoFinal = (c: Pick<SeoCampo, 'actual' | 'nuevo'>): string => c.nuevo ?? c.actual;
+/** ¿Hay algo escrito que valga la pena enviar o marcar como hecho? */
+export const tieneContenido = (b: Pick<SeoBloque, 'campos' | 'comentario' | 'detalles' | 'pasos'>): boolean =>
+  b.comentario.trim() !== '' || b.campos.some(cambia) || b.detalles.palabras.length > 0 || b.detalles.enlaces.length > 0 || b.pasos.length > 0;
 
 /**
- * Antes de guardar: un «nuevo» vacío o igual al actual es «no cambia». Las filas vacías se conservan (una sección nueva nace con
- * sus huecos para ir llenándolos); quien no las quiera las quita con su botón.
+ * Antes de guardar: un «nuevo» vacío o igual al actual es «no cambia». Las filas vacías se conservan (nacen como huecos para ir
+ * llenándolos); quien no las quiera las quita con su botón.
  */
 export function sanearCampos(campos: SeoCampo[]): SeoCampo[] {
-  return campos.map((c) => {
+  return campos.map(({ donde, ...c }) => {
     const actual = c.actual.trim();
     const nuevo = c.nuevo?.trim() ?? '';
-    return { ...c, actual, nuevo: nuevo && nuevo !== actual ? nuevo : null };
+    const lugar = donde?.trim();
+    return { ...c, ...(lugar ? { donde: lugar } : {}), actual, nuevo: nuevo && nuevo !== actual ? nuevo : null };
   });
 }
 
-export function validarBloque(b: { pagina: string; nombre: string; campos: SeoCampo[]; comentario: string }): string | null {
-  if (!b.nombre.trim()) return 'Ponle un nombre al bloque.';
-  if (b.nombre.trim().length > 120) return 'El nombre es muy largo (máximo 120 caracteres).';
+/** Ordena los tipos de trabajo, quita repetidos y filas de enlaces en blanco, y completa el «https://». */
+export function sanearDetalles(d: SeoDetalles): SeoDetalles {
+  return {
+    trabajos: SEO_TRABAJOS.filter((t) => d.trabajos.includes(t)),
+    palabras: agregarPalabras([], d.palabras.join('\n')),
+    enlaces: d.enlaces
+      .map((e) => ({ titulo: e.titulo.trim(), url: e.url.trim() }))
+      .filter((e) => e.titulo || e.url)
+      .map((e) => ({ titulo: e.titulo, url: safeUrl(e.url) ?? e.url })),
+  };
+}
+
+export function validarBloque(b: Pick<SeoBloque, 'pagina' | 'nombre' | 'campos' | 'comentario' | 'detalles' | 'pasos'>): string | null {
+  if (!b.nombre.trim()) return 'Ponle un título al trabajo.';
+  if (b.nombre.trim().length > 120) return 'El título es muy largo (máximo 120 caracteres).';
   if (!rutaValida(b.pagina)) return 'La ruta de la página debe empezar con «/» y usar solo minúsculas, números y guiones.';
-  if (b.campos.length > LIMITE_CAMPOS) return `Un bloque admite hasta ${LIMITE_CAMPOS} textos.`;
+  if (b.campos.length > LIMITE_CAMPOS) return `Un trabajo admite hasta ${LIMITE_CAMPOS} textos.`;
   if (b.campos.some((c) => c.actual.length > LIMITE_TEXTO || (c.nuevo?.length ?? 0) > LIMITE_TEXTO)) {
     return `Cada texto admite hasta ${LIMITE_TEXTO} caracteres.`;
   }
-  if (b.comentario.length > LIMITE_COMENTARIO) return `El comentario admite hasta ${LIMITE_COMENTARIO} caracteres.`;
+  if (b.campos.some((c) => (c.donde?.length ?? 0) > LIMITE_DONDE)) return `«En qué parte va» admite hasta ${LIMITE_DONDE} caracteres.`;
+  if (b.comentario.length > LIMITE_COMENTARIO) return `La explicación admite hasta ${LIMITE_COMENTARIO} caracteres.`;
+  if (b.detalles.palabras.length > LIMITE_PALABRAS) return `Hasta ${LIMITE_PALABRAS} palabras clave.`;
+  if (b.detalles.enlaces.length > LIMITE_ENLACES) return `Hasta ${LIMITE_ENLACES} enlaces.`;
+  for (const e of b.detalles.enlaces) {
+    if (!e.url.trim()) return `Falta la dirección del enlace «${e.titulo}».`;
+    if (!safeUrl(e.url) || e.url.length > 600 || e.titulo.length > 120) return `El enlace «${e.titulo || e.url}» no es una dirección web válida.`;
+  }
+  if (b.pasos.length > LIMITE_PASOS) return `Hasta ${LIMITE_PASOS} pasos.`;
   return null;
 }
 
-// ── Estado de un bloque ─────────────────────────────────────────────────────
+// ── Estado ──────────────────────────────────────────────────────────────────
 
-export type EstadoBloque = 'SIN_CAMBIOS' | 'BORRADOR' | 'ENVIADO' | 'EN_CURSO' | 'APLICADO';
+export type EstadoBloque = 'SIN_CAMBIOS' | 'BORRADOR' | 'ENVIADO' | 'EN_CURSO' | 'APLICADO' | 'HECHO';
 
 export const ESTADO_BLOQUE_LABEL: Record<EstadoBloque, string> = {
-  SIN_CAMBIOS: 'Sin cambios',
-  BORRADOR: 'Cambios sin enviar',
+  SIN_CAMBIOS: 'Por completar',
+  BORRADOR: 'Sin enviar',
   ENVIADO: 'Enviado a Sistemas',
   EN_CURSO: 'Sistemas lo está haciendo',
-  APLICADO: 'Aplicado, por publicar',
+  APLICADO: 'Aplicado, por revisar',
+  HECHO: 'Hecho',
 };
 
+type ParaEstado = Pick<SeoBloque, 'task_id' | 'campos' | 'comentario' | 'detalles' | 'pasos' | 'origen' | 'publicado_en'>;
+
 /** `tarea` es la de `task_id`; si no se ha podido leer, se da por enviada. */
-export function estadoDelBloque(b: Pick<SeoBloque, 'task_id' | 'campos' | 'comentario'>, tarea?: Pick<Task, 'estado'> | null): EstadoBloque {
+export function estadoDelBloque(b: ParaEstado, tarea?: Pick<Task, 'estado'> | null): EstadoBloque {
   if (b.task_id) {
     if (tarea?.estado === 'APROBADO') return 'APLICADO';
     return tarea && tarea.estado !== 'PENDIENTE' ? 'EN_CURSO' : 'ENVIADO';
   }
-  return tieneCambios(b) ? 'BORRADOR' : 'SIN_CAMBIOS';
+  // Un trabajo del plan ya hecho queda como historial, con todo lo que se escribió.
+  if (b.origen === 'PLAN' && b.publicado_en) return 'HECHO';
+  if (tieneContenido(b)) return 'BORRADOR';
+  return b.publicado_en ? 'HECHO' : 'SIN_CAMBIOS';
 }
 
-/** Mientras la tarea de Sistemas está abierta, los textos no se tocan. */
+/** Lo que aparece en la lista del plan: todo lo anotado por el equipo y las secciones de la web con algo propuesto. */
+export const enElPlan = (b: Pick<SeoBloque, 'origen'>, estado: EstadoBloque): boolean => b.origen === 'PLAN' || estado !== 'SIN_CAMBIOS';
+
+/** Mientras la tarea de Sistemas está abierta, lo enviado no se toca. */
 export const tareaAbierta = (tarea: Pick<Task, 'estado'> | null | undefined): boolean => !!tarea && tarea.estado !== 'APROBADO';
 
 export const bloqueCongelado = (b: Pick<SeoBloque, 'task_id'>, tarea?: Pick<Task, 'estado'> | null): boolean =>
@@ -174,15 +238,15 @@ export const bloqueCongelado = (b: Pick<SeoBloque, 'task_id'>, tarea?: Pick<Task
 
 /** Retirar un envío: solo si Sistemas no ha empezado ni se ha comentado. */
 export function puedeRetirar(tarea: Pick<Task, 'estado'> | null | undefined, comentarios: number): string | null {
-  if (!tarea) return 'Ese bloque no está enviado.';
-  if (tarea.estado === 'APROBADO') return 'Sistemas ya lo aplicó: márcalo como publicado.';
+  if (!tarea) return 'Este trabajo no está enviado.';
+  if (tarea.estado === 'APROBADO') return 'Sistemas ya lo aplicó: márcalo como hecho.';
   if (tarea.estado !== 'PENDIENTE' || comentarios > 0) {
     return 'Sistemas ya empezó o hay comentarios en la tarea: coméntalo ahí en lugar de retirarlo.';
   }
   return null;
 }
 
-/** Al publicar, lo nuevo pasa a ser lo actual. */
+/** Lo nuevo pasa a ser lo actual: al publicar una sección de la web o al copiar algo ya hecho para seguir sobre ello. */
 export const camposPublicados = (campos: SeoCampo[]): SeoCampo[] =>
   campos.map((c) => (c.nuevo != null ? { ...c, actual: c.nuevo, nuevo: null } : c));
 
@@ -191,31 +255,36 @@ export const camposPublicados = (campos: SeoCampo[]): SeoCampo[] =>
 export const tituloDeEnvio = (b: Pick<SeoBloque, 'nombre' | 'pagina'>): string =>
   `SEO · ${b.nombre} (${nombreDePagina(b.pagina)})`.slice(0, 200);
 
-export function descripcionDeEnvio(b: Pick<SeoBloque, 'nombre' | 'pagina' | 'campos' | 'comentario'>, nota: string): string {
+export function descripcionDeEnvio(b: Pick<SeoBloque, 'nombre' | 'pagina' | 'campos' | 'comentario' | 'detalles' | 'pasos'>, nota: string): string {
+  const d = b.detalles;
   const cambios = camposCambiados(b)
-    .map((c) => `• ${ROL_CAMPO_LABEL[c.rol]}:\n   Antes: ${c.actual || '(vacío)'}\n   Ahora: ${c.nuevo || '(quitar)'}`)
+    .map((c) => `• ${c.donde?.trim() ? `${c.donde.trim()} · ` : ''}${ROL_CAMPO_LABEL[c.rol]}:\n   Antes: ${c.actual || '(vacío)'}\n   Ahora: ${c.nuevo || '(quitar)'}`)
     .join('\n\n');
-  return [
-    `Cambios de texto en la web: ${nombreDePagina(b.pagina)} (${b.pagina}), bloque «${b.nombre}».`,
-    cambios || null,
-    b.comentario.trim() ? `Comentario: ${b.comentario.trim()}` : null,
+  const texto = [
+    `Cambios SEO en la web: ${nombreDePagina(b.pagina)} (${b.pagina}), «${b.nombre}».`,
     nota.trim() ? `Nota: ${nota.trim()}` : null,
+    d.trabajos.length ? `Tipo de trabajo: ${d.trabajos.map((t) => TRABAJO_LABEL[t]).join(', ')}` : null,
+    cambios || null,
+    b.comentario.trim() ? `Explicación:\n${b.comentario.trim()}` : null,
+    d.palabras.length ? `Palabras clave: ${d.palabras.join(', ')}` : null,
+    b.pasos.length ? `Pasos:\n${b.pasos.map((p) => `- [${p.hecho ? 'x' : ' '}] ${p.texto}`).join('\n')}` : null,
+    d.enlaces.length ? `Enlaces:\n${d.enlaces.map((e) => `- ${e.titulo ? `${e.titulo}: ` : ''}${e.url}`).join('\n')}` : null,
   ]
     .filter((x): x is string => x !== null)
-    .join('\n\n')
-    .slice(0, 20_000);
+    .join('\n\n');
+  return texto.length > 20_000 ? `${texto.slice(0, 19_900)}\n\n… (sigue: ábrelo en el área SEO para verlo completo)` : texto;
 }
 
 /** Los mismos rechazos que `seo_enviar`, para la demo y para avisar antes de enviar. */
 export function validarEnvio(
-  b: Pick<SeoBloque, 'campos' | 'comentario'>,
+  b: Pick<SeoBloque, 'campos' | 'comentario' | 'detalles' | 'pasos'>,
   tarea: Pick<Task, 'estado'> | null | undefined,
   envio: { responsable_id: string | null; fecha_limite: string; prioridad: Prioridad; nota: string },
   aCargo: string[],
   ahora = new Date(),
 ): string | null {
-  if (tareaAbierta(tarea)) return 'Este bloque ya está enviado a Sistemas.';
-  if (!tieneCambios(b)) return 'Escribe qué textos van a cambiar (o un comentario) antes de enviarlo.';
+  if (tareaAbierta(tarea)) return 'Este trabajo ya está enviado a Sistemas.';
+  if (!tieneContenido(b)) return 'Escribe qué se va a hacer (textos, explicación, palabras clave, pasos o enlaces) antes de enviarlo.';
   if (envio.responsable_id && !aCargo.includes(envio.responsable_id)) return 'Esa persona no está a cargo de Sistemas.';
   const limite = new Date(envio.fecha_limite);
   if (Number.isNaN(limite.getTime())) return 'Elige la fecha de entrega.';

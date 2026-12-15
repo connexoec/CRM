@@ -10,28 +10,42 @@ interface ChecklistProps {
   readOnly?: boolean;
   /** Se llama con la lista nueva cada vez que cambia algo (el padre la guarda al instante). */
   onChange: (items: ItemChecklist[]) => void;
+  /** Otra cabecera y otros topes (el área SEO usa la misma lista para sus pasos). */
+  titulo?: string;
+  maxItems?: number;
+  maxTexto?: number;
+  /** Ofrece la lista típica de Diseño cuando está vacía. */
+  conEstandar?: boolean;
 }
 
 /**
  * Lista de verificación de un requerimiento: pasos que la persona de Diseño revisa antes de entregar. Es una guía; no impide cambiar el
  * estado del requerimiento. Cada cambio se guarda solo, sin pasar por «Guardar cambios».
  */
-export function ChecklistTarea({ items, readOnly = false, onChange }: ChecklistProps) {
+export function ChecklistTarea({
+  items,
+  readOnly = false,
+  onChange,
+  titulo = 'Lista de verificación',
+  maxItems = CHECKLIST_MAX_ITEMS,
+  maxTexto = CHECKLIST_TEXTO_MAX,
+  conEstandar = true,
+}: ChecklistProps) {
   const [texto, setTexto] = useState('');
   const p = progresoChecklist(items);
-  const lleno = items.length >= CHECKLIST_MAX_ITEMS;
+  const lleno = items.length >= maxItems;
 
   function agregar() {
-    const siguiente = agregarItem(items, texto);
+    const siguiente = agregarItem(items, texto, maxItems, maxTexto);
     if (siguiente !== items) onChange(siguiente);
     setTexto('');
   }
 
   return (
-    <section aria-label="Lista de verificación">
+    <section aria-label={titulo}>
       <div className="mb-2 flex items-center justify-between gap-3">
         <p className="eyebrow inline-flex items-center gap-1.5">
-          <ListChecks className="h-3.5 w-3.5" aria-hidden /> Lista de verificación
+          <ListChecks className="h-3.5 w-3.5" aria-hidden /> {titulo}
         </p>
         {p.total > 0 && (
           <span className={`num text-[12px] ${p.completa ? 'font-medium text-success' : 'text-ink-muted'}`}>
@@ -93,9 +107,9 @@ export function ChecklistTarea({ items, readOnly = false, onChange }: ChecklistP
             <input
               value={texto}
               onChange={(e) => setTexto(e.target.value)}
-              maxLength={CHECKLIST_TEXTO_MAX}
+              maxLength={maxTexto}
               disabled={lleno}
-              placeholder={lleno ? `Máximo ${CHECKLIST_MAX_ITEMS} pasos` : 'Añade un paso y presiona Enter…'}
+              placeholder={lleno ? `Máximo ${maxItems} pasos` : 'Añade un paso y presiona Enter…'}
               aria-label="Nuevo paso de la lista"
               autoComplete="off"
               className="glass-input h-9 min-w-0 flex-1 rounded-md px-2.5 text-[13px] text-ink-primary outline-none placeholder:text-ink-muted disabled:opacity-60"
@@ -104,7 +118,7 @@ export function ChecklistTarea({ items, readOnly = false, onChange }: ChecklistP
               <Plus className="h-3.5 w-3.5" /> Añadir
             </Button>
           </form>
-          {items.length === 0 && (
+          {items.length === 0 && conEstandar && (
             <button type="button" onClick={() => onChange(conListaEstandar(items))} className="mt-2 text-[12px] font-medium text-accent-text hover:underline">
               Usar la lista estándar de Diseño
             </button>

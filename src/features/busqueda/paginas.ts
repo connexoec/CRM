@@ -16,7 +16,7 @@ const SINONIMOS: Record<string, string[]> = {
   '/marketing': ['campanas', 'pauta', 'presupuestos', 'utm', 'anuncios', 'meta', 'google'],
   '/rrhh': ['recursos humanos', 'candidatos', 'postulantes', 'pipeline', 'reclutamiento', 'capacitacion'],
   '/sistemas': ['errores', 'aplicaciones', 'servicios', 'programacion', 'tecnologia', 'ti'],
-  '/seo': ['textos', 'pagina web', 'posicionamiento', 'palabras clave', 'mapa de la web', 'sitio'],
+  '/seo': ['textos', 'pagina web', 'posicionamiento', 'palabras clave', 'plan de trabajo', 'sitio'],
   '/calendario': ['agenda', 'eventos', 'fechas', 'reuniones'],
   '/mi-jornada': ['horario', 'jornada', 'entrada', 'salida', 'asistencia', 'marcar'],
   '/crm': ['ventas', 'prospectos', 'clientes', 'leads', 'comisiones', 'vendedores', 'sellers'],
