@@ -7,6 +7,7 @@
  */
 import type { Campaign, Candidate, CalendarEvent, Cliente, Lead, Profile, SeoBloque, SocialPost, SysApp, SysError, Task, UserNote, UserTask, Vendedor } from '@/types/domain';
 import { nombreDePagina, tieneContenido, TRABAJO_LABEL } from '@/lib/seo';
+import { etapaDe, videoDe } from '@/lib/audiovisual';
 import type { EntradaBusqueda } from '@/lib/busqueda';
 import { fmtDay } from '@/lib/format';
 import {
@@ -23,6 +24,8 @@ import {
   ESTADO_TAREA_SISTEMAS_LABEL,
   ESTADO_CAMPANA_LABEL,
   ETAPA_LABEL,
+  ETAPA_VIDEO_LABEL,
+  TIPO_VIDEO_LABEL,
   ETAPA_LEAD_LABEL,
   NIVEL_ERROR_LABEL,
   PRIORIDAD_LABEL,
@@ -65,6 +68,26 @@ export function entradasRequerimientos(tareas: Task[], nombre: NombreDe): Entrad
       campos: [corto(t.descripcion), t.etiquetas.join(' '), t.metadata_json.formato ?? ''],
       reciente: t.actualizado_en,
     }));
+}
+
+// ── Audiovisual ────────────────────────────────────────────────────────────
+
+/** Videos e ideas. Se buscan por título, guion, persona del testimonio, lugar de grabación y etiquetas. */
+export function entradasVideos(tareas: Task[], nombre: NombreDe): EntradaBusqueda[] {
+  return tareas
+    .filter((t) => t.area === 'AUDIOVISUAL')
+    .map((t) => {
+      const v = videoDe(t);
+      return {
+        clave: clave('VIDEO', t.id),
+        tipo: 'VIDEO',
+        titulo: t.titulo,
+        detalle: unir(ETAPA_VIDEO_LABEL[etapaDe(t)], v.tipo && TIPO_VIDEO_LABEL[v.tipo], nombre(t.asignado_a) ?? 'Sin asignar'),
+        ruta: `/audiovisual?tarea=${t.id}`,
+        campos: [corto(t.descripcion), corto(v.guion), v.persona ?? '', v.grabacion_lugar ?? '', t.etiquetas.join(' ')],
+        reciente: t.actualizado_en,
+      };
+    });
 }
 
 // ── Redes ──────────────────────────────────────────────────────────────────

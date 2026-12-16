@@ -32,6 +32,7 @@ import type {
   CalPlanItem,
   CalPlanItemPatch,
   CalPlanPatch,
+  DatosVideo,
   EstadoPlan,
   NewCalPlan,
   NewCalPlanItem,
@@ -59,6 +60,7 @@ const DIA = 86_400_000;
 
 export const AREA_PLAN_LABEL: Record<AreaPlan, string> = {
   DISENO: 'Diseño',
+  AUDIOVISUAL: 'Audiovisual',
   REDES: 'Redes',
   MARKETING: 'Marketing',
   RRHH: 'RR. HH.',
@@ -77,6 +79,7 @@ export const ESTADO_PLAN_LABEL: Record<EstadoPlan | 'ATRASADO', string> = {
 /** La capa del Calendario donde caen los eventos de cada área: los códigos coinciden con los del área. */
 export const TIPO_EVENTO_DE_AREA: Record<AreaPlan, TipoEvento> = {
   DISENO: 'DISENO',
+  AUDIOVISUAL: 'AUDIOVISUAL',
   REDES: 'REDES',
   MARKETING: 'MARKETING',
   RRHH: 'RRHH',
@@ -99,7 +102,7 @@ export const textoTareasYFechas = (tareas: number, fechas: number): string =>
 // ── ¿Tarea o solo fecha? (0013) ─────────────────────────────────────────────
 
 /** Las áreas con tablero de tareas: sus actividades pueden llegar como tarea. */
-export const TABLERO_DE_AREA: Partial<Record<AreaPlan, TaskArea>> = { DISENO: 'DISENO', SISTEMAS: 'SISTEMAS', SEO: 'SEO' };
+export const TABLERO_DE_AREA: Partial<Record<AreaPlan, TaskArea>> = { DISENO: 'DISENO', AUDIOVISUAL: 'AUDIOVISUAL', SISTEMAS: 'SISTEMAS', SEO: 'SEO' };
 
 export const areaConTablero = (area: AreaPlan): boolean => !!TABLERO_DE_AREA[area];
 
@@ -117,13 +120,14 @@ export const esPublicacionDeActividad = (area: AreaPlan, a: Pick<CalPlanItem, 'e
 /** ¿Llega como algo propio del área (una tarea o una publicación) en vez de como un evento del Calendario? */
 export const llegaComoElemento = (area: AreaPlan, a: Pick<CalPlanItem, 'es_tarea'>): boolean => esTareaDeActividad(area, a) || esPublicacionDeActividad(area, a);
 
-/** Lo que crea el envío en el área: tareas en el tablero o publicaciones en Redes. */
-export type Elemento = 'tarea' | 'publicacion';
-export const elementoDeArea = (area: AreaPlan): Elemento => (areaCreaPublicaciones(area) ? 'publicacion' : 'tarea');
+/** Lo que crea el envío en el área: tareas en el tablero, videos (el tablero de Audiovisual) o publicaciones en Redes. */
+export type Elemento = 'tarea' | 'video' | 'publicacion';
+export const elementoDeArea = (area: AreaPlan): Elemento => (areaCreaPublicaciones(area) ? 'publicacion' : area === 'AUDIOVISUAL' ? 'video' : 'tarea');
 
 export const textoPublicaciones = (n: number) => `${n} ${n === 1 ? 'publicación' : 'publicaciones'}`;
-/** «3 tareas», «1 publicación»… según lo que cree el área. */
-export const textoElementos = (n: number, e: Elemento) => (e === 'publicacion' ? textoPublicaciones(n) : textoTareas(n));
+export const textoVideos = (n: number) => `${n} ${n === 1 ? 'video' : 'videos'}`;
+/** «3 tareas», «2 videos», «1 publicación»… según lo que cree el área. */
+export const textoElementos = (n: number, e: Elemento) => (e === 'publicacion' ? textoPublicaciones(n) : e === 'video' ? textoVideos(n) : textoTareas(n));
 /** «3 publicaciones y 2 fechas». Con las dos en cero, cadena vacía. */
 export const textoElementosYFechas = (n: number, fechas: number, e: Elemento): string =>
   [n > 0 ? textoElementos(n, e) : '', fechas > 0 ? textoFechas(fechas) : ''].filter(Boolean).join(' y ');
@@ -378,6 +382,19 @@ export function tareasDelPlan(
     if (area === 'DISENO') {
       if (d.formato) meta.formato = d.formato;
       if (d.enlaces) meta.entregables = d.enlaces;
+    } else if (area === 'AUDIOVISUAL') {
+      // Los enlaces que pone Dirección son apoyo, no el material final: van a «recursos».
+      const video: DatosVideo = { fase: 'GUION' };
+      if (d.tipo_video) video.tipo = d.tipo_video;
+      if (d.voz) video.voz = d.voz;
+      if (d.duracion) video.duracion = d.duracion;
+      const redesVideo = Array.isArray(d.red_social) ? d.red_social : d.red_social ? [d.red_social] : [];
+      if (redesVideo.length) video.redes = redesVideo;
+      if (d.grabacion_en) video.grabacion_en = d.grabacion_en;
+      if (d.persona) video.persona = d.persona;
+      if (d.enlaces) video.recursos = d.enlaces.map((e) => ({ titulo: e.titulo, url: e.url, tipo: 'REFERENCIA' as const }));
+      if (d.formato) meta.formato = d.formato;
+      meta.video = video;
     } else if (area === 'SISTEMAS') {
       meta.categoria = d.categoria ?? 'MANTENIMIENTO';
       if (d.activo_id) meta.activo_id = d.activo_id;
@@ -461,10 +478,15 @@ export function postsQueSeRetiran(planId: string, posts: SocialPost[], tareas: P
   return posts.filter((p) => p.plan_id === planId && p.estado === 'IDEA' && !p.task_id_relacionada && !enlazadas.has(p.id)).map((p) => p.id);
 }
 
+/** Un video «Pendiente» que ya se movió de guion, tiene guion escrito o material final no está «sin empezar». */
+const videoEmpezado = (t: Pick<Task, 'area' | 'metadata_json'>): boolean =>
+  t.area === 'AUDIOVISUAL' &&
+  ((t.metadata_json.video?.fase ?? 'GUION') !== 'GUION' || !!t.metadata_json.video?.guion?.trim() || (t.metadata_json.entregables?.length ?? 0) > 0);
+
 /** Espejo del `delete` de tareas de `plan_retirar`: las de ese calendario que nadie ha empezado («Pendiente» y sin comentarios). */
 export function tareasQueSeRetiran(planId: string, tareas: Task[], comentarios: { task_id: string }[]): string[] {
   const conComentarios = new Set(comentarios.map((c) => c.task_id));
-  return tareas.filter((t) => t.plan_id === planId && t.estado === 'PENDIENTE' && !conComentarios.has(t.id)).map((t) => t.id);
+  return tareas.filter((t) => t.plan_id === planId && t.estado === 'PENDIENTE' && !conComentarios.has(t.id) && !videoEmpezado(t)).map((t) => t.id);
 }
 
 // ── Lo que se ve ────────────────────────────────────────────────────────────

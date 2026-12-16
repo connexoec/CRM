@@ -32,6 +32,7 @@ import {
   primerNombre,
   quienesCuentan,
   textoChoque,
+  horariosDelArea,
 } from '@/lib/disponibilidad';
 import { addDays, fmtMonthYear, fmtTime, fmtWeekdayLong, startOfDay, toDateInput } from '@/lib/format';
 import { horaLocal, zonaDelNavegador } from '@/lib/jornada';
@@ -47,6 +48,7 @@ import {
   resumenPlan,
   TABLERO_DE_AREA,
   textoActividades,
+  textoElementos,
 } from '@/lib/planes';
 import { PLAN_COLOR_STYLE } from '@/lib/styles';
 import { notify } from '@/store/uiStore';
@@ -78,13 +80,15 @@ export function PreparacionTab({ perfiles, yo }: Props) {
   const retirar = useRetirarPlan();
   const actualizar = useActualizarActividad();
   const horariosQ = useHorarios(habilitado);
-  const horarios = useMemo(() => horariosQ.data ?? [], [horariosQ.data]);
 
   const planes = useMemo(() => planesQ.data ?? [], [planesQ.data]);
   const actividades = useMemo(() => itemsQ.data ?? [], [itemsQ.data]);
 
   const planParam = params.get('plan');
   const activo = useMemo(() => planes.find((p) => p.id === planParam) ?? planes.find((p) => p.estado !== 'ENVIADO') ?? planes[0] ?? null, [planes, planParam]);
+
+  // Solo los horarios del área del calendario abierto: quien lleva varias áreas tiene otras horas ocupadas con otro trabajo.
+  const horarios = useMemo(() => (activo ? horariosDelArea(horariosQ.data ?? [], activo.area) : (horariosQ.data ?? [])), [horariosQ.data, activo]);
 
   // En Diseño y Sistemas (con la 0013) las actividades marcadas como tarea van al tablero del área.
   const areaTablero = activo ? TABLERO_DE_AREA[activo.area] : undefined;
@@ -333,7 +337,8 @@ export function PreparacionTab({ perfiles, yo }: Props) {
       const n = await retirar.mutateAsync(activo.id);
       const quedan = tablero?.avanzadas ?? 0;
       const donde = elemento === 'publicacion' ? 'En Redes' : 'En el tablero';
-      const ya = elemento === 'publicacion' ? (quedan === 1 ? 'queda 1 publicación ya trabajada' : `quedan ${quedan} publicaciones ya trabajadas`) : quedan === 1 ? 'queda 1 tarea ya empezada' : `quedan ${quedan} tareas ya empezadas`;
+      const empezadas = { publicacion: 'ya trabajada', tarea: 'ya empezada', video: 'ya empezado' }[elemento];
+      const ya = `${quedan === 1 ? 'queda' : 'quedan'} ${textoElementos(quedan, elemento)} ${empezadas}${quedan === 1 ? '' : 's'}`;
       notify(`Retirado: ${n === 1 ? 'se quitó' : 'se quitaron'} ${textoActividades(n)}. El calendario volvió a «en espera».${quedan > 0 ? ` ${donde} ${ya}.` : ''}`, 'success');
       setConfirmar(null);
     } catch {
@@ -350,8 +355,8 @@ export function PreparacionTab({ perfiles, yo }: Props) {
               ? ' La publicación que ya está en Redes no se borra.'
               : ` Las ${enTablero.length} publicaciones que ya están en Redes no se borran.`
             : enTablero.length === 1
-              ? ' La tarea que ya está en el tablero no se borra.'
-              : ` Las ${enTablero.length} tareas que ya están en el tablero no se borran.`
+              ? ` ${elemento === 'video' ? 'El video' : 'La tarea'} que ya está en el tablero no se borra.`
+              : ` ${elemento === 'video' ? 'Los' : 'Las'} ${textoElementos(enTablero.length, elemento)} que ya están en el tablero no se borran.`
       }`
     : '';
   const retirarMensaje = !activo
@@ -359,6 +364,10 @@ export function PreparacionTab({ perfiles, yo }: Props) {
     : tablero && tablero.enTablero > 0 && tablero.elemento === 'publicacion'
       ? `Se quitan del Calendario las fechas y de Redes las publicaciones que sigan en «Idea», sin diseño pedido ni enlazado.${
           tablero.avanzadas > 0 ? ` ${tablero.avanzadas === 1 ? '1 publicación ya la trabajó Redes y se queda' : `${tablero.avanzadas} publicaciones ya las trabajó Redes y se quedan`}.` : ''
+        } También se retira el aviso. «${activo.nombre}» vuelve a «en espera» para corregirlo y volver a enviarlo.`
+      : tablero && tablero.enTablero > 0 && tablero.elemento === 'video'
+      ? `Se quitan del Calendario las fechas y del tablero los videos que sigan en «Guion», sin guion escrito, material ni comentarios.${
+          tablero.avanzadas > 0 ? ` ${tablero.avanzadas === 1 ? '1 video ya está en marcha y se queda' : `${tablero.avanzadas} videos ya están en marcha y se quedan`}.` : ''
         } También se retira el aviso. «${activo.nombre}» vuelve a «en espera» para corregirlo y volver a enviarlo.`
       : tablero && tablero.enTablero > 0
       ? `Se quitan del Calendario las fechas y del tablero las tareas que sigan en «Pendiente» y sin comentarios.${
@@ -372,7 +381,7 @@ export function PreparacionTab({ perfiles, yo }: Props) {
         <EmptyState
           icon={<CalendarPlus className="h-5 w-5" />}
           title="Arma el calendario de un área"
-          hint="Crea un calendario para Diseño, Redes, Marketing, RR. HH., Ventas o Sistemas, ponle las actividades del mes y déjalo en espera. Cuando quieras, lo envías (ya o con fecha) y el área lo recibe con un aviso: en Diseño y Sistemas, las tareas entran a su tablero y, en Redes, las publicaciones se crean en «Idea»."
+          hint="Crea un calendario para Diseño, Audiovisual, Redes, Marketing, RR. HH., Ventas, Sistemas o SEO, ponle las actividades del mes y déjalo en espera. Cuando quieras, lo envías (ya o con fecha) y el área lo recibe con un aviso: en Diseño, Audiovisual, Sistemas y SEO las tareas entran a su tablero y, en Redes, las publicaciones se crean en «Idea»."
           action={
             <Button onClick={() => setPlanModal({ plan: null })}>
               <CalendarPlus className="h-4 w-4" /> Crear el primer calendario
@@ -414,7 +423,7 @@ export function PreparacionTab({ perfiles, yo }: Props) {
                 onRetirar={() => setConfirmar('retirar')}
                 onVerEnCalendario={() => navigate(`/calendario?mes=${activo.periodo}`)}
                 onVerTablero={() =>
-                  navigate(activo.area === 'SISTEMAS' ? '/sistemas?tab=tareas' : activo.area === 'SEO' ? '/seo?tab=tareas' : activo.area === 'REDES' ? '/redes' : '/diseno')
+                  navigate(activo.area === 'SISTEMAS' ? '/sistemas?tab=tareas' : activo.area === 'SEO' ? '/seo?tab=tareas' : activo.area === 'REDES' ? '/redes' : activo.area === 'AUDIOVISUAL' ? '/audiovisual' : '/diseno')
                 }
               />
             )}

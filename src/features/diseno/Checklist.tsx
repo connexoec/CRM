@@ -14,8 +14,11 @@ interface ChecklistProps {
   titulo?: string;
   maxItems?: number;
   maxTexto?: number;
-  /** Ofrece la lista típica de Diseño cuando está vacía. */
+  /** Ofrece la lista típica cuando está vacía. */
   conEstandar?: boolean;
+  /** La lista típica y su nombre (por defecto, la de Diseño). */
+  listaEstandar?: readonly string[];
+  nombreEstandar?: string;
 }
 
 /**
@@ -30,6 +33,8 @@ export function ChecklistTarea({
   maxItems = CHECKLIST_MAX_ITEMS,
   maxTexto = CHECKLIST_TEXTO_MAX,
   conEstandar = true,
+  listaEstandar,
+  nombreEstandar = 'Diseño',
 }: ChecklistProps) {
   const [texto, setTexto] = useState('');
   const p = progresoChecklist(items);
@@ -119,8 +124,8 @@ export function ChecklistTarea({
             </Button>
           </form>
           {items.length === 0 && conEstandar && (
-            <button type="button" onClick={() => onChange(conListaEstandar(items))} className="mt-2 text-[12px] font-medium text-accent-text hover:underline">
-              Usar la lista estándar de Diseño
+            <button type="button" onClick={() => onChange(conListaEstandar(items, listaEstandar))} className="mt-2 text-[12px] font-medium text-accent-text hover:underline">
+              Usar la lista estándar de {nombreEstandar}
             </button>
           )}
         </div>

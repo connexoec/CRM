@@ -80,9 +80,9 @@ export function quitarItem(items: ItemChecklist[], id: string): ItemChecklist[] 
   return items.filter((i) => i.id !== id);
 }
 
-/** Añade la lista estándar sin repetir lo que ya hay y sin pasar el tope. */
-export function conListaEstandar(items: ItemChecklist[]): ItemChecklist[] {
-  return CHECKLIST_ESTANDAR.reduce<ItemChecklist[]>((acc, t) => agregarItem(acc, t), items);
+/** Añade una lista estándar (la de Diseño si no se dice otra) sin repetir lo que ya hay y sin pasar el tope. */
+export function conListaEstandar(items: ItemChecklist[], lista: readonly string[] = CHECKLIST_ESTANDAR): ItemChecklist[] {
+  return lista.reduce<ItemChecklist[]>((acc, t) => agregarItem(acc, t), items);
 }
 
 /** Pone la lista dentro de `metadata_json`; una lista vacía quita la clave (no deja `[]` suelto). */

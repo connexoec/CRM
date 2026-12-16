@@ -1,6 +1,7 @@
 import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js';
 import { supabase } from '@/lib/supabase';
-import { normalizeFlags } from '@/lib/permissions';
+import { areaDeHorario, areasSinHorario } from '@/lib/jornada';
+import { normalizeFlags, soportaAreasExtra } from '@/lib/permissions';
 import { validarCliente, validarLead } from '@/lib/crm';
 import { HubError, type ClaveEmitida, type Repo } from '@/lib/data/api';
 import { diaEc } from '@/lib/informes';
@@ -309,6 +310,16 @@ export const supabaseRepo: Repo = {
     const { error } = await sb().from('profiles').update({ rol_principal: rol }).eq('id', userId);
     if (error) fail(error);
   },
+  async setProfileAreas(userId, areas) {
+    // Las reglas (hasta 3, sin repetir ni la principal, sin áreas para Dirección, solo Dirección escribe) las impone la base;
+    // al sumar o quitar un área el trigger `trg_profiles_permisos` ajusta los permisos de la persona.
+    const { error } = await sb().from('profiles').update({ roles_extra: areas }).eq('id', userId);
+    if (error) {
+      // PGRST204 / 42703: la columna `roles_extra` no existe todavía (falta aplicar la migración 0024).
+      if (error.code === 'PGRST204' || error.code === '42703') throw new HubError('Falta activar las áreas adicionales en la base de datos (migración 0024).');
+      fail(error);
+    }
+  },
   async setProfileActive(userId, activo) {
     const { error } = await sb().from('profiles').update({ activo }).eq('id', userId);
     if (error) fail(error);
@@ -375,6 +386,19 @@ export const supabaseRepo: Repo = {
       fail(error);
     }
     return (data ?? []) as string[];
+  },
+
+  // ── Audiovisual (migración 0025) ──────────────────────────────────────────
+  async audiovisualDisponible() {
+    const { data, error } = await sb().rpc('audiovisual_disponible');
+    if (error) {
+      if (esFaltaMigracion(error)) return false;
+      fail(error);
+    }
+    return data === true;
+  },
+  async enviarARedes(taskId, envio) {
+    return must<{ post_id: string; nuevo: boolean }>(sb().rpc('audiovisual_enviar_a_redes', { p_task: taskId, p_envio: envio }));
   },
 
   // ── Redes sociales ────────────────────────────────────────────────────────
@@ -1189,15 +1213,22 @@ export const supabaseRepo: Repo = {
       if (esFaltaMigracion(acept.error)) return { disponible: false, versionesAceptadas: [], tieneHorario: true };
       fail(acept.error);
     }
-    const hor = await client.from('work_schedules').select('id').eq('user_id', uid).limit(1);
+    // Sus horarios (pocos) y su perfil: con la migración 0024 hace falta un horario por cada área que lleva.
+    const hor = await client.from('work_schedules').select('*').eq('user_id', uid);
     if (hor.error) {
       if (esFaltaMigracion(hor.error)) return { disponible: false, versionesAceptadas: [], tieneHorario: true };
       fail(hor.error);
     }
+    const perfil = await client.from('profiles').select('*').eq('id', uid).maybeSingle();
+    if (perfil.error) fail(perfil.error);
+    const horarios = (hor.data ?? []) as WorkSchedule[];
+    const yo = perfil.data as Profile | null;
     return {
       disponible: true,
       versionesAceptadas: (acept.data ?? []).map((a) => String((a as { version: string }).version)),
-      tieneHorario: (hor.data ?? []).length > 0,
+      tieneHorario: horarios.length > 0,
+      // Sin la 0024 no hay `roles_extra`: solo cuenta el área principal, y para ella basta con tener algún horario.
+      areasSinHorario: yo && soportaAreasExtra(yo) ? areasSinHorario(horarios, yo) : undefined,
     };
   },
   async aceptarPrivacidad(version) {
@@ -1217,9 +1248,11 @@ export const supabaseRepo: Repo = {
   async guardarHorario(input) {
     const client = sb();
     const user_id = await uidOrThrow();
-    const previo = await must<{ id: string } | null>(
-      client.from('work_schedules').select('id').eq('user_id', user_id).eq('periodo', input.periodo).maybeSingle(),
-    );
+    // Un horario por persona, mes y área. Con la 0024 puede haber varios en el mes (uno por área): se elige el de esta área.
+    const yo = await must<Profile>(client.from('profiles').select('*').eq('id', user_id).single());
+    const area = input.area ?? yo.rol_principal;
+    const delMes = await must<WorkSchedule[]>(client.from('work_schedules').select('*').eq('user_id', user_id).eq('periodo', input.periodo));
+    const previo = delMes.find((h) => areaDeHorario(h, yo.rol_principal) === area) ?? null;
     if (previo) {
       // Las reglas (un solo cambio, mes que ya pasó, validez) las impone el trigger de la base.
       return must<WorkSchedule>(
@@ -1231,16 +1264,25 @@ export const supabaseRepo: Repo = {
           .single(),
       );
     }
+    // El área principal no se envía: la pone la base (así también sirve sin la migración 0024). Las adicionales, sí.
     return must<WorkSchedule>(
       client
         .from('work_schedules')
-        .insert({ user_id, periodo: input.periodo, zona_horaria: input.zona_horaria, patron: input.patron, excepciones: input.excepciones, desde: input.desde })
+        .insert({
+          user_id,
+          periodo: input.periodo,
+          zona_horaria: input.zona_horaria,
+          patron: input.patron,
+          excepciones: input.excepciones,
+          desde: input.desde,
+          ...(area !== yo.rol_principal ? { area } : {}),
+        })
         .select()
         .single(),
     );
   },
-  async concederCambioHorario(userId, periodo) {
-    const { data, error } = await sb().rpc('horario_conceder_cambio', { p_user: userId, p_periodo: periodo });
+  async concederCambioHorario(userId, periodo, area) {
+    const { data, error } = await sb().rpc('horario_conceder_cambio', { p_user: userId, p_periodo: periodo, ...(area ? { p_area: area } : {}) });
     if (error) fail(error);
     return data as WorkSchedule;
   },
@@ -1251,10 +1293,16 @@ export const supabaseRepo: Repo = {
     // Un tramo cuenta si se solapa con el rango.
     return fetchRango<WorkActivity>('work_activity', 'desde', (q) => q.gte('hasta', desde).lte('desde', hasta));
   },
-  async abrirJornada(zona, origen) {
-    const { data, error } = await sb().rpc('jornada_abrir', { p_zona: zona, p_origen: origen });
+  async abrirJornada(zona, origen, area) {
+    // El área solo se envía si la persona la elige (así sigue sirviendo sin la migración 0024).
+    const { data, error } = await sb().rpc('jornada_abrir', { p_zona: zona, p_origen: origen, ...(area ? { p_area: area } : {}) });
     if (error) fail(error);
     return filaONull(data as WorkSession | null);
+  },
+  async cambiarAreaJornada(area) {
+    const { data, error } = await sb().rpc('jornada_cambiar_area', { p_area: area });
+    if (error) fail(error);
+    return data as WorkSession;
   },
   async cerrarJornada(nota) {
     const { data, error } = await sb().rpc('jornada_cerrar', { p_nota: nota ?? null });

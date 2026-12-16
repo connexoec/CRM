@@ -12,6 +12,7 @@ import type {
   ClientePatch,
   ConceptoPago,
   CrmConfigPatch,
+  EnvioVideo,
   Flags,
   IngestSourcePatch,
   LeadPatch,
@@ -102,6 +103,7 @@ export const qk = {
   redesMultiples: ['redes-multiples'] as const,
   ideas: ['ideas'] as const,
   solicitudesOk: ['solicitudes-ok'] as const,
+  audiovisualOk: ['audiovisual-ok'] as const,
   // Calendarios en preparación (migración 0011)
   planesOk: ['planes-ok'] as const,
   planesTareas: ['planes-tareas'] as const,
@@ -314,6 +316,24 @@ export function useRequestDesign() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk.posts });
       void qc.invalidateQueries({ queryKey: ['tasks'] });
+    },
+  });
+}
+
+// ── Audiovisual (migración 0025) ────────────────────────────────────────────
+
+/** ¿Está aplicada la 0025? Si no, el área explica qué falta. */
+export const useAudiovisualDisponible = (enabled = true) =>
+  useQuery({ queryKey: qk.audiovisualOk, queryFn: () => repo.audiovisualDisponible(), staleTime: 5 * 60_000, enabled });
+
+export function useEnviarARedes() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ taskId, envio }: { taskId: string; envio: EnvioVideo }) => repo.enviarARedes(taskId, envio),
+    onError,
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['tasks'] });
+      void qc.invalidateQueries({ queryKey: qk.posts });
     },
   });
 }
@@ -913,6 +933,22 @@ export function useSetRole() {
   });
 }
 
+/** Dirección General fija las áreas adicionales de una persona. */
+export function useSetAreas() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ userId, areas }: { userId: string; areas: Rol[] }) => repo.setProfileAreas(userId, areas),
+    onError,
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: qk.profiles });
+      void qc.invalidateQueries({ queryKey: qk.perms });
+      // Quien gana un área tiene que armar su horario: se vuelve a mirar qué le falta.
+      void qc.invalidateQueries({ queryKey: ['onboarding'] });
+      void qc.invalidateQueries({ queryKey: qk.horarios });
+    },
+  });
+}
+
 export function useSetActive() {
   const qc = useQueryClient();
   return useMutation({
@@ -981,7 +1017,7 @@ export function useSaveHorario() {
 export function useConcederCambio() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ userId, periodo }: { userId: string; periodo: string }) => repo.concederCambioHorario(userId, periodo),
+    mutationFn: ({ userId, periodo, area }: { userId: string; periodo: string; area?: Rol }) => repo.concederCambioHorario(userId, periodo, area),
     onError,
     onSuccess: () => void qc.invalidateQueries({ queryKey: qk.horarios }),
   });
@@ -995,7 +1031,17 @@ const refrescarJornadas = (qc: ReturnType<typeof useQueryClient>) => {
 export function useAbrirJornada() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ zona, origen }: { zona: string; origen: OrigenEntrada }) => repo.abrirJornada(zona, origen),
+    mutationFn: ({ zona, origen, area }: { zona: string; origen: OrigenEntrada; area?: Rol }) => repo.abrirJornada(zona, origen, area),
+    onError,
+    onSettled: () => refrescarJornadas(qc),
+  });
+}
+
+/** Pasa de un área a otra con la jornada abierta (se cierra una y se abre otra al instante). */
+export function useCambiarAreaJornada() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (area: Rol) => repo.cambiarAreaJornada(area),
     onError,
     onSettled: () => refrescarJornadas(qc),
   });

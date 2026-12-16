@@ -17,6 +17,7 @@ function useDatosCeo() {
   const leadsQ = useLeads();
   const erroresQ = useSysErrors();
   const disenoQ = useTasks('DISENO');
+  const videosQ = useTasks('AUDIOVISUAL');
   const sistemasQ = useTasks('SISTEMAS');
   const seoQ = useTasks('SEO');
   const perfilesQ = useProfiles();
@@ -26,6 +27,7 @@ function useDatosCeo() {
     leads: leadsQ.data ?? [],
     errores: erroresQ.data ?? [],
     tareasDiseno: disenoQ.data ?? [],
+    tareasVideo: videosQ.data ?? [],
     tareasSistemas: sistemasQ.data ?? [],
     tareasSeo: seoQ.data ?? [],
     perfiles: perfilesQ.data ?? [],
@@ -40,8 +42,8 @@ export function PanelBandeja() {
   const pedidosOk = usePedidosDisponibles();
   const { data: informes } = useInformesEscritos(pedidosOk.data === true);
   const pendientes = useMemo(
-    () => bandejaDelCeo({ campanas: d.campanas, leads: d.leads, errores: d.errores, tareasDiseno: d.tareasDiseno, tareasSistemas: d.tareasSistemas, miTareas: d.miTareas, informes }),
-    [d.campanas, d.leads, d.errores, d.tareasDiseno, d.tareasSistemas, d.miTareas, informes],
+    () => bandejaDelCeo({ campanas: d.campanas, leads: d.leads, errores: d.errores, tareasDiseno: d.tareasDiseno, tareasVideo: d.tareasVideo, tareasSistemas: d.tareasSistemas, miTareas: d.miTareas, informes }),
+    [d.campanas, d.leads, d.errores, d.tareasDiseno, d.tareasVideo, d.tareasSistemas, d.miTareas, informes],
   );
 
   return (
@@ -74,12 +76,12 @@ export function PanelBandeja() {
   );
 }
 
-/** «Carga del equipo»: el trabajo abierto de cada persona entre Diseño, Sistemas y lo que Dirección le asignó. */
+/** «Carga del equipo»: el trabajo abierto de cada persona entre las áreas con tablero y lo que Dirección le asignó. */
 export function PanelCarga() {
   const d = useDatosCeo();
   const filas = useMemo(
-    () => cargaDelEquipo({ perfiles: d.perfiles, tareasDiseno: d.tareasDiseno, tareasSistemas: d.tareasSistemas, tareasSeo: d.tareasSeo, miTareas: d.miTareas }),
-    [d.perfiles, d.tareasDiseno, d.tareasSistemas, d.tareasSeo, d.miTareas],
+    () => cargaDelEquipo({ perfiles: d.perfiles, tareasDiseno: d.tareasDiseno, tareasVideo: d.tareasVideo, tareasSistemas: d.tareasSistemas, tareasSeo: d.tareasSeo, miTareas: d.miTareas }),
+    [d.perfiles, d.tareasDiseno, d.tareasVideo, d.tareasSistemas, d.tareasSeo, d.miTareas],
   );
   const conCarga = filas.filter((f) => f.total > 0);
   const libres = filas.length - conCarga.length;
@@ -111,7 +113,7 @@ export function PanelCarga() {
                     <span className="num shrink-0 text-[13px] text-ink-primary">{f.total}</span>
                   </div>
                   <p className="truncate text-[11.5px] text-ink-muted" title={ROL_LABEL[f.persona.rol_principal]}>
-                    {[f.diseno > 0 && `Diseño ${f.diseno}`, f.sistemas > 0 && `Sistemas ${f.sistemas}`, f.seo > 0 && `SEO ${f.seo}`, f.asignadas > 0 && `Asignadas ${f.asignadas}`].filter(Boolean).join(' · ')}
+                    {[f.diseno > 0 && `Diseño ${f.diseno}`, f.videos > 0 && `Videos ${f.videos}`, f.sistemas > 0 && `Sistemas ${f.sistemas}`, f.seo > 0 && `SEO ${f.seo}`, f.asignadas > 0 && `Asignadas ${f.asignadas}`].filter(Boolean).join(' · ')}
                   </p>
                 </div>
               </div>

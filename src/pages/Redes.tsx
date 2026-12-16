@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ArrowRight, CalendarDays, Lightbulb, List, Palette, Plus, Search, Sparkles } from 'lucide-react';
+import { ArrowRight, CalendarDays, Clapperboard, Lightbulb, List, Palette, Plus, Search, Sparkles } from 'lucide-react';
 import { Avatar, Badge, Button, Input, Select, Spinner } from '@/components/ui';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { RedesChips } from '@/components/shared';
@@ -10,7 +10,7 @@ import { usePosts, useProfiles, useRequestDesign, useTasks } from '@/hooks/useHu
 import { veCalendarioDeArea } from '@/lib/areasCalendario';
 import { tareasDeLaPublicacion } from '@/lib/disenoEnlaces';
 import { addDays, fmtDay, fmtTime, startOfDay, toDateInput } from '@/lib/format';
-import { ESTADO_POST_LABEL, ESTADO_TAREA_LABEL, FORMATOS_PIEZA, RED_LABEL } from '@/lib/labels';
+import { ESTADO_POST_LABEL, FORMATOS_PIEZA, RED_LABEL } from '@/lib/labels';
 import { nombresDeRedes, redesDe } from '@/lib/redes';
 import { ESTADO_POST_BADGE, ESTADO_TAREA_STYLE, RED_COLOR } from '@/lib/styles';
 import { notify } from '@/store/uiStore';
@@ -19,7 +19,7 @@ import type { NewPost, PostEstado, RedSocial, SocialPost } from '@/types/domain'
 import { TaskFormModal } from '@/features/diseno/TaskFormModal';
 import type { TaskFormValues } from '@/features/diseno/TaskForm';
 import { PostFormModal } from '@/features/redes/PostFormModal';
-import { DisenoEnDrive } from '@/features/redes/DisenoEnDrive';
+import { DisenoEnDrive, estadoDeMaterial, rutaDeMaterial } from '@/features/redes/DisenoEnDrive';
 import { IdeasPanel } from '@/features/redes/IdeasPanel';
 import { VistaCalendario } from '@/features/calendario/VistaCalendario';
 
@@ -56,7 +56,9 @@ export default function Redes() {
   const { data: posts = [], isLoading } = usePosts();
   const { data: profiles = [] } = useProfiles();
   const verDiseno = can('DISENO', 'ver');
-  const { data: tasks = [] } = useTasks('DISENO', verDiseno);
+  const { data: deDiseno = [] } = useTasks('DISENO', verDiseno);
+  const { data: videos = [] } = useTasks('AUDIOVISUAL', can('AUDIOVISUAL', 'ver'));
+  const tasks = useMemo(() => [...deDiseno, ...videos], [deDiseno, videos]);
   const requestDesign = useRequestDesign();
   const [params, setParams] = useSearchParams();
   // Parrilla (por defecto), Calendario (`?vista=calendario`) o Banco de ideas (`?vista=ideas`).
@@ -253,7 +255,7 @@ export default function Redes() {
           <table className="w-full min-w-[960px] border-collapse text-left">
             <thead>
               <tr className="border-b border-line-strong">
-                {['Fecha y hora', 'Red', 'Publicación', 'Estado', 'Responsable', 'Pieza de diseño'].map((h) => (
+                {['Fecha y hora', 'Red', 'Publicación', 'Estado', 'Responsable', 'Diseño y video'].map((h) => (
                   <th key={h} className="eyebrow px-4 py-3">
                     {h}
                   </th>
@@ -263,7 +265,7 @@ export default function Redes() {
             <tbody>
               {filtradas.map((p) => {
                 const resp = people.get(p.responsable_id);
-                // Los diseños de esta publicación: el que pidió Redes y los que quien diseña le enlazó desde su tarea.
+                // El material de esta publicación: el diseño pedido por Redes, lo que quien diseña le enlazó y los videos de Audiovisual.
                 const disenos = tareasDeLaPublicacion(p, tasks);
                 const pasada = new Date(p.fecha_publicacion).getTime() < Date.now();
                 return (
@@ -305,20 +307,21 @@ export default function Redes() {
                           {disenos.slice(0, MAX_DISENOS_EN_FILA).map((t) => (
                             <div key={t.id} className="flex flex-wrap items-center gap-2">
                               <Link
-                                to={`/diseno?tarea=${t.id}`}
+                                to={rutaDeMaterial(t)}
                                 title={t.titulo}
                                 className="inline-flex items-center gap-2 rounded-md border border-line-strong bg-surface-elevated/60 px-2.5 py-1.5 text-[12px] text-ink-primary transition-colors hover:border-accent/45"
                               >
                                 <span className={`h-2 w-2 rounded-full ${ESTADO_TAREA_STYLE[t.estado].dot}`} />
-                                {ESTADO_TAREA_LABEL[t.estado]}
+                                {t.area === 'AUDIOVISUAL' && <Clapperboard className="h-3 w-3 text-cyan" aria-label="Video" />}
+                                {estadoDeMaterial(t)}
                               </Link>
-                              {/* El enlace de Drive de ESTE diseño: el que quien diseña dejó en su tarea. */}
+                              {/* El enlace de Drive de ESTA pieza: el que dejó en su tarea quien la hace. */}
                               <DisenoEnDrive task={t} variante="fila" onMas={() => abrirPost(p)} />
                             </div>
                           ))}
                           {disenos.length > MAX_DISENOS_EN_FILA && (
                             <button type="button" onClick={() => abrirPost(p)} className="text-[11.5px] text-ink-muted hover:text-ink-primary hover:underline">
-                              +{disenos.length - MAX_DISENOS_EN_FILA} diseño(s) más
+                              +{disenos.length - MAX_DISENOS_EN_FILA} pieza(s) más
                             </button>
                           )}
                         </div>

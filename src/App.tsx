@@ -8,6 +8,7 @@ import Dashboard from '@/pages/Dashboard';
 
 // Pantallas pesadas (markdown, calendario, tablero): se descargan al entrar en ellas.
 const Diseno = lazy(() => import('@/pages/Diseno'));
+const Audiovisual = lazy(() => import('@/pages/Audiovisual'));
 const Redes = lazy(() => import('@/pages/Redes'));
 const Calendario = lazy(() => import('@/pages/Calendario'));
 const Marketing = lazy(() => import('@/pages/Marketing'));
@@ -39,6 +40,14 @@ export default function App() {
             element={
               <RequireAccess rule={{ modulo: 'DISENO' }}>
                 <Diseno />
+              </RequireAccess>
+            }
+          />
+          <Route
+            path="audiovisual"
+            element={
+              <RequireAccess rule={{ modulo: 'AUDIOVISUAL' }}>
+                <Audiovisual />
               </RequireAccess>
             }
           />

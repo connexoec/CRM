@@ -34,7 +34,7 @@ const SOLO_VER = F(true);
 
 /** Permisos por defecto al dar de alta a un usuario con cierto rol. */
 export const PERMISOS_POR_ROL: Record<Rol, Partial<Record<Modulo, Flags>>> = {
-  CEO: { DISENO: TODO, REDES_SOCIALES: TODO, CALENDARIO: TODO, MARKETING: TODO, RRHH: TODO, VENTAS: TODO, SISTEMAS: TODO, SEO: TODO },
+  CEO: { DISENO: TODO, AUDIOVISUAL: TODO, REDES_SOCIALES: TODO, CALENDARIO: TODO, MARKETING: TODO, RRHH: TODO, VENTAS: TODO, SISTEMAS: TODO, SEO: TODO },
   SISTEMAS: {
     SISTEMAS: TODO,
     DISENO: SOLO_VER,
@@ -45,9 +45,11 @@ export const PERMISOS_POR_ROL: Record<Rol, Partial<Record<Modulo, Flags>>> = {
     SEO: SOLO_VER,
   },
   DISENO: { DISENO: GESTIONA, REDES_SOCIALES: SOLO_VER, CALENDARIO: GESTIONA },
+  AUDIOVISUAL: { AUDIOVISUAL: GESTIONA, REDES_SOCIALES: SOLO_VER, CALENDARIO: GESTIONA },
   REDES: {
     REDES_SOCIALES: GESTIONA,
     DISENO: F(true, true), // puede ver y solicitar piezas, no editar el tablero de Diseño
+    AUDIOVISUAL: SOLO_VER, // ve los videos (y sus enlaces) que le mandan para publicar
     CALENDARIO: GESTIONA,
   },
   MARKETING: { MARKETING: GESTIONA, REDES_SOCIALES: SOLO_VER, CALENDARIO: GESTIONA, VENTAS: SOLO_VER },
@@ -71,6 +73,68 @@ export function normalizeFlags(cur: Flags, patch: Partial<Flags>): Flags {
 
 export function flagsFor(rol: Rol, modulo: Modulo): Flags {
   return PERMISOS_POR_ROL[rol][modulo] ?? SIN_PERMISOS;
+}
+
+// ── Áreas adicionales (migración 0024) ──────────────────────────────────────
+
+/** Cuántas áreas adicionales puede llevar una persona (además de la principal). */
+export const MAX_AREAS_EXTRA = 3;
+
+/** Áreas que se pueden dar como adicionales (todas menos Dirección General). */
+export const ROLES_ADICIONABLES: Rol[] = ['SISTEMAS', 'DISENO', 'AUDIOVISUAL', 'REDES', 'MARKETING', 'RRHH', 'VENTAS', 'SEO'];
+
+type ConAreas = Pick<Profile, 'rol_principal'> & { roles_extra?: Rol[] | null };
+
+/** Las áreas de una persona: la principal primero y luego las adicionales (sin repetir). */
+export function rolesDe(p: ConAreas | null | undefined): Rol[] {
+  if (!p) return [];
+  const extras = (p.roles_extra ?? []).filter((r, i, a) => r !== p.rol_principal && a.indexOf(r) === i);
+  return [p.rol_principal, ...extras];
+}
+
+/** ¿La persona lleva esta área, como principal o como adicional? */
+export const tieneRol = (p: ConAreas | null | undefined, rol: Rol): boolean => rolesDe(p).includes(rol);
+
+/** ¿La base de datos ya trae las áreas adicionales? (Sin la migración 0024 el campo no existe.) */
+export const soportaAreasExtra = (p: object | null | undefined): boolean => !!p && 'roles_extra' in p;
+
+/** Los permisos de cada módulo que dan, juntas, estas áreas: la unión de los de cada una (espejo de `aplicar_permisos_por_defecto`). */
+export function permisosDeRoles(roles: Rol[]): Partial<Record<Modulo, Flags>> {
+  const out: Partial<Record<Modulo, Flags>> = {};
+  for (const rol of roles) {
+    for (const [m, f] of Object.entries(PERMISOS_POR_ROL[rol]) as [Modulo, Flags][]) {
+      const cur = out[m];
+      out[m] = cur
+        ? { puede_ver: cur.puede_ver || f.puede_ver, puede_crear: cur.puede_crear || f.puede_crear, puede_editar: cur.puede_editar || f.puede_editar, puede_eliminar: cur.puede_eliminar || f.puede_eliminar }
+        : { ...f };
+    }
+  }
+  return out;
+}
+
+/**
+ * Suma lo que dan unas áreas nuevas a los permisos que la persona ya tiene, sin bajar nada: un permiso que Dirección
+ * General le dio a mano se conserva (espejo de `permisos_sumar_areas`).
+ */
+export function permisosAlSumarAreas(actuales: Partial<Record<Modulo, Flags>>, nuevas: Rol[]): Partial<Record<Modulo, Flags>> {
+  const suma = permisosDeRoles(nuevas);
+  const out: Partial<Record<Modulo, Flags>> = { ...actuales };
+  for (const [m, f] of Object.entries(suma) as [Modulo, Flags][]) {
+    const cur = out[m];
+    out[m] = cur
+      ? { puede_ver: cur.puede_ver || f.puede_ver, puede_crear: cur.puede_crear || f.puede_crear, puede_editar: cur.puede_editar || f.puede_editar, puede_eliminar: cur.puede_eliminar || f.puede_eliminar }
+      : f;
+  }
+  return out;
+}
+
+/** Valida una lista de áreas adicionales para una persona; devuelve el mensaje de lo que está mal o `null`. */
+export function validarAreasExtra(rolPrincipal: Rol, extras: Rol[]): string | null {
+  if (extras.some((r) => !ROLES_ADICIONABLES.includes(r))) return 'Hay un área adicional que no existe.';
+  if (rolPrincipal === 'CEO' && extras.length > 0) return 'Dirección General no lleva áreas adicionales.';
+  if (extras.includes(rolPrincipal)) return 'El área principal no puede repetirse como adicional.';
+  if (new Set(extras).size > MAX_AREAS_EXTRA) return `Una persona puede llevar hasta ${MAX_AREAS_EXTRA} áreas adicionales.`;
+  return null;
 }
 
 const KEY: Record<Accion, keyof Flags> = {
@@ -140,17 +204,20 @@ export function cambiaFechas(task: Pick<Task, 'fecha_inicio' | 'fecha_limite'>, 
   return (['fecha_inicio', 'fecha_limite'] as const).some((k) => patch[k] !== undefined && instante(patch[k]) !== instante(task[k]));
 }
 
-// ── Aprobar un diseño es de Dirección General (espejo de `trg_tasks_aprobacion_guard`, 0018) ──
+// ── Aprobar un diseño o un video es de Dirección General (espejo de `trg_tasks_aprobacion_guard`, 0018 y 0025) ──
 
-export const MENSAJE_APROBACION_DE_DIRECCION = 'Solo Dirección General aprueba un diseño o le quita la aprobación.';
+export const MENSAJE_APROBACION_DE_DIRECCION = 'Solo Dirección General aprueba un diseño o un video, o le quita la aprobación.';
 
 type TareaConEstado = Pick<Task, 'area' | 'estado'>;
 
-const disenoAprobado = (t: TareaConEstado | null) => !!t && t.area === 'DISENO' && t.estado === 'APROBADO';
+/** Las áreas cuyo trabajo aprueba Dirección General. */
+export const conAprobacionDeDireccion = (area: Task['area']): boolean => area === 'DISENO' || area === 'AUDIOVISUAL';
 
-/** ¿El cambio pone o quita la aprobación de un diseño? `antes` es `null` al crear. Sistemas cierra sus propias tareas. */
+const aprobadoPorDireccion = (t: TareaConEstado | null) => !!t && conAprobacionDeDireccion(t.area) && t.estado === 'APROBADO';
+
+/** ¿El cambio pone o quita la aprobación de un diseño o video? `antes` es `null` al crear. Sistemas cierra sus propias tareas. */
 export function cambiaAprobacion(antes: TareaConEstado | null, despues: TareaConEstado): boolean {
-  return disenoAprobado(antes) !== disenoAprobado(despues);
+  return aprobadoPorDireccion(antes) !== aprobadoPorDireccion(despues);
 }
 
 // ── Visibilidad de eventos del calendario (§3.3) ────────────────────────────
@@ -171,7 +238,7 @@ export function canSeeEvent(
   if (event.visibilidad === 'GLOBAL') return true;
   const rows = access.filter((a) => a.event_id === event.id);
   if (event.visibilidad === 'AREA') {
-    return rows.some((a) => a.user_id === profile.id || a.rol_permitido === profile.rol_principal);
+    return rows.some((a) => a.user_id === profile.id || (!!a.rol_permitido && tieneRol(profile, a.rol_permitido)));
   }
   return rows.some((a) => a.user_id === profile.id);
 }
@@ -187,6 +254,6 @@ export function canEditEvent(
     (a) =>
       a.event_id === event.id &&
       a.nivel_acceso === 'EDICION' &&
-      (a.user_id === profile.id || a.rol_permitido === profile.rol_principal),
+      (a.user_id === profile.id || (!!a.rol_permitido && tieneRol(profile, a.rol_permitido))),
   );
 }

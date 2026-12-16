@@ -2,9 +2,11 @@ import { Plus, Trash2 } from 'lucide-react';
 import { SelectorVarias } from '@/components/SelectorVarias';
 import { Button, Input, Select } from '@/components/ui';
 import { camposDe, ENLACES_MAX, TEXTO_CAMPO_MAX, type BorradorDetalles, type CampoActividad } from '@/lib/camposActividad';
+import { toDateTimeInput } from '@/lib/format';
 import { ROL_CORTO } from '@/lib/labels';
 import { RED_COLOR } from '@/lib/styles';
 import type { AreaPlan, Entregable, Profile, RedSocial, SysApp } from '@/types/domain';
+import { tieneRol } from '@/lib/permissions';
 
 interface Props {
   area: AreaPlan;
@@ -54,7 +56,7 @@ export function CamposDeArea({ area, borrador, onChange, profiles, apps, readOnl
           <Select id={id} label={c.etiqueta} value={valor} onChange={(e) => poner({ [c.clave]: e.target.value })} {...dis}>
             <option value="">Sin asignar</option>
             {profiles
-              .filter((p) => (p.activo && (p.rol_principal === area || p.rol_principal === 'CEO')) || p.id === valor)
+              .filter((p) => (p.activo && (tieneRol(p, area) || p.rol_principal === 'CEO')) || p.id === valor)
               .map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.nombre} · {ROL_CORTO[p.rol_principal]}
@@ -119,6 +121,8 @@ export function CamposDeArea({ area, borrador, onChange, profiles, apps, readOnl
             {...dis}
           />
         );
+      case 'fechahora':
+        return <Input id={id} type="datetime-local" label={c.etiqueta} value={toDateTimeInput(valor)} onChange={(e) => poner({ [c.clave]: e.target.value })} {...dis} />;
       case 'etiquetas':
         return <Input id={id} label={c.etiqueta} value={valor} onChange={(e) => poner({ [c.clave]: e.target.value })} placeholder={c.placeholder} {...dis} />;
       case 'enlaces': {

@@ -48,6 +48,7 @@ export const ESTADO_POST_BADGE: Record<PostEstado, BadgeVariant> = {
 
 export const TIPO_EVENTO_STYLE: Record<TipoEvento, { dot: string; chip: string; bar: string }> = {
   DISENO: { dot: 'bg-accent', chip: 'border-accent/30 bg-accent/10 text-accent-text', bar: 'border-l-accent' },
+  AUDIOVISUAL: { dot: 'bg-cyan', chip: 'border-cyan/30 bg-cyan/10 text-cyan', bar: 'border-l-cyan' },
   REDES: { dot: 'bg-info', chip: 'border-info/30 bg-info/10 text-info', bar: 'border-l-info' },
   CAMPANA: { dot: 'bg-violet', chip: 'border-violet/30 bg-violet/10 text-violet', bar: 'border-l-violet' },
   CAPACITACION: { dot: 'bg-success', chip: 'border-success/30 bg-success/10 text-success', bar: 'border-l-success' },

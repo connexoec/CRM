@@ -119,7 +119,11 @@ function franjasDelDia(userId: string, fecha: string, plan: { inicio: number; fi
   ];
 }
 
-const horariosDe = (db: BaseCompleta, userId: string) => db.horarios.filter((h) => h.user_id === userId);
+/** El equipo de ejemplo «trabaja» solo en su área principal: los horarios de otras áreas (migración 0024) no se simulan. */
+const horariosDe = (db: BaseCompleta, userId: string) => {
+  const principal = db.profiles.find((p) => p.id === userId)?.rol_principal;
+  return db.horarios.filter((h) => h.user_id === userId && (!h.area || !principal || h.area === principal));
+};
 
 /**
  * Hace que las jornadas de ejemplo de `fecha` (en la zona de cada persona) existan hasta `ahora`: abre las que ya
@@ -147,6 +151,7 @@ function generarDia(db: BaseCompleta, userId: string, fecha: string, ahora: numb
       s = {
         id,
         user_id: userId,
+        area: db.profiles.find((p) => p.id === userId)?.rol_principal,
         dia: fecha,
         zona_horaria: ef.zona_horaria,
         entrada: new Date(f.inicio).toISOString(),
@@ -219,6 +224,7 @@ export function ensureJornadas(db: BaseConJornadas): boolean {
     const mes = (periodo: string, cambios: number, libres: number[] = []): WorkSchedule => ({
       id: `hs-${p.id}-${periodo}`,
       user_id: p.id,
+      area: p.rol_principal,
       periodo,
       zona_horaria: c.zona,
       patron: c.patron.map((d) => ({ ...d })),

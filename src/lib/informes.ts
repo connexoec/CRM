@@ -11,25 +11,28 @@
  * Qué cuenta como «terminada»: en `tasks` (Diseño y Sistemas) llegar a `APROBADO` (`completada_en`, migración 0015); en las tareas que
  * Dirección asigna en Mi espacio, `HECHA`. «A tiempo» = el día en que se terminó no es posterior al día en que vencía.
  */
+import { sinIdeas } from '@/lib/audiovisual';
 import { cargaDelEquipo } from '@/lib/bandeja';
 import { totalesVentas } from '@/lib/crm';
 import { capitalize, fmtInt, fmtPct, fmtUsd } from '@/lib/format';
 import {
   ZONA_ECUADOR,
-  deLaPersona,
   diaIsoDe,
   fechaLocal,
   fmtDuracion,
-  horarioDelMes,
+  horarioDePersona,
+  horasDeDia,
   intervaloUtc,
-  minutosDe,
   periodoDeFecha,
-  planDelDia,
+  planDelDiaDePersona,
   registraJornada,
   resumenDelDia,
+  tiempoPorArea,
   sumarDias,
   sumarMeses,
+  type TiempoPorArea,
 } from '@/lib/jornada';
+import { rolesDe } from '@/lib/permissions';
 import { esAsignada, estaAbierta } from '@/lib/miEspacio';
 import { nivelPresupuesto, sumar, type NivelPresupuesto } from '@/lib/marketing';
 import { enProceso, esActivo, estaEstancado } from '@/lib/rrhh';
@@ -219,19 +222,20 @@ export interface InformeTrabajo {
   /** Tareas abiertas que ya pasaron su fecha, ahora mismo. */
   vencidasHoy: number;
   personas: FilaTrabajo[];
-  /** La fecha de cierre de Diseño y Sistemas es aproximada (falta la migración 0015). */
+  /** La fecha de cierre de las tareas de tablero es aproximada (falta la migración 0015). */
   aproximado: boolean;
 }
 
 export const SIN_RESPONSABLE = 'sin-responsable';
 
 export function informeTrabajo(
-  d: { perfiles: Profile[]; tareasDiseno: Task[]; tareasSistemas: Task[]; tareasSeo?: Task[]; miTareas: UserTask[] },
+  d: { perfiles: Profile[]; tareasDiseno: Task[]; tareasVideo?: Task[]; tareasSistemas: Task[]; tareasSeo?: Task[]; miTareas: UserTask[] },
   p: Rango,
   previo: Rango,
   ahora: number,
 ): InformeTrabajo {
-  const tareas = [...d.tareasDiseno, ...d.tareasSistemas, ...(d.tareasSeo ?? [])];
+  // Las ideas de video son apuntes, no trabajo encargado.
+  const tareas = [...d.tareasDiseno, ...sinIdeas(d.tareasVideo ?? []), ...d.tareasSistemas, ...(d.tareasSeo ?? [])];
   const lista = trabajos(tareas, d.miTareas);
   const hoy = new Date(ahora);
   const carga = new Map(cargaDelEquipo({ ...d, hoy }).map((c) => [c.persona.id, c]));
@@ -285,6 +289,8 @@ export interface FilaJornada extends CifrasJornada {
   nombre: string;
   /** Algún día del periodo tenía horario. */
   conHorario: boolean;
+  /** Lo trabajado en el periodo en cada área (solo con quien lleva más de una; vacío si lleva una sola). */
+  porArea: TiempoPorArea[];
 }
 
 export interface InformeJornadas {
@@ -304,23 +310,23 @@ function jornadaDePersona(
   r: Rango,
   d: { horarios: WorkSchedule[]; sesiones: WorkSession[]; actividad: WorkActivity[] },
   ahora: number,
-): CifrasJornada & { conHorario: boolean } {
-  const out = { ...jornadaCero(), conHorario: false };
-  const horarios = deLaPersona(d.horarios, persona.id);
+): CifrasJornada & { conHorario: boolean; porArea: TiempoPorArea[] } {
+  const out = { ...jornadaCero(), conHorario: false, porArea: [] as TiempoPorArea[] };
   const sesiones = d.sesiones.filter((s) => s.user_id === persona.id);
   const tramos = d.actividad.filter((t) => t.user_id === persona.id);
   const alta = diaEc(persona.creado_en);
 
   for (let dia = r.desde; dia <= r.hasta; dia = sumarDias(dia, 1)) {
-    const efectivo = horarioDelMes(horarios, periodoDeFecha(dia));
-    const zona = efectivo?.zona_horaria ?? ZONA_ECUADOR;
+    // Todas las áreas de la persona: lo previsto de un día suma los tramos de cada una.
+    const efectivo = horarioDePersona(d.horarios, persona, periodoDeFecha(dia));
+    const zona = efectivo?.zona ?? ZONA_ECUADOR;
     if (dia > fechaLocal(ahora, zona)) break;
     const delDia = sesiones.filter((s) => s.dia === dia);
     // Antes de existir la cuenta no hay nada que exigir.
     if (dia < alta && delDia.length === 0) continue;
 
     const plan = efectivo
-      ? planDelDia(efectivo, dia)
+      ? planDelDiaDePersona(efectivo, dia)
       : { fecha: dia, trabaja: false, inicio: '', fin: '', excepcion: false, sinHorario: true };
     const res = resumenDelDia(plan, zona, delDia, tramos, ahora);
     const iv = intervaloUtc(plan, zona);
@@ -333,10 +339,14 @@ function jornadaDePersona(
     out.inactivoMs += res.inactivoMs;
     if (terminado) {
       out.comparableMs += res.trabajadoMs;
-      if (plan.trabaja) out.previstoMs += (minutosDe(plan.fin) - minutosDe(plan.inicio)) * 60_000;
+      if (plan.trabaja) out.previstoMs += horasDeDia(plan) * 3_600_000;
     }
     if (res.tarde) out.tardes++;
     if (res.sinRegistro && dia >= alta) out.sinRegistro++;
+  }
+  // Lo trabajado por área: solo tiene sentido con más de una.
+  if (rolesDe(persona).length > 1) {
+    out.porArea = tiempoPorArea(sesiones.filter((s) => s.dia >= r.desde && s.dia <= r.hasta), tramos, persona.rol_principal, ahora);
   }
   return out;
 }

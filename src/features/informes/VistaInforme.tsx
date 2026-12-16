@@ -151,6 +151,7 @@ function CifrasDeSuArea({ persona, desde, hasta, miTareas }: { persona: Profile;
 
   const perfiles = useProfiles();
   const diseno = useTasks('DISENO');
+  const videos = useTasks('AUDIOVISUAL');
   const sistemas = useTasks('SISTEMAS');
   const seo = useTasks('SEO');
   const horarios = useHorarios();
@@ -169,6 +170,7 @@ function CifrasDeSuArea({ persona, desde, hasta, miTareas }: { persona: Profile;
   const necesarias = [
     perfiles,
     diseno,
+    videos,
     sistemas,
     seo,
     horarios,
@@ -192,6 +194,7 @@ function CifrasDeSuArea({ persona, desde, hasta, miTareas }: { persona: Profile;
       {
         perfiles: perfiles.data ?? [],
         tareasDiseno: diseno.data,
+        tareasVideo: videos.data,
         tareasSistemas: sistemas.data,
         tareasSeo: seo.data,
         miTareas,

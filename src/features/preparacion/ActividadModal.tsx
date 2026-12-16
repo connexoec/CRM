@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { CalendarDays, Megaphone, SquareCheckBig, Trash2, type LucideIcon } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { CalendarDays, Megaphone, SquareCheckBig, Trash2, type LucideIcon, Clapperboard } from 'lucide-react';
 import { Button, ConfirmModal, Input, Modal, Textarea } from '@/components/ui';
 import { useProfiles, useSysApps } from '@/hooks/useHub';
 import { useActualizarActividad, useBorrarActividad, useCrearActividad, usePlanesCreanPublicaciones, usePlanesCreanTareas } from '@/hooks/usePlanes';
@@ -14,6 +14,7 @@ import {
 } from '@/lib/camposActividad';
 import {
   ajustarEntrega,
+  horariosDelArea,
   choqueDe,
   disponibilidad,
   horasSugeridas,
@@ -60,7 +61,9 @@ interface Props {
  * En Diseño y Sistemas se elige además si llega como tarea al tablero o solo como fecha del Calendario; en Redes, si llega como
  * publicación (en «Idea») o solo como fecha. Solo se edita mientras el calendario está en espera.
  */
-export function ActividadModal({ open, onClose, plan, actividad, dia, horarios, paraQuien }: Props) {
+export function ActividadModal({ open, onClose, plan, actividad, dia, horarios: todosLosHorarios, paraQuien }: Props) {
+  // Solo las horas de esta área: quien lleva varias tiene el resto ocupado con otro trabajo.
+  const horarios = useMemo(() => horariosDelArea(todosLosHorarios, plan.area), [todosLosHorarios, plan.area]);
   const crear = useCrearActividad();
   const actualizar = useActualizarActividad();
   const borrar = useBorrarActividad();
@@ -200,7 +203,9 @@ export function ActividadModal({ open, onClose, plan, actividad, dia, horarios, 
   const opcionesDeQueEs: ReadonlyArray<readonly [boolean, LucideIcon, string, string]> = [
     conPubs
       ? [true, Megaphone, 'Publicación', 'Se crea en Redes como «Idea», con su copy, redes y fecha de publicación. Redes la trabaja desde ahí.']
-      : [true, SquareCheckBig, 'Tarea', `Entra al tablero de ${AREA_PLAN_LABEL[plan.area]}. Vence cuando termina y solo tú cambias la fecha.`],
+      : plan.area === 'AUDIOVISUAL'
+        ? [true, Clapperboard, 'Video', 'Entra al tablero de Audiovisual en «Guion». Vence cuando termina y solo tú cambias la fecha.']
+        : [true, SquareCheckBig, 'Tarea', `Entra al tablero de ${AREA_PLAN_LABEL[plan.area]}. Vence cuando termina y solo tú cambias la fecha.`],
     [false, CalendarDays, 'Solo fecha', 'Se ve en el Calendario del área, sin poder moverla (reuniones, avisos).'],
   ];
 
@@ -371,7 +376,7 @@ export function ActividadModal({ open, onClose, plan, actividad, dia, horarios, 
       <ConfirmModal
         open={confirmar}
         title="Eliminar la actividad"
-        message={`Se quitará «${actividad?.titulo ?? ''}» de este calendario.${conPubs ? ' Si ya había llegado como publicación a Redes, esa publicación no se borra.' : conTablero ? ' Si ya había llegado como tarea al tablero, esa tarea no se borra.' : ' Aún no se ha enviado a nadie.'}`}
+        message={`Se quitará «${actividad?.titulo ?? ''}» de este calendario.${conPubs ? ' Si ya había llegado como publicación a Redes, esa publicación no se borra.' : conTablero ? (plan.area === 'AUDIOVISUAL' ? ' Si ya había llegado como video al tablero, ese video no se borra.' : ' Si ya había llegado como tarea al tablero, esa tarea no se borra.') : ' Aún no se ha enviado a nadie.'}`}
         loading={borrar.isPending}
         onConfirm={() => void eliminar()}
         onClose={() => setConfirmar(false)}

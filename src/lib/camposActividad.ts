@@ -7,9 +7,10 @@
  * marcada como tarea se lleva estas opciones al tablero (ver `tareasDelPlan` en `lib/planes.ts`); en las demás áreas son solo datos:
  * no crean publicaciones, campañas ni tareas.
  */
-import { CANAL_LABEL, CATEGORIA_SISTEMAS_LABEL, FORMATOS_PIEZA, OBJETIVO_LABEL, PILARES, PRIORIDAD_LABEL, RED_LABEL } from '@/lib/labels';
+import { CANAL_LABEL, CATEGORIA_SISTEMAS_LABEL, FORMATOS_PIEZA, FORMATOS_VIDEO, OBJETIVO_LABEL, PILARES, PRIORIDAD_LABEL, RED_LABEL, TIPO_VIDEO_LABEL, VOZ_VIDEO_LABEL } from '@/lib/labels';
+import { fmtDay, fmtTime } from '@/lib/format';
 import { safeUrl } from '@/lib/url';
-import { AREAS_PLAN, CANALES_PAUTA, CATEGORIAS_SISTEMAS, OBJETIVOS_CAMPANA, PRIORIDADES, REDES_SOCIALES } from '@/types/domain';
+import { AREAS_PLAN, CANALES_PAUTA, CATEGORIAS_SISTEMAS, OBJETIVOS_CAMPANA, PRIORIDADES, REDES_SOCIALES, TIPOS_VIDEO, VOCES_VIDEO } from '@/types/domain';
 import type { AreaPlan, DetallesActividad, Entregable } from '@/types/domain';
 
 export const TEXTO_CAMPO_MAX = 200;
@@ -35,6 +36,8 @@ export type CampoActividad = { clave: ClaveDetalle; etiqueta: string; placeholde
   | { tipo: 'app'; vacio: string }
   | { tipo: 'etiquetas' }
   | { tipo: 'enlaces'; ayuda: string }
+  /** Día y hora (se guarda como instante ISO). */
+  | { tipo: 'fechahora' }
 );
 
 export interface FormularioArea {
@@ -71,6 +74,24 @@ export const FORMULARIO_POR_AREA: Partial<Record<AreaPlan, FormularioArea>> = {
       },
       ETIQUETAS,
       { clave: 'enlaces', etiqueta: 'Enlaces de referencia o entregables', tipo: 'enlaces', ayuda: 'Pega aquí los enlaces de Figma, Drive o almacenamiento.' },
+    ],
+  },
+  AUDIOVISUAL: {
+    tituloPlaceholder: 'Ej.: Reel «Seis negocios, un solo enlace»',
+    detalleEtiqueta: 'Idea / brief',
+    detallePlaceholder: 'De qué trata, qué debe quedar claro, referencias, tono…',
+    campos: [
+      { clave: 'tipo_video', etiqueta: 'Tipo de video', tipo: 'opciones', opciones: opciones(TIPOS_VIDEO, TIPO_VIDEO_LABEL), inicial: 'REEL' },
+      { clave: 'voz', etiqueta: 'Voz', tipo: 'opciones', opciones: opciones(VOCES_VIDEO, VOZ_VIDEO_LABEL), vacio: 'Sin definir' },
+      PRIORIDAD,
+      responsable('Responsable'),
+      { clave: 'formato', etiqueta: 'Formato', tipo: 'texto', sugerencias: FORMATOS_VIDEO, placeholder: '9:16 · 1080×1920' },
+      { clave: 'duracion', etiqueta: 'Duración', tipo: 'texto', sugerencias: ['15 s', '30 s', '60 s', '90 s'], placeholder: '30 s' },
+      { clave: 'red_social', etiqueta: 'Se publica en', tipo: 'varias', opciones: opciones(REDES_SOCIALES, RED_LABEL), inicial: 'INSTAGRAM' },
+      { clave: 'grabacion_en', etiqueta: 'Fecha de grabación', tipo: 'fechahora' },
+      { clave: 'persona', etiqueta: 'Testimonio de', tipo: 'texto', placeholder: 'Nombre de quien da el testimonio' },
+      ETIQUETAS,
+      { clave: 'enlaces', etiqueta: 'Enlaces de referencia y recursos', tipo: 'enlaces', ayuda: 'Referencias, carpeta de Drive, guion… El material final se pega después, en la tarea.' },
     ],
   },
   REDES: {
@@ -197,6 +218,9 @@ export function sanearDetalles(area: AreaPlan, entrada: DetallesActividad | null
         if (en) out[c.clave] = en;
         break;
       }
+      case 'fechahora':
+        if (typeof v === 'string' && !Number.isNaN(Date.parse(v))) out[c.clave] = new Date(v).toISOString();
+        break;
     }
   }
   return out as DetallesActividad;
@@ -283,6 +307,7 @@ export function filasDeDetalles(area: AreaPlan, detalles: DetallesActividad | nu
     else if (c.tipo === 'etiquetas') fila.texto = (v as string[]).join(', ');
     else if (c.tipo === 'enlaces') fila.enlaces = v as Entregable[];
     else if (c.tipo === 'dinero') fila.texto = `USD ${(v as number).toLocaleString('es-EC')}`;
+    else if (c.tipo === 'fechahora') fila.texto = `${fmtDay(v as string)} · ${fmtTime(v as string)}`;
     else fila.texto = String(v);
     filas.push(fila);
   }

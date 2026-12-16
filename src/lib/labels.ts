@@ -42,6 +42,10 @@ import type {
   TaskEstado,
   TipoEvento,
   Visibilidad,
+  EtapaVideo,
+  TipoVideo,
+  VozVideo,
+  TipoRecurso,
 } from '@/types/domain';
 
 /** Etiquetas visibles. Los códigos (claves) son los que viajan a la base de datos. */
@@ -50,6 +54,7 @@ export const ROL_LABEL: Record<Rol, string> = {
   CEO: 'Dirección General',
   SISTEMAS: 'Sistemas',
   DISENO: 'Diseño Gráfico',
+  AUDIOVISUAL: 'Audiovisual',
   REDES: 'Redes Sociales',
   MARKETING: 'Marketing y Campañas',
   RRHH: 'RR. HH. y Capacitación',
@@ -61,7 +66,21 @@ export const ROL_CORTO: Record<Rol, string> = {
   CEO: 'CEO',
   SISTEMAS: 'Sistemas',
   DISENO: 'Diseño',
+  AUDIOVISUAL: 'Audiovisual',
   REDES: 'Redes',
+  MARKETING: 'Marketing',
+  RRHH: 'RR. HH.',
+  VENTAS: 'Ventas',
+  SEO: 'SEO',
+};
+
+/** Cómo se nombra un área en los mensajes de horarios (los mismos textos que `jornada__area_label` en la base de datos). */
+export const AREA_HORARIO_LABEL: Record<Rol, string> = {
+  CEO: 'Dirección General',
+  SISTEMAS: 'Sistemas',
+  DISENO: 'Diseño Gráfico',
+  AUDIOVISUAL: 'Audiovisual',
+  REDES: 'Redes Sociales',
   MARKETING: 'Marketing',
   RRHH: 'RR. HH.',
   VENTAS: 'Ventas',
@@ -70,6 +89,7 @@ export const ROL_CORTO: Record<Rol, string> = {
 
 export const MODULO_LABEL: Record<Modulo, string> = {
   DISENO: 'Diseño Gráfico',
+  AUDIOVISUAL: 'Audiovisual',
   REDES_SOCIALES: 'Redes Sociales',
   CALENDARIO: 'Calendario',
   MARKETING: 'Marketing',
@@ -115,6 +135,7 @@ export const ESTADO_POST_LABEL: Record<PostEstado, string> = {
 
 export const TIPO_EVENTO_LABEL: Record<TipoEvento, string> = {
   DISENO: 'Diseño',
+  AUDIOVISUAL: 'Audiovisual',
   REDES: 'Redes',
   CAMPANA: 'Campañas',
   CAPACITACION: 'Capacitación',
@@ -131,6 +152,54 @@ export const VISIBILIDAD_LABEL: Record<Visibilidad, string> = {
   AREA: 'Por área',
   PRIVADO: 'Privado',
 };
+
+// ── Audiovisual ─────────────────────────────────────────────────────────────
+
+export const ETAPA_VIDEO_LABEL: Record<EtapaVideo, string> = {
+  IDEA: 'Idea',
+  GUION: 'Guion',
+  GRABACION: 'Grabación',
+  EDICION: 'Edición',
+  REVISION: 'En revisión',
+  AJUSTES: 'Ajustes',
+  APROBADO: 'Aprobado',
+  EN_REDES: 'En Redes',
+};
+
+/** El estado de la tarea dicho en palabras de video (para avisos, informes y listas generales). */
+export const ESTADO_TAREA_VIDEO_LABEL: Record<TaskEstado, string> = {
+  PENDIENTE: 'En preparación',
+  EN_DISENO: 'En edición',
+  EN_REVISION: 'En revisión',
+  AJUSTES: 'Ajustes',
+  APROBADO: 'Aprobado',
+};
+
+export const TIPO_VIDEO_LABEL: Record<TipoVideo, string> = {
+  REEL: 'Reel',
+  VIDEO: 'Video',
+  TESTIMONIO: 'Testimonio',
+  HISTORIA: 'Historia',
+  OTRO: 'Otro',
+};
+
+export const VOZ_VIDEO_LABEL: Record<VozVideo, string> = {
+  SIN_VOZ: 'Sin voz',
+  VOZ_EN_OFF: 'Voz en off',
+  EN_CAMARA: 'Habla en cámara',
+  MIXTA: 'En cámara y voz en off',
+};
+
+export const TIPO_RECURSO_LABEL: Record<TipoRecurso, string> = {
+  BRUTO: 'Grabación en bruto',
+  MUSICA: 'Música o audio',
+  REFERENCIA: 'Referencia',
+  PORTADA: 'Portada',
+  OTRO: 'Otro',
+};
+
+/** Medidas habituales de salida de un video. */
+export const FORMATOS_VIDEO: string[] = ['9:16 · 1080×1920', '4:5 · 1080×1350', '1:1 · 1080×1080', '16:9 · 1920×1080'];
 
 // ── Marketing ───────────────────────────────────────────────────────────────
 
@@ -486,10 +555,12 @@ export const ESTADO_ACTIVIDAD_LABEL: Record<EstadoActividad, string> = {
 export const ORIGEN_ENTRADA_LABEL: Record<OrigenEntrada, string> = {
   AUTO: 'Al entrar al Hub',
   MANUAL: 'La abrió a mano',
+  AREA: 'Pasó de otra de sus áreas',
 };
 
 export const ORIGEN_SALIDA_LABEL: Record<OrigenSalida, string> = {
   MANUAL: 'La cerró a mano',
   DIA: 'Se cerró al cambiar de día',
   SIN_SENAL: 'Se cerró sola: se perdió la señal',
+  AREA: 'Pasó a trabajar en otra de sus áreas',
 };

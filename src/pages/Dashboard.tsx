@@ -20,6 +20,7 @@ import { calcularAlertasRrhh } from '@/features/rrhh/alertas';
 import { enProceso, esActivo, estaEstancado } from '@/lib/rrhh';
 import { PanelMisTareasSistemas, PanelSistemas, StatSistemas } from '@/features/sistemas/DashboardPanel';
 import { PanelSeo, StatSeo } from '@/features/seo/DashboardPanel';
+import { PanelVideos, StatVideos } from '@/features/audiovisual/DashboardPanel';
 import { PanelMiDia, StatMisTareas } from '@/features/miEspacio/MiDiaPanel';
 import { calcularAlertasCrm } from '@/features/crm/alertas';
 import { PanelVentasDia } from '@/features/crm/MiDiaVentas';
@@ -48,6 +49,7 @@ export default function Dashboard() {
   const verVentas = veCalendarioDeArea(profile, perms, 'VENTAS');
   const verSis = veCalendarioDeArea(profile, perms, 'SISTEMAS');
   const verSeo = veCalendarioDeArea(profile, perms, 'SEO');
+  const verVideos = veCalendarioDeArea(profile, perms, 'AUDIOVISUAL');
 
   const tasksQ = useTasks('DISENO', verDiseno);
   const postsQ = usePosts(verRedes);
@@ -159,6 +161,7 @@ export default function Dashboard() {
     PROSPECTOS: verVentas && <Stat label="Prospectos abiertos" value={crm.abiertos} hint={crm.sinContacto > 0 ? `${crm.sinContacto} sin contacto a tiempo` : 'Todos atendidos a tiempo'} />,
     SISTEMAS: verSis && <StatSistemas />,
     SEO: verSeo && <StatSeo />,
+    AUDIOVISUAL: verVideos && <StatVideos />,
   };
 
   const paneles: Record<PanelId, ReactNode> = {
@@ -327,6 +330,7 @@ export default function Dashboard() {
     SISTEMAS: verSis && <PanelSistemas />,
     SISTEMAS_MIS: verSis && <PanelMisTareasSistemas />,
     SEO: verSeo && <PanelSeo />,
+    AUDIOVISUAL: verVideos && <PanelVideos />,
     MIS_REQ: verDiseno && (
       <Panel
         title="Mis requerimientos"
@@ -465,7 +469,7 @@ export default function Dashboard() {
   };
 
   const hayLateral = orden.lateral.some((id) => Boolean(paneles[id]));
-  const sinModulos = !verDiseno && !verRedes && !verCal && !verMkt && !verRrhh && !verVentas && !verSis;
+  const sinModulos = !verDiseno && !verRedes && !verCal && !verMkt && !verRrhh && !verVentas && !verSis && !verSeo && !verVideos;
 
   return (
     <div>

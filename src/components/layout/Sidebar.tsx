@@ -10,7 +10,7 @@ import { useMiJornada } from '@/hooks/useJornada';
 import { useTareasNuevas } from '@/hooks/useMiEspacio';
 import { SalirModal } from '@/features/jornada/JornadaPill';
 import { canAccess } from '@/lib/permissions';
-import { ROL_LABEL } from '@/lib/labels';
+import { ROL_CORTO, ROL_LABEL } from '@/lib/labels';
 import { initials } from '@/lib/format';
 import { useUIStore } from '@/store/uiStore';
 
@@ -118,7 +118,7 @@ export function Sidebar() {
             </span>
             <div className="min-w-0 flex-1 leading-tight">
               <p className="truncate text-[13px] font-medium text-ink-primary">{displayName}</p>
-              {profile && <p className="eyebrow mt-0.5 !text-[9.5px] !tracking-[0.12em]">{ROL_LABEL[profile.rol_principal]}</p>}
+              {profile && <p className="eyebrow mt-0.5 !text-[9.5px] !tracking-[0.12em]">{ROL_LABEL[profile.rol_principal]}{(profile.roles_extra ?? []).length > 0 && ` + ${(profile.roles_extra ?? []).map((a) => ROL_CORTO[a]).join(', ')}`}</p>}
             </div>
             {mode === 'supabase' && <BotonCambiarClave onClick={() => setCambiandoClave(true)} />}
             <button

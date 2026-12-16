@@ -1,25 +1,29 @@
 import {
+  areaDeSesion,
   estadoDelDia,
-  expandirMes,
+  expandirMesDePersona,
   fechaLocal,
-  horarioDelMes,
+  horarioDePersona,
   periodoDeFecha,
-  planDelDia,
+  planDelDiaDePersona,
   presenciaDe,
   registraJornada,
   resumenDelDia,
   resumenDelMes,
   tiempoDeSesion,
-  zonaDe,
-  deLaPersona,
+  tiempoPorArea,
+  zonaDePersona,
   type DiaPlan,
   type EstadoDia,
   type EstadoPresencia,
+  type HorarioDePersona,
   type HorarioEfectivo,
   type ResumenDia,
   type ResumenMes,
+  type TiempoPorArea,
 } from '@/lib/jornada';
-import type { Profile, WorkActivity, WorkSchedule, WorkSession } from '@/types/domain';
+import { rolesDe } from '@/lib/permissions';
+import type { Profile, Rol, WorkActivity, WorkSchedule, WorkSession } from '@/types/domain';
 
 /** Las personas que marcan jornada: cuentas activas que no son Dirección General. */
 export const personasQueMarcan = (perfiles: Profile[]): Profile[] => perfiles.filter(registraJornada).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
@@ -31,8 +35,18 @@ export interface FilaEquipo {
   zona: string;
   /** Fecha de hoy para la persona (en su zona). */
   hoy: string;
+  /** El horario del mes de su primera área con horario. */
   efectivo: HorarioEfectivo | null;
+  /** El horario del mes de cada una de sus áreas. */
+  horario: HorarioDePersona | null;
+  /** Lo que le toca hoy, sumando todas sus áreas. */
   plan: DiaPlan | null;
+  /** Las áreas que lleva (la principal primero). */
+  areas: Rol[];
+  /** En qué área trabaja la jornada abierta (o la última de hoy). */
+  areaActual: Rol | null;
+  /** Cuánto trabajó hoy en cada área (solo con tiempo). */
+  porAreaHoy: TiempoPorArea[];
   sesionesHoy: WorkSession[];
   abierta: WorkSession | null;
   estadoDia: EstadoDia;
@@ -50,11 +64,12 @@ const PESO: Record<string, number> = { ACTIVO: 0, INACTIVO: 1, SIN_SENAL: 2, TAR
 
 export function construirEquipo(perfiles: Profile[], horarios: WorkSchedule[], sesiones: WorkSession[], actividad: WorkActivity[], ahora: number): FilaEquipo[] {
   const filas = personasQueMarcan(perfiles).map((perfil): FilaEquipo => {
-    const hs = deLaPersona(horarios, perfil.id);
-    const zona = zonaDe(hs);
+    const hs = horarios.filter((h) => h.user_id === perfil.id);
+    const zona = zonaDePersona(hs, perfil);
     const hoy = fechaLocal(ahora, zona);
-    const efectivo = horarioDelMes(hs, periodoDeFecha(hoy));
-    const plan = efectivo ? planDelDia(efectivo, hoy) : null;
+    const horario = horarioDePersona(hs, perfil, periodoDeFecha(hoy));
+    const efectivo = horario?.areas[0]?.horario ?? null;
+    const plan = horario ? planDelDiaDePersona(horario, hoy) : null;
     const sesionesHoy = sesiones.filter((s) => s.user_id === perfil.id && s.dia === hoy).sort((a, b) => a.entrada.localeCompare(b.entrada));
     // Una jornada abierta de ayer (olvidada) sigue contando como abierta hasta que el servidor la cierre.
     const abierta = sesiones.find((s) => s.user_id === perfil.id && !s.salida) ?? null;
@@ -71,14 +86,34 @@ export function construirEquipo(perfiles: Profile[], horarios: WorkSchedule[], s
       inactivoMs += t.inactivoMs;
     }
     const estadoDia = abierta && !sesionesHoy.some((s) => !s.salida) ? 'EN_JORNADA' : estadoDelDia(plan, zona, sesionesHoy, ahora);
-    return { perfil, zona, hoy, efectivo, plan, sesionesHoy, abierta, estadoDia, presencia, totalMs, activoMs, inactivoMs, entrada: sesionesHoy[0]?.entrada ?? null };
+    const areaActual = referencia ? areaDeSesion(referencia, perfil.rol_principal) : null;
+    return {
+      perfil,
+      zona,
+      hoy,
+      efectivo,
+      horario,
+      plan,
+      areas: rolesDe(perfil),
+      areaActual,
+      porAreaHoy: tiempoPorArea(sesionesHoy, tramos, perfil.rol_principal, ahora),
+      sesionesHoy,
+      abierta,
+      estadoDia,
+      presencia,
+      totalMs,
+      activoMs,
+      inactivoMs,
+      entrada: sesionesHoy[0]?.entrada ?? null,
+    };
   });
   const peso = (f: FilaEquipo) => (f.estadoDia === 'EN_JORNADA' ? PESO[f.presencia.estado] : PESO[f.estadoDia]);
   return filas.sort((a, b) => peso(a) - peso(b) || a.perfil.nombre.localeCompare(b.perfil.nombre, 'es'));
 }
 
 export interface Movimiento {
-  tipo: 'ENTRADA' | 'SALIDA';
+  /** `CAMBIO_AREA`: la persona pasó de un área a otra (no es una entrada ni una salida del día). */
+  tipo: 'ENTRADA' | 'SALIDA' | 'CAMBIO_AREA';
   instante: number;
   sesion: WorkSession;
   perfil: Profile | undefined;
@@ -91,8 +126,9 @@ export function movimientos(sesiones: WorkSession[], perfiles: Profile[], ahora:
   for (const s of sesiones) {
     const perfil = perfiles.find((p) => p.id === s.user_id);
     const e = Date.parse(s.entrada);
-    if (e >= desde) out.push({ tipo: 'ENTRADA', instante: e, sesion: s, perfil });
-    if (s.salida) {
+    if (e >= desde) out.push({ tipo: s.entrada_origen === 'AREA' ? 'CAMBIO_AREA' : 'ENTRADA', instante: e, sesion: s, perfil });
+    // Pasar de un área a otra cierra una jornada y abre otra al instante: no cuenta como salida.
+    if (s.salida && s.salida_origen !== 'AREA') {
       const x = Date.parse(s.salida);
       if (x >= desde) out.push({ tipo: 'SALIDA', instante: x, sesion: s, perfil });
     }
@@ -106,20 +142,26 @@ export interface MesDePersona {
   perfil: Profile;
   zona: string;
   efectivo: HorarioEfectivo | null;
+  /** El horario del mes de cada una de sus áreas. */
+  horario: HorarioDePersona | null;
   dias: ResumenDia[];
   resumen: ResumenMes;
+  /** Lo trabajado en el mes, por área (solo las que tienen tiempo). */
+  porArea: TiempoPorArea[];
 }
 
 /** Lo previsto frente a lo real, día por día, de una persona en un mes. */
 export function mesDePersona(perfil: Profile, horarios: WorkSchedule[], sesiones: WorkSession[], actividad: WorkActivity[], periodo: string, ahora: number): MesDePersona {
-  const hs = deLaPersona(horarios, perfil.id);
-  const efectivo = horarioDelMes(hs, periodo);
-  const zona = efectivo?.zona_horaria ?? zonaDe(hs);
-  if (!efectivo) return { perfil, zona, efectivo, dias: [], resumen: resumenDelMes([], fechaLocal(ahora, zona)) };
+  const hs = horarios.filter((h) => h.user_id === perfil.id);
+  const horario = horarioDePersona(hs, perfil, periodo);
+  const efectivo = horario?.areas[0]?.horario ?? null;
+  const zona = horario?.zona ?? zonaDePersona(hs, perfil);
+  if (!horario) return { perfil, zona, efectivo, horario, dias: [], resumen: resumenDelMes([], fechaLocal(ahora, zona)), porArea: [] };
   const suyas = sesiones.filter((s) => s.user_id === perfil.id);
   const tramos = actividad.filter((a) => a.user_id === perfil.id);
-  const dias = expandirMes(efectivo, periodo).map((plan) => resumenDelDia(plan, zona, suyas, tramos, ahora));
-  return { perfil, zona, efectivo, dias, resumen: resumenDelMes(dias, fechaLocal(ahora, zona)) };
+  const dias = expandirMesDePersona(horario, periodo).map((plan) => resumenDelDia(plan, zona, suyas, tramos, ahora));
+  const delMes = suyas.filter((s) => s.dia.slice(0, 7) === periodo.slice(0, 7));
+  return { perfil, zona, efectivo, horario, dias, resumen: resumenDelMes(dias, fechaLocal(ahora, zona)), porArea: tiempoPorArea(delMes, tramos, perfil.rol_principal, ahora) };
 }
 
 /** Porcentaje (0–1) del tiempo trabajado en que la persona estuvo activa. */

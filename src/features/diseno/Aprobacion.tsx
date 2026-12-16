@@ -14,13 +14,15 @@ interface AprobacionProps {
   hayCambios: boolean;
   /** Lo que Dirección necesita ver para decidir (los entregables). */
   children: ReactNode;
+  /** Qué se aprueba, para el aviso («Diseño» o «Video»). */
+  cosa?: 'Diseño' | 'Video';
 }
 
 /**
- * La decisión sobre un diseño en revisión. Dirección General aprueba o lo devuelve con una nota; el resto del equipo solo ve que
- * está esperando. La base impone lo mismo (migración 0018).
+ * La decisión sobre un diseño o un video en revisión. Dirección General aprueba o lo devuelve con una nota; el resto del equipo
+ * solo ve que está esperando. La base impone lo mismo (migraciones 0018 y 0025).
  */
-export function Aprobacion({ task, esDireccion, hayCambios, children }: AprobacionProps) {
+export function Aprobacion({ task, esDireccion, hayCambios, children, cosa = 'Diseño' }: AprobacionProps) {
   const update = useUpdateTask();
   const comentar = useAddComment(task.id);
   const [pidiendo, setPidiendo] = useState(false);
@@ -55,7 +57,7 @@ export function Aprobacion({ task, esDireccion, hayCambios, children }: Aprobaci
   async function aprobar() {
     try {
       await update.mutateAsync({ id: task.id, patch: { estado: 'APROBADO' } });
-      notify('Diseño aprobado.', 'success');
+      notify(`${cosa} aprobado.`, 'success');
     } catch {
       /* el aviso de error ya lo muestra la mutación */
     }

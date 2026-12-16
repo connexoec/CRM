@@ -8,6 +8,7 @@ import { DETALLE_MAX, TITULO_MAX } from '@/lib/miEspacio';
 import { CADA_DIAS_MAX, PLAZO_MAX, fmtPeriodoCubierto, periodoCubierto, rangoDePreset, validarPedido, type PresetPeriodo } from '@/lib/pedidos';
 import { notify } from '@/store/uiStore';
 import { PRIORIDADES, ROLES, type FrecuenciaPedido, type NuevoPedido, type Prioridad, type Profile, type TipoPedido } from '@/types/domain';
+import { tieneRol } from '@/lib/permissions';
 
 type Repeticion = 'UNA' | FrecuenciaPedido;
 
@@ -64,7 +65,7 @@ export function PedidoFormModal({ open, onClose, perfiles, yo, hoy }: PedidoForm
       ROLES.filter((r) => r !== 'CEO')
         .map((rol) => ({
           rol,
-          personas: perfiles.filter((p) => p.activo && p.id !== yo && p.rol_principal === rol).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es')),
+          personas: perfiles.filter((p) => p.activo && p.id !== yo && tieneRol(p, rol)).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es')),
         }))
         .filter((a) => a.personas.length > 0),
     [perfiles, yo],

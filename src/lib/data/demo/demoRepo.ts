@@ -1,4 +1,4 @@
-import { MENSAJE_APROBACION_DE_DIRECCION, MENSAJE_FECHA_DE_DIRECCION, cambiaAprobacion, cambiaFechas, canDo, canEditEvent, canSeeEvent, flagsFor, isCeo, normalizeFlags, puedeCambiarFechas } from '@/lib/permissions';
+import { MENSAJE_APROBACION_DE_DIRECCION, MENSAJE_FECHA_DE_DIRECCION, cambiaAprobacion, cambiaFechas, canDo, canEditEvent, canSeeEvent, isCeo, normalizeFlags, permisosAlSumarAreas, permisosDeRoles, puedeCambiarFechas, rolesDe, validarAreasExtra } from '@/lib/permissions';
 import { claveTemporalDemo, limpiarNombre, validarNuevoUsuario } from '@/lib/usuarios';
 import {
   aceptaMetricas,
@@ -63,6 +63,9 @@ import { ensureMejorasRol } from './seedMejorasRol';
 import { ensurePlanes } from './seedPlanes';
 import { ensurePedidos } from './seedPedidos';
 import { ensureSeo } from './seedSeo';
+import { ensureAreas } from './seedAreas';
+import { ensureAudiovisual } from './seedAudiovisual';
+import { enviadoARedes, prepararEnvio, sinEnvio } from '@/lib/audiovisual';
 import {
   camposPublicados,
   cargaDe,
@@ -90,6 +93,8 @@ import {
   avisosDeCampana,
   avisosDeFechaTarea,
   avisosDeTarea,
+  avisosDeMaterial,
+  avisosDeRetirada,
   avisosSinEntidad,
   mencionablesDeArea,
   retirarAvisos,
@@ -97,7 +102,7 @@ import {
   sinPedidosDeAprobacion,
   type NuevoAviso,
 } from '@/lib/notificaciones';
-import { accionDeLatido, CIERRE_SIN_SENAL_MS, fechaLocal, periodoActualEn, sumarMeses, validarHorario, zonaValida } from '@/lib/jornada';
+import { accionDeLatido, areaDeHorario, areasSinHorario, choquesEntre, CIERRE_SIN_SENAL_MS, deLaPersonaEnArea, fechaLocal, horarioDelMes, periodoActualEn, sumarMeses, textoChoque, validarHorario, zonaValida } from '@/lib/jornada';
 import { CONCEPTOS_PAGO, MODOS_DISTRIBUCION, MODOS_PUENTE, MODULOS } from '@/types/domain';
 import type {
   Accion,
@@ -116,6 +121,7 @@ import type {
   LeadEvent,
   MarketingMetric,
   ModoAsignacion,
+  Flags,
   Modulo,
   NewEvent,
   NewLead,
@@ -155,7 +161,7 @@ function load(): DemoDB {
       if (parsed.version === DEMO_VERSION) {
         cache = parsed;
         // Una base guardada antes de existir Sistemas recibe esa área sin reiniciar el resto de la demo.
-        const nuevo = [ensureSistemas(cache), ensureJornadas(cache), ensureMiEspacio(cache), ensureNotificaciones(cache), ensureMejorasRol(cache), ensurePlanes(cache), ensurePedidos(cache), ensureSeo(cache)];
+        const nuevo = [ensureSistemas(cache), ensureJornadas(cache), ensureMiEspacio(cache), ensureNotificaciones(cache), ensureMejorasRol(cache), ensurePlanes(cache), ensurePedidos(cache), ensureSeo(cache), ensureAreas(cache), ensureAudiovisual(cache)];
         if (nuevo.some(Boolean)) persist();
         return cache;
       }
@@ -271,6 +277,29 @@ function retirarPedidos(db: DemoDB, entidadId: string) {
   const antes = db.notificaciones.length;
   db.notificaciones = sinPedidosDeAprobacion(db.notificaciones, entidadId);
   if (db.notificaciones.length !== antes) emitNotificaciones();
+}
+
+// ── Audiovisual (migración 0025): apoyos ────────────────────────────────────
+
+/** Espejo de `trg_tasks_video_guard`: la marca de «enviado» la pone el servidor, y con ella la publicación queda fija. */
+function metaDeVideo(previa: Task | null, meta: Task['metadata_json']): Task['metadata_json'] {
+  const limpia = sinEnvio(meta);
+  const envio = previa ? enviadoARedes(previa) : null;
+  if (!envio) return limpia;
+  return { ...limpia, social_post_id: previa!.metadata_json.social_post_id, enviado_redes: envio };
+}
+
+/** Espejo de `trg_tasks_video_reabierto`: un video enviado perdió la aprobación; la publicación espera y Redes se entera. */
+function retirarDeRedes(db: DemoDB, previa: Task, actor: string) {
+  const envio = enviadoARedes(previa);
+  const post = envio && db.posts.find((x) => x.id === envio.post_id);
+  if (!post) return;
+  const antes = db.notificaciones.length;
+  db.notificaciones = db.notificaciones.filter((n) => !(n.entidad_id === post.id && !n.leido_en));
+  if (db.notificaciones.length !== antes) emitNotificaciones();
+  if (post.estado === 'PUBLICADO') return;
+  if (post.estado === 'PROGRAMADO') post.estado = 'ESPERANDO_DISENO';
+  notificar(db, avisosDeRetirada(post, actor, db.profiles, db.permissions));
 }
 
 // ── Calendarios en preparación (migración 0011): apoyos ─────────────────────
@@ -463,11 +492,13 @@ function avisarAsignacion(db: DemoDB, lead: Lead, por: string | null) {
 }
 
 /** Equivalente de `aplicar_permisos_por_defecto`: borra los permisos de la persona y deja los de su rol. */
-function aplicarPermisosPorDefecto(db: DemoDB, userId: string, rol: Profile['rol_principal']) {
+function aplicarPermisosPorDefecto(db: DemoDB, userId: string, rol: Profile['rol_principal'], extras: Profile['rol_principal'][] = []) {
   db.permissions = db.permissions.filter((x) => x.user_id !== userId);
+  // Con áreas adicionales, lo que da cada una se suma (la unión de sus permisos por defecto).
+  const union = permisosDeRoles([rol, ...extras]);
   for (const m of MODULOS) {
-    const f = flagsFor(rol, m);
-    if (f.puede_ver) db.permissions.push({ id: uid(), user_id: userId, modulo: m, ...f });
+    const f = union[m];
+    if (f && f.puede_ver) db.permissions.push({ id: uid(), user_id: userId, modulo: m, ...f });
   }
 }
 
@@ -574,10 +605,48 @@ export const demoRepo: Repo = {
     const db = load();
     const target = db.profiles.find((x) => x.id === userId);
     if (!target) throw new HubError('Usuario no encontrado.');
+    const antes = target.rol_principal;
     target.rol_principal = rol;
-    // Cambiar de rol reinicia los permisos a los valores por defecto del nuevo rol.
-    aplicarPermisosPorDefecto(db, userId, rol);
+    // Si ya llevaba el área nueva como adicional, deja de ser adicional (y Dirección General no lleva adicionales).
+    target.roles_extra = rol === 'CEO' ? [] : (target.roles_extra ?? []).filter((r) => r !== rol);
+    // Su horario de siempre se va con el área principal nueva (solo si en ella todavía no tenía ninguno).
+    if (antes !== rol && !db.horarios.some((h) => h.user_id === userId && h.area === rol)) {
+      for (const h of db.horarios) if (h.user_id === userId && h.area === antes) h.area = rol;
+    }
+    // Cambiar de rol reinicia los permisos a los valores por defecto del nuevo rol (más lo de sus áreas adicionales).
+    aplicarPermisosPorDefecto(db, userId, rol, target.roles_extra);
     persist();
+    emitJornadas();
+  },
+  async setProfileAreas(userId, areas) {
+    if (!isCeo(me())) throw new HubError('Solo Dirección General puede cambiar las áreas de una persona.');
+    const db = load();
+    const target = db.profiles.find((x) => x.id === userId);
+    if (!target) throw new HubError('Usuario no encontrado.');
+    const nuevas = areas.filter((r, i, a) => a.indexOf(r) === i);
+    const problema = validarAreasExtra(target.rol_principal, nuevas);
+    if (problema) throw new HubError(problema);
+    const antes = target.roles_extra ?? [];
+    const sumadas = nuevas.filter((r) => !antes.includes(r));
+    const quitadas = antes.filter((r) => !nuevas.includes(r));
+    if (sumadas.length === 0 && quitadas.length === 0) return;
+    target.roles_extra = nuevas;
+    if (quitadas.length === 0) {
+      // Solo se suman áreas: se añade lo que dan sin bajar nada de lo que la persona ya tiene.
+      const actuales: Partial<Record<Modulo, Flags>> = {};
+      for (const x of db.permissions) if (x.user_id === userId) actuales[x.modulo] = { puede_ver: x.puede_ver, puede_crear: x.puede_crear, puede_editar: x.puede_editar, puede_eliminar: x.puede_eliminar };
+      const unidas = permisosAlSumarAreas(actuales, sumadas);
+      db.permissions = db.permissions.filter((x) => x.user_id !== userId);
+      for (const m of MODULOS) {
+        const f = unidas[m];
+        if (f && f.puede_ver) db.permissions.push({ id: uid(), user_id: userId, modulo: m, ...f });
+      }
+    } else {
+      // Al quitar un área se parte de cero con lo que dan las que quedan.
+      aplicarPermisosPorDefecto(db, userId, target.rol_principal, nuevas);
+    }
+    persist();
+    emitJornadas();
   },
   async setProfileActive(userId, activo) {
     const p = me();
@@ -596,7 +665,7 @@ export const demoRepo: Repo = {
     if (db.profiles.some((x) => x.email.toLowerCase() === email)) throw new HubError('Ya existe una cuenta con ese correo.');
     const nombre = limpiarNombre(input.nombre);
     const id = uid();
-    db.profiles.push({ id, nombre, email, rol_principal: input.rol, activo: input.activo, creado_en: nowIso() });
+    db.profiles.push({ id, nombre, email, rol_principal: input.rol, roles_extra: [], activo: input.activo, creado_en: nowIso() });
     aplicarPermisosPorDefecto(db, id, input.rol);
     persist();
     // En la demo no hay contraseñas reales: se «entra como» desde la pantalla de acceso. La clave se muestra para ver el flujo.
@@ -639,6 +708,7 @@ export const demoRepo: Repo = {
       fecha_de_direccion: isCeo(p) && !!(input.fecha_inicio || input.fecha_limite),
     };
     if (!isCeo(p) && cambiaAprobacion(null, t)) throw new HubError(MENSAJE_APROBACION_DE_DIRECCION);
+    if (t.area === 'AUDIOVISUAL') t.metadata_json = metaDeVideo(null, t.metadata_json);
     const db = load();
     db.tasks.unshift(t);
     notificar(db, avisosDeTarea(null, t, p.id, db.profiles, db.permissions));
@@ -660,6 +730,13 @@ export const demoRepo: Repo = {
     // Espejo de `trg_tasks_completada` (0015): se fija al pasar a APROBADO, se borra al salir y si no, no se toca.
     t.completada_en = t.estado === previa.estado ? cierreDe(previa) : t.estado === 'APROBADO' ? t.actualizado_en : null;
     if (mueveFechas && isCeo(p)) t.fecha_de_direccion = !!(t.fecha_inicio || t.fecha_limite);
+    if (t.area === 'AUDIOVISUAL') {
+      t.metadata_json = metaDeVideo(previa, t.metadata_json);
+      if (previa.estado === 'APROBADO' && t.estado !== 'APROBADO') {
+        t.metadata_json = sinEnvio(t.metadata_json);
+        retirarDeRedes(db, previa, p.id);
+      }
+    }
     syncPostWithTask(db, t);
     if (previa.estado === 'EN_REVISION' && t.estado !== 'EN_REVISION') retirarPedidos(db, t.id);
     notificar(db, [...avisosDeTarea(previa, t, p.id, db.profiles, db.permissions), ...avisosDeFechaTarea(previa, t, p.id, db.profiles, db.permissions)]);
@@ -715,6 +792,30 @@ export const demoRepo: Repo = {
     return mencionablesDeArea(t.area, p.id, db.profiles, db.permissions).map((x) => x.id);
   },
 
+  // ── Audiovisual ───────────────────────────────────────────────────────────
+  async audiovisualDisponible() {
+    return true;
+  },
+  async enviarARedes(taskId, envio) {
+    const p = guard('AUDIOVISUAL', 'editar', 'No tienes permiso para enviar videos a Redes.');
+    const db = load();
+    const t = db.tasks.find((x) => x.id === taskId);
+    if (!t) throw new HubError('Ese video ya no existe.');
+    let res: ReturnType<typeof prepararEnvio>;
+    try {
+      res = prepararEnvio(t, envio, { posts: db.posts, perfiles: db.profiles, actor: p.id, ahora: nowIso(), id: uid });
+    } catch (e) {
+      throw new HubError((e as Error).message);
+    }
+    if (res.nuevo) db.posts.unshift(res.post);
+    else db.posts = db.posts.map((x) => (x.id === res.post.id ? res.post : x));
+    t.metadata_json = res.meta;
+    t.actualizado_en = nowIso();
+    notificar(db, avisosDeMaterial(res.post, p.id, db.profiles, db.permissions));
+    persist();
+    return { post_id: res.post.id, nuevo: res.nuevo };
+  },
+
   // ── Redes sociales ────────────────────────────────────────────────────────
   async listPosts() {
     guard('REDES_SOCIALES', 'ver');
@@ -756,6 +857,7 @@ export const demoRepo: Repo = {
     guard('REDES_SOCIALES', 'eliminar', 'No tienes permiso para eliminar publicaciones.');
     const db = load();
     db.posts = db.posts.filter((x) => x.id !== id);
+    db.notificaciones = avisosSinEntidad(db.notificaciones, id); // trigger de limpieza (0025)
     for (const idea of db.ideas ?? []) if (idea.post_id === id) idea.post_id = null; // ON DELETE SET NULL (la idea sigue «usada»)
     persist();
   },
@@ -2194,6 +2296,7 @@ export const demoRepo: Repo = {
       disponible: true,
       versionesAceptadas: db.aceptaciones.filter((a) => a.user_id === p.id).map((a) => a.version),
       tieneHorario: db.horarios.some((h) => h.user_id === p.id),
+      areasSinHorario: areasSinHorario(db.horarios, p),
     };
   },
   async aceptarPrivacidad(version) {
@@ -2216,14 +2319,26 @@ export const demoRepo: Repo = {
   async guardarHorario(input) {
     const p = me();
     const db = load();
-    const propio = db.horarios.find((h) => h.user_id === p.id && h.periodo === input.periodo);
+    // Cada persona arma un horario por cada área que lleva; sin decir cuál, es el de su área principal.
+    const area = input.area ?? p.rol_principal;
+    if (!rolesDe(p).includes(area)) throw new HubError('Esa no es una de tus áreas.');
+    const propio = db.horarios.find((h) => h.user_id === p.id && h.periodo === input.periodo && areaDeHorario(h, p.rol_principal) === area);
     const err = validarHorario({ ...input, desde: propio?.desde ?? input.desde }, input.periodo);
     if (err) throw new HubError(err);
+    // Una misma hora no puede estar en dos áreas: se compara con el horario (propio o heredado) de las demás.
+    const otros = rolesDe(p)
+      .filter((r) => r !== area)
+      .flatMap((r) => {
+        const e = horarioDelMes(deLaPersonaEnArea(db.horarios, p, r), input.periodo);
+        return e ? [{ area: r, horario: e }] : [];
+      });
+    const cruce = choquesEntre({ zona_horaria: input.zona_horaria, patron: input.patron, excepciones: input.excepciones, desde: propio?.desde ?? input.desde }, input.periodo, otros)[0];
+    if (cruce) throw new HubError(textoChoque(cruce));
     const actual = periodoActualEn(Date.now(), input.zona_horaria);
     const ahora = nowIso();
     if (!propio) {
       if (input.periodo < actual || input.periodo > sumarMeses(actual, 1)) throw new HubError('Solo puedes armar el horario de este mes o el del siguiente.');
-      const h = { id: uid(), user_id: p.id, ...input, cambios: 0, creado_en: ahora, actualizado_en: ahora };
+      const h = { id: uid(), user_id: p.id, ...input, area, cambios: 0, creado_en: ahora, actualizado_en: ahora };
       db.horarios.push(h);
       persist();
       emitJornadas();
@@ -2237,15 +2352,20 @@ export const demoRepo: Repo = {
     emitJornadas();
     return { ...propio };
   },
-  async concederCambioHorario(userId, periodo) {
+  async concederCambioHorario(userId, periodo, area) {
     if (!isCeo(me())) throw new HubError('Solo Dirección General puede conceder un cambio de horario.');
-    const h = load().horarios.find((x) => x.user_id === userId && x.periodo === periodo);
-    if (!h) throw new HubError('Esa persona no tiene horario propio en ese mes.');
-    h.cambios = 0;
-    h.actualizado_en = nowIso();
+    const db = load();
+    const dueno = db.profiles.find((x) => x.id === userId);
+    // Sin decir el área, se devuelve el cambio de todos los horarios de esa persona en el mes.
+    const hs = db.horarios.filter((x) => x.user_id === userId && x.periodo === periodo && (!area || areaDeHorario(x, dueno?.rol_principal ?? 'SISTEMAS') === area));
+    if (hs.length === 0) throw new HubError('Esa persona no tiene horario propio en ese mes.');
+    for (const h of hs) {
+      h.cambios = 0;
+      h.actualizado_en = nowIso();
+    }
     persist();
     emitJornadas();
-    return { ...h };
+    return { ...hs[0] };
   },
   async listSesiones(desde, hasta) {
     const p = me();
@@ -2263,10 +2383,12 @@ export const demoRepo: Repo = {
       .sort((a, b) => a.desde.localeCompare(b.desde))
       .map((a) => ({ ...a }));
   },
-  async abrirJornada(zona, origen) {
+  async abrirJornada(zona, origen, area) {
     const p = me();
     if (!zonaValida(zona)) throw new HubError('Zona horaria no válida.');
     const db = load();
+    const areaJornada = area ?? p.rol_principal;
+    if (!rolesDe(p).includes(areaJornada)) throw new HubError('Esa no es una de tus áreas.');
     const ahora = Date.now();
     const hoy = fechaLocal(ahora, zona);
     const abierta = db.sesiones.find((s) => s.user_id === p.id && !s.salida);
@@ -2283,12 +2405,40 @@ export const demoRepo: Repo = {
       return null;
     }
     const iso = new Date(ahora).toISOString();
-    const s: WorkSession = { id: uid(), user_id: p.id, dia: hoy, zona_horaria: zona, entrada: iso, entrada_origen: origen, salida: null, salida_origen: null, nota_cierre: null };
+    const s: WorkSession = { id: uid(), user_id: p.id, area: areaJornada, dia: hoy, zona_horaria: zona, entrada: iso, entrada_origen: origen, salida: null, salida_origen: null, nota_cierre: null };
     db.sesiones.push(s);
     db.actividad.push({ id: uid(), session_id: s.id, user_id: p.id, estado: 'ACTIVO', desde: iso, hasta: iso });
     persist();
     emitJornadas();
     return { ...s };
+  },
+  async cambiarAreaJornada(area) {
+    const p = me();
+    const db = load();
+    if (!rolesDe(p).includes(area)) throw new HubError('Esa no es una de tus áreas.');
+    const s = db.sesiones.find((x) => x.user_id === p.id && !x.salida);
+    if (!s) throw new HubError('No tienes una jornada abierta: ábrela eligiendo el área.');
+    if ((s.area ?? p.rol_principal) === area) return { ...s };
+    const ahora = Date.now();
+    const iso = new Date(ahora).toISOString();
+    const hoy = fechaLocal(ahora, s.zona_horaria);
+    const ultimo = db.actividad.filter((a) => a.session_id === s.id).sort((a, b) => b.desde.localeCompare(a.desde))[0];
+    let dia = s.dia;
+    if (s.dia < hoy || ultimaSenalDe(db, s) < ahora - CIERRE_SIN_SENAL_MS) {
+      // La que estaba abierta ya estaba vencida: se cierra donde se perdió la señal y la nueva abre hoy.
+      cerrarVencida(db, s, hoy);
+      dia = hoy;
+    } else {
+      if (ultimo && ultimo.hasta < iso) ultimo.hasta = iso;
+      s.salida = iso;
+      s.salida_origen = 'AREA';
+    }
+    const nueva: WorkSession = { id: uid(), user_id: p.id, area, dia, zona_horaria: s.zona_horaria, entrada: iso, entrada_origen: 'AREA', salida: null, salida_origen: null, nota_cierre: null };
+    db.sesiones.push(nueva);
+    db.actividad.push({ id: uid(), session_id: nueva.id, user_id: p.id, estado: 'ACTIVO', desde: iso, hasta: iso });
+    persist();
+    emitJornadas();
+    return { ...nueva };
   },
   async cerrarJornada(nota) {
     const p = me();

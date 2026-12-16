@@ -12,7 +12,7 @@
 import { fmtDuracion, periodoDeFecha, sumarDias, sumarMeses } from '@/lib/jornada';
 import { fmtInt, fmtUsd } from '@/lib/format';
 import { diaEc, informeComercial, informeJornadas, informePersonasSistemas, informeTrabajo, type Rango } from '@/lib/informes';
-import { isCeo } from '@/lib/permissions';
+import { isCeo, rolesDe } from '@/lib/permissions';
 import { DETALLE_MAX, validarTitulo } from '@/lib/miEspacio';
 import type {
   Campaign,
@@ -386,6 +386,7 @@ export function agruparPedidos(tareas: UserTask[], informes: InformeEscrito[], h
 export interface DatosCifras {
   perfiles: Profile[];
   tareasDiseno?: Task[];
+  tareasVideo?: Task[];
   tareasSistemas?: Task[];
   tareasSeo?: Task[];
   miTareas?: UserTask[];
@@ -418,12 +419,29 @@ export function cifrasDelArea(persona: Profile, d: DatosCifras, r: Rango, ahora:
   const out: CifraArea[] = [];
   const dato = (etiqueta: string, valor: number | string) => out.push({ etiqueta, valor: typeof valor === 'number' ? fmtInt(valor) : valor });
 
-  switch (persona.rol_principal) {
+  // Quien lleva varias áreas recibe las cifras de cada una.
+  for (const rol of rolesDe(persona)) {
+  switch (rol) {
     case 'DISENO': {
       const t = informeTrabajo({ perfiles: d.perfiles, tareasDiseno: d.tareasDiseno ?? [], tareasSistemas: [], miTareas: [] }, r, r, ahora).actual;
       dato('Requerimientos nuevos', t.creadas);
       dato('Requerimientos aprobados', t.terminadas);
       dato('Aprobados a tiempo', puntualidad(t.aTiempo, t.conFecha));
+      break;
+    }
+    case 'AUDIOVISUAL': {
+      const videos = d.tareasVideo ?? [];
+      const t = informeTrabajo({ perfiles: d.perfiles, tareasDiseno: [], tareasVideo: videos, tareasSistemas: [], miTareas: [] }, r, r, ahora).actual;
+      dato('Videos nuevos', t.creadas);
+      dato('Videos aprobados', t.terminadas);
+      dato('Aprobados a tiempo', puntualidad(t.aTiempo, t.conFecha));
+      dato(
+        'Enviados a Redes',
+        videos.filter((v) => {
+          const en = v.metadata_json?.enviado_redes?.en;
+          return !!en && diaEc(en) >= r.desde && diaEc(en) <= r.hasta;
+        }).length,
+      );
       break;
     }
     case 'SEO': {
@@ -462,7 +480,7 @@ export function cifrasDelArea(persona: Profile, d: DatosCifras, r: Rango, ahora:
         r,
         ahora,
       );
-      if (persona.rol_principal === 'MARKETING') {
+      if (rol === 'MARKETING') {
         dato('Gasto en pauta', fmtUsd(c.pauta.gasto));
         dato('Contactos de pauta', c.pauta.leads);
         dato('Conversiones', c.pauta.conversiones);
@@ -479,7 +497,7 @@ export function cifrasDelArea(persona: Profile, d: DatosCifras, r: Rango, ahora:
     case 'RRHH':
     case 'SISTEMAS': {
       const x = informePersonasSistemas({ candidatos: d.candidatos ?? [], errores: d.errores ?? [], tareasSistemas: d.tareasSistemas ?? [] }, r, r, ahora);
-      if (persona.rol_principal === 'RRHH') {
+      if (rol === 'RRHH') {
         dato('Postulantes nuevos', x.rrhh.actual.postulantes);
         dato('Vendedores activados', x.rrhh.actual.activados);
         dato('Descartados', x.rrhh.actual.descartados);
@@ -495,9 +513,10 @@ export function cifrasDelArea(persona: Profile, d: DatosCifras, r: Rango, ahora:
     default:
       break;
   }
+  }
 
   const suyo = informeTrabajo(
-    { perfiles: d.perfiles, tareasDiseno: d.tareasDiseno ?? [], tareasSistemas: d.tareasSistemas ?? [], tareasSeo: d.tareasSeo ?? [], miTareas: d.miTareas ?? [] },
+    { perfiles: d.perfiles, tareasDiseno: d.tareasDiseno ?? [], tareasVideo: d.tareasVideo ?? [], tareasSistemas: d.tareasSistemas ?? [], tareasSeo: d.tareasSeo ?? [], miTareas: d.miTareas ?? [] },
     r,
     r,
     ahora,

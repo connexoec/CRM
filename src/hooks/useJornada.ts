@@ -4,27 +4,31 @@ import { repo } from '@/lib/data';
 import { useAuth } from '@/hooks/useAuth';
 import { avisosNavegadorDisponibles } from '@/hooks/useSistemasLive';
 import { qk, useActividad, useHorarios, useOnboarding, useProfiles, useSesiones } from '@/hooks/useHub';
+import { ROL_CORTO } from '@/lib/labels';
 import { notify } from '@/store/uiStore';
 import {
   IDLE_MS,
   LATIDO_MS,
   ZONA_ECUADOR,
+  areaDeAhora,
+  areaEnCurso,
   avisosDeJornada,
   ciudadDeZona,
-  deLaPersona,
   fechaLocal,
   fmtHoraEn,
-  horarioDelMes,
+  horarioDePersona,
   periodoDeFecha,
-  planDelDia,
+  planDelDiaDePersona,
   registraJornada,
   sumarDias,
-  zonaDe,
+  zonaDePersona,
   type AvisoJornada,
   type DiaPlan,
+  type HorarioDePersona,
   type HorarioEfectivo,
 } from '@/lib/jornada';
-import type { EstadoActividad, Profile, WorkSession } from '@/types/domain';
+import { rolesDe } from '@/lib/permissions';
+import type { EstadoActividad, Profile, Rol, WorkSchedule, WorkSession } from '@/types/domain';
 
 // ── Reloj ───────────────────────────────────────────────────────────────────
 
@@ -86,9 +90,22 @@ export interface MiJornada {
   zona: string;
   hoy: string;
   ahora: number;
+  /** El horario del mes de su área principal (o, si esa aún no tiene, el de la primera que tenga). */
   efectivo: HorarioEfectivo | null;
-  /** Lo que le toca hoy según su horario (nulo si aún no tiene horario). */
+  /** El horario del mes de cada una de sus áreas (migración 0024). */
+  horario: HorarioDePersona | null;
+  /** Sus horarios guardados, de todas sus áreas. */
+  horarios: WorkSchedule[];
+  /** Lo que le toca hoy según su horario, sumando todas sus áreas (nulo si aún no tiene horario). */
   plan: DiaPlan | null;
+  /** Las áreas que lleva: la principal primero. */
+  areas: Rol[];
+  /** En qué área toca trabajar ahora según su horario (la principal si no hay más). */
+  areaAhora: Rol;
+  /** El área cuyo tramo de horario está en curso ahora mismo (nulo si ahora no toca ninguna o solo lleva una). */
+  areaEnCurso: Rol | null;
+  /** En qué área está trabajando la jornada abierta (nulo si no hay una abierta). */
+  areaAbierta: Rol | null;
   /** Jornada abierta ahora (de cualquier día: la vencida se cierra con el siguiente latido). */
   abierta: WorkSession | null;
   /** Jornadas de hoy, de la primera a la última. */
@@ -103,15 +120,22 @@ export function useMiJornada(): MiJornada {
   const registra = registraJornada(profile) && ob.data?.disponible === true;
   const ahora = useAhora(30_000);
   const horarios = useHorarios(registra);
-  const mios = useMemo(() => deLaPersona(horarios.data ?? [], profile?.id ?? ''), [horarios.data, profile?.id]);
-  const zona = mios.length > 0 ? zonaDe(mios) : ZONA_ECUADOR;
+  const todos = horarios.data;
+  const mios = useMemo(() => (todos ?? []).filter((h) => h.user_id === profile?.id), [todos, profile?.id]);
+  const zona = profile && mios.length > 0 ? zonaDePersona(mios, profile) : ZONA_ECUADOR;
   const hoy = fechaLocal(ahora, zona);
   const desde = sumarDias(hoy, -2);
   const hasta = sumarDias(hoy, 1);
   const ses = useSesiones(desde, hasta, registra);
 
-  const efectivo = useMemo(() => horarioDelMes(mios, periodoDeFecha(hoy)), [mios, hoy]);
-  const plan = useMemo(() => (efectivo ? planDelDia(efectivo, hoy) : null), [efectivo, hoy]);
+  const horario = useMemo(() => (profile ? horarioDePersona(mios, profile, periodoDeFecha(hoy)) : null), [mios, profile, hoy]);
+  const efectivo = horario?.areas[0]?.horario ?? null;
+  const plan = useMemo(() => (horario ? planDelDiaDePersona(horario, hoy) : null), [horario, hoy]);
+  const areas = useMemo(() => rolesDe(profile), [profile]);
+  const principal = profile?.rol_principal ?? 'SISTEMAS';
+  // Se recalcula con cada «ahora» (cada 30 s): es lo que dice qué área le toca en este momento.
+  const areaAhora = useMemo(() => areaDeAhora(horario, ahora, principal), [horario, ahora, principal]);
+  const enCurso = useMemo(() => areaEnCurso(horario, ahora), [horario, ahora]);
   const suyas = useMemo(() => (ses.data ?? []).filter((s) => s.user_id === profile?.id), [ses.data, profile?.id]);
   const abierta = suyas.find((s) => !s.salida) ?? null;
   const sesionesHoy = useMemo(() => suyas.filter((s) => s.dia === hoy).sort((a, b) => a.entrada.localeCompare(b.entrada)), [suyas, hoy]);
@@ -123,7 +147,13 @@ export function useMiJornada(): MiJornada {
     hoy,
     ahora,
     efectivo,
+    horario,
+    horarios: mios,
     plan,
+    areas,
+    areaAhora,
+    areaEnCurso: enCurso,
+    areaAbierta: abierta ? (abierta.area ?? principal) : null,
     abierta,
     sesionesHoy,
     cerroHoy: sesionesHoy.some((s) => s.salida_origen === 'MANUAL'),
@@ -141,12 +171,15 @@ export function useJornadaRuntime() {
   const qc = useQueryClient();
   const { profile } = useAuth();
   const mi = useMiJornada();
-  const { registra, listo, zona, hoy, plan, abierta } = mi;
+  const { registra, listo, zona, hoy, plan, abierta, areaAhora, areas } = mi;
   const intentado = useRef('');
   const planRef = useRef(plan);
   planRef.current = plan;
   const zonaRef = useRef(zona);
   zonaRef.current = zona;
+  // Solo quien lleva varias áreas elige en cuál abre (el resto abre en la suya, como siempre).
+  const areaRef = useRef<Rol | undefined>(undefined);
+  areaRef.current = areas.length > 1 ? areaAhora : undefined;
   const hayAbierta = !!abierta;
 
   const refrescar = useCallback(() => {
@@ -173,7 +206,7 @@ export function useJornadaRuntime() {
     intentado.current = clave;
     if (hayAbierta || !plan?.trabaja) return; // ya hay una jornada, o hoy no toca
     repo
-      .abrirJornada(zona, 'AUTO')
+      .abrirJornada(zona, 'AUTO', areaRef.current)
       .then(refrescar)
       .catch(() => {
         intentado.current = ''; // sin red: se reintenta con el siguiente refresco
@@ -198,7 +231,7 @@ export function useJornadaRuntime() {
         refrescar();
         // La jornada vencida se cerró en el servidor: si hoy toca trabajar, se abre la de hoy.
         if ((r === 'CERRADA_DIA' || r === 'CERRADA_SIN_SENAL') && planRef.current?.trabaja) {
-          await repo.abrirJornada(zonaRef.current, 'AUTO');
+          await repo.abrirJornada(zonaRef.current, 'AUTO', areaRef.current);
           refrescar();
         }
       } catch {
@@ -249,6 +282,7 @@ function textoAviso(a: AvisoJornada, p: Profile | undefined): { titulo: string; 
     if (s.zona_horaria === ZONA_ECUADOR) return local;
     return `${local} en ${ciudadDeZona(s.zona_horaria)} (${fmtHoraEn(iso, ZONA_ECUADOR)} en Ecuador)`;
   };
+  if (a.tipo === 'CAMBIO_AREA') return { titulo: `${nombre} cambió de área`, cuerpo: `Ahora trabaja en ${s.area ? ROL_CORTO[s.area] : 'otra de sus áreas'} (a las ${hora(s.entrada)}).`, tipo: 'info' };
   if (a.tipo === 'ENTRADA') return { titulo: `${nombre} entró`, cuerpo: `Abrió su jornada a las ${hora(s.entrada)}.`, tipo: 'success' };
   if (a.tipo === 'SALIDA') {
     const nota = s.nota_cierre ? ` «${s.nota_cierre.length > 80 ? `${s.nota_cierre.slice(0, 77)}…` : s.nota_cierre}»` : '';

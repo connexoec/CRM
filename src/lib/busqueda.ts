@@ -19,6 +19,7 @@ export type TipoBusqueda =
   | 'MI_TAREA'
   | 'MI_NOTA'
   | 'REQUERIMIENTO'
+  | 'VIDEO'
   | 'PUBLICACION'
   | 'EVENTO'
   | 'CAMPANA'
@@ -38,6 +39,7 @@ export const TIPOS_BUSQUEDA: TipoBusqueda[] = [
   'MI_TAREA',
   'MI_NOTA',
   'REQUERIMIENTO',
+  'VIDEO',
   'PUBLICACION',
   'EVENTO',
   'CAMPANA',
@@ -58,6 +60,7 @@ export const TIPO_BUSQUEDA_GRUPO: Record<TipoBusqueda, string> = {
   MI_TAREA: 'Mis tareas',
   MI_NOTA: 'Mis notas',
   REQUERIMIENTO: 'Requerimientos de Diseño',
+  VIDEO: 'Videos',
   PUBLICACION: 'Publicaciones',
   EVENTO: 'Eventos',
   CAMPANA: 'Campañas',
@@ -78,6 +81,7 @@ export const TIPO_BUSQUEDA_SINGULAR: Record<TipoBusqueda, string> = {
   MI_TAREA: 'Mi tarea',
   MI_NOTA: 'Mi nota',
   REQUERIMIENTO: 'Requerimiento',
+  VIDEO: 'Video',
   PUBLICACION: 'Publicación',
   EVENTO: 'Evento',
   CAMPANA: 'Campaña',

@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react';
-import { Bell, BellOff, LogIn, LogOut, WifiOff } from 'lucide-react';
+import { ArrowRightLeft, Bell, BellOff, LogIn, LogOut, WifiOff } from 'lucide-react';
 import { Avatar, Button } from '@/components/ui';
 import { Panel, Stat } from '@/components/shared';
 import { avisosNavegadorDisponibles, pedirAvisosNavegador } from '@/hooks/useSistemasLive';
-import { ROL_LABEL } from '@/lib/labels';
-import { ZONA_ECUADOR, ciudadDeZona, fechaLocal, fmtDuracion, fmtHoraEn, rangoEn } from '@/lib/jornada';
+import { ROL_CORTO, ROL_LABEL } from '@/lib/labels';
+import { ZONA_ECUADOR, ciudadDeZona, fechaLocal, fmtDuracion, fmtHoraEn, rangoEn, textoTramos } from '@/lib/jornada';
 import type { Profile, WorkActivity, WorkSchedule, WorkSession } from '@/types/domain';
 import { construirEquipo, movimientos, type FilaEquipo } from './equipo';
 import { EstadoDiaBadge, PresenciaChip, nombreDia } from './parts';
@@ -28,6 +28,7 @@ function Tarjeta({ f, ahora, onAbrir }: { f: FilaEquipo; ahora: number; onAbrir:
           <p className="truncate text-[14px] font-semibold text-ink-primary">{perfil.nombre}</p>
           <p className="truncate text-[12px] text-ink-muted">
             {ROL_LABEL[perfil.rol_principal]}
+            {f.areas.length > 1 && ` + ${f.areas.slice(1).map((a) => ROL_CORTO[a]).join(', ')}`}
             {zona !== ZONA_ECUADOR && ` · ${ciudadDeZona(zona)}, ahora ${fmtHoraEn(ahora, zona)}`}
           </p>
         </div>
@@ -36,7 +37,14 @@ function Tarjeta({ f, ahora, onAbrir }: { f: FilaEquipo; ahora: number; onAbrir:
 
       <div className="mt-3 space-y-1.5 text-[12.5px]">
         <div className="flex items-center justify-between gap-2">
-          <PresenciaChip estado={enJornada || f.sesionesHoy.length > 0 ? presencia.estado : 'NO_INICIADA'} detalle={enJornada ? desde : undefined} />
+          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <PresenciaChip estado={enJornada || f.sesionesHoy.length > 0 ? presencia.estado : 'NO_INICIADA'} detalle={enJornada ? desde : undefined} />
+            {f.areas.length > 1 && enJornada && f.areaActual && (
+              <span className="inline-flex items-center rounded-md border border-line bg-veil/[0.05] px-1.5 py-0.5 text-[11px] font-medium text-ink-secondary" title="Área en la que trabaja ahora">
+                en {ROL_CORTO[f.areaActual]}
+              </span>
+            )}
+          </span>
           {presencia.estado === 'SIN_SENAL' && presencia.ultimaSenal && (
             <span className="inline-flex items-center gap-1 text-[11.5px] text-danger">
               <WifiOff className="h-3 w-3" aria-hidden /> última señal {fmtHoraEn(presencia.ultimaSenal, ZONA_ECUADOR)}
@@ -48,7 +56,10 @@ function Tarjeta({ f, ahora, onAbrir }: { f: FilaEquipo; ahora: number; onAbrir:
           {plan?.trabaja ? (
             <>
               {rangoEn(plan, zona, ZONA_ECUADOR)} <span className="text-ink-muted">Ecuador</span>
-              {zona !== ZONA_ECUADOR && <span className="text-ink-muted"> · {plan.inicio}–{plan.fin} {ciudadDeZona(zona)}</span>}
+              {zona !== ZONA_ECUADOR && <span className="text-ink-muted"> · {rangoEn(plan, zona, zona)} {ciudadDeZona(zona)}</span>}
+              {textoTramos(plan, zona, ZONA_ECUADOR, (a) => ROL_CORTO[a]) && (
+                <span className="mt-0.5 block text-[11.5px] text-ink-muted">{textoTramos(plan, zona, ZONA_ECUADOR, (a) => ROL_CORTO[a])}</span>
+              )}
             </>
           ) : plan && !plan.sinHorario ? (
             'Día libre'
@@ -140,17 +151,20 @@ export function EnVivoTab({ perfiles, horarios, sesiones, actividad, ahora, onPe
           ) : (
             <ul className="divide-y divide-line">
               {movs.map((m) => {
+                const cambio = m.tipo === 'CAMBIO_AREA';
                 const entra = m.tipo === 'ENTRADA';
-                const auto = !entra && m.sesion.salida_origen !== 'MANUAL';
+                const auto = !entra && !cambio && m.sesion.salida_origen !== 'MANUAL';
                 const zona = m.sesion.zona_horaria;
                 return (
                   <li key={`${m.tipo}-${m.sesion.id}`} className="flex items-start gap-2.5 px-4 py-2.5">
-                    <span className={`mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-md ${entra ? 'bg-success/15 text-success' : auto ? 'bg-warning/15 text-warning' : 'bg-veil/[0.08] text-ink-secondary'}`}>
-                      {entra ? <LogIn className="h-3.5 w-3.5" aria-hidden /> : <LogOut className="h-3.5 w-3.5" aria-hidden />}
+                    <span className={`mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-md ${entra ? 'bg-success/15 text-success' : cambio ? 'bg-info/15 text-info' : auto ? 'bg-warning/15 text-warning' : 'bg-veil/[0.08] text-ink-secondary'}`}>
+                      {entra ? <LogIn className="h-3.5 w-3.5" aria-hidden /> : cambio ? <ArrowRightLeft className="h-3.5 w-3.5" aria-hidden /> : <LogOut className="h-3.5 w-3.5" aria-hidden />}
                     </span>
                     <div className="min-w-0 flex-1 text-[12.5px]">
                       <p className="text-ink-primary">
-                        <strong className="font-semibold">{m.perfil?.nombre ?? 'Alguien'}</strong> {entra ? 'entró' : auto ? 'se desconectó' : 'cerró su jornada'}
+                        <strong className="font-semibold">{m.perfil?.nombre ?? 'Alguien'}</strong>{' '}
+                        {entra ? 'entró' : cambio ? `pasó a ${m.sesion.area ? ROL_CORTO[m.sesion.area] : 'otra área'}` : auto ? 'se desconectó' : 'cerró su jornada'}
+                        {entra && m.sesion.area && m.perfil && m.perfil.rol_principal !== m.sesion.area && ` en ${ROL_CORTO[m.sesion.area]}`}
                       </p>
                       <p className="num text-ink-muted">
                         {fmtHoraEn(m.instante, ZONA_ECUADOR)} Ecuador{horaAlla(m.instante, zona)} · hace {fmtDuracion(ahora - m.instante)}

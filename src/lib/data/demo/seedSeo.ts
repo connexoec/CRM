@@ -79,6 +79,7 @@ export function ensureSeo(db: BaseConSeo): boolean {
       db.horarios.push({
         id: `hs-u-seo-${periodo}`,
         user_id: 'u-seo',
+        area: 'SEO',
         periodo,
         zona_horaria: ZONA_ECUADOR,
         patron: patronLaboral(),

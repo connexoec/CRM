@@ -1,4 +1,4 @@
-import { canDo, isCeo } from './permissions';
+import { canDo, isCeo, tieneRol } from './permissions';
 import type { AreaPlan, CalendarEvent, CalendarEventAccess, Modulo, ModulePermission, Profile, Rol, TipoEvento } from '@/types/domain';
 import { AREAS_PLAN } from '@/types/domain';
 
@@ -9,6 +9,7 @@ import { AREAS_PLAN } from '@/types/domain';
 
 export const MODULO_DE_AREA: Record<AreaPlan, Modulo> = {
   DISENO: 'DISENO',
+  AUDIOVISUAL: 'AUDIOVISUAL',
   REDES: 'REDES_SOCIALES',
   MARKETING: 'MARKETING',
   RRHH: 'RRHH',
@@ -20,6 +21,7 @@ export const MODULO_DE_AREA: Record<AreaPlan, Modulo> = {
 /** Capas del calendario que son de cada área. */
 export const TIPOS_DE_AREA: Record<AreaPlan, readonly TipoEvento[]> = {
   DISENO: ['DISENO'],
+  AUDIOVISUAL: ['AUDIOVISUAL'],
   REDES: ['REDES'],
   MARKETING: ['MARKETING', 'CAMPANA'],
   RRHH: ['RRHH', 'CAPACITACION'],
@@ -34,7 +36,7 @@ export function veCalendarioDeArea(profile: Profile | null | undefined, perms: M
   if (isCeo(profile)) return true;
   const modulo = MODULO_DE_AREA[area];
   if (canDo(profile, perms, modulo, 'editar')) return true;
-  return profile.rol_principal === area && canDo(profile, perms, modulo, 'ver');
+  return tieneRol(profile, area) && canDo(profile, perms, modulo, 'ver');
 }
 
 export function areasDeCalendario(profile: Profile | null | undefined, perms: ModulePermission[]): AreaPlan[] {

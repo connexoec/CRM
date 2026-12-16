@@ -12,6 +12,7 @@ import { notify } from '@/store/uiStore';
 import { CATEGORIAS_SISTEMAS, ESTADOS_TAREA, PRIORIDADES } from '@/types/domain';
 import type { CategoriaSistemas, Prioridad, Profile, SysApp, Task, TaskEstado } from '@/types/domain';
 import { TareaFormModal } from './TareaForm';
+import { tieneRol } from '@/lib/permissions';
 
 type Vista = 'tablero' | 'lista';
 
@@ -70,7 +71,7 @@ export function TareasTab({ tareas, activos, onAbrir }: TareasTabProps) {
     }
   }
 
-  const responsables = profilesList.filter((p) => p.activo && (p.rol_principal === 'SISTEMAS' || p.rol_principal === 'CEO'));
+  const responsables = profilesList.filter((p) => p.activo && (tieneRol(p, 'SISTEMAS') || p.rol_principal === 'CEO'));
   const hayFiltros = q || quien !== 'todos' || prio !== 'todas' || cat !== 'todas' || app !== 'todas';
 
   const renderMeta = (t: Task) => {

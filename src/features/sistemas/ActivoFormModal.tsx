@@ -6,6 +6,7 @@ import { validarActivo } from '@/lib/sistemas';
 import { notify } from '@/store/uiStore';
 import { CRITICIDADES, ENTORNOS, TIPOS_ACTIVO } from '@/types/domain';
 import type { Criticidad, Entorno, NewSysApp, Profile, SysApp, TipoActivo } from '@/types/domain';
+import { tieneRol } from '@/lib/permissions';
 
 interface Valores {
   nombre: string;
@@ -109,7 +110,7 @@ export function ActivoFormModal({ open, onClose, app, profiles, onGuardada }: Ac
     }
   }
 
-  const responsables = profiles.filter((p) => p.activo && (p.rol_principal === 'SISTEMAS' || p.rol_principal === 'CEO' || p.id === v.responsable_id));
+  const responsables = profiles.filter((p) => p.activo && (tieneRol(p, 'SISTEMAS') || p.rol_principal === 'CEO' || p.id === v.responsable_id));
 
   return (
     <Modal

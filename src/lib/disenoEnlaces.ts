@@ -33,11 +33,13 @@ export function enlacesDeDiseno(meta: TaskMeta): EnlaceDiseno[] {
 }
 
 /**
- * Las tareas de Diseño de una publicación: la que pidió Redes (si la hay) primero y luego las que Diseño le enlazó, de la más antigua a la
- * más nueva. Sin repetir. Recibe las tareas que la persona puede ver (si no ve Diseño, la lista llega vacía).
+ * El material de una publicación: la pieza que pidió Redes (si la hay) primero y luego lo que Diseño o Audiovisual le enlazaron, de lo
+ * más antiguo a lo más nuevo. Sin repetir. Recibe las tareas que la persona puede ver (si no ve un área, la lista llega sin ellas).
  */
 export function tareasDeLaPublicacion(post: Pick<SocialPost, 'id' | 'task_id_relacionada'>, tareas: readonly Task[]): Task[] {
-  const delDiseno = tareas.filter((t) => t.area === 'DISENO' && (t.id === post.task_id_relacionada || t.metadata_json.social_post_id === post.id));
+  const delDiseno = tareas.filter(
+    (t) => (t.area === 'DISENO' || t.area === 'AUDIOVISUAL') && (t.id === post.task_id_relacionada || t.metadata_json.social_post_id === post.id),
+  );
   return [...delDiseno].sort((a, b) => {
     const aPedida = a.id === post.task_id_relacionada ? 0 : 1;
     const bPedida = b.id === post.task_id_relacionada ? 0 : 1;

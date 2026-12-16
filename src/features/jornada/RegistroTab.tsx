@@ -5,10 +5,11 @@ import { Panel, Stat } from '@/components/shared';
 import { useConcederCambio, useActividad, useSesiones } from '@/hooks/useHub';
 import { ventanaActividad } from '@/hooks/useJornada';
 import { fmtDate, fmtPct } from '@/lib/format';
-import { ROL_LABEL } from '@/lib/labels';
+import { AREA_HORARIO_LABEL, ROL_CORTO, ROL_LABEL } from '@/lib/labels';
+import { rolesDe } from '@/lib/permissions';
 import { PRIVACIDAD_VERSION } from '@/lib/privacidad';
 import { DIAS_SEMANA, ZONA_ECUADOR, ciudadDeZona, fechaLocal, fechasDelMes, fmtDuracion, fmtHoras } from '@/lib/jornada';
-import type { PrivacyAcceptance, Profile, WorkSchedule } from '@/types/domain';
+import type { PrivacyAcceptance, Profile, Rol, WorkSchedule } from '@/types/domain';
 import { DiasTabla } from './DiasTabla';
 import { mesDePersona, personasQueMarcan, proporcionActiva } from './equipo';
 import { MesNav, nombreMes, nombreSoloMes, nombreDia, textoDiferencia, zonaConOffset } from './parts';
@@ -112,7 +113,10 @@ export function RegistroTab({ perfiles, horarios, aceptaciones, periodo, actual,
                         <Avatar name={m.perfil.nombre} size="sm" />
                         <span className="leading-tight">
                           <span className="block font-medium text-ink-primary">{m.perfil.nombre}</span>
-                          <span className="block text-[11.5px] text-ink-muted">{ROL_LABEL[m.perfil.rol_principal]}</span>
+                          <span className="block text-[11.5px] text-ink-muted">
+                            {ROL_LABEL[m.perfil.rol_principal]}
+                            {rolesDe(m.perfil).length > 1 && ` + ${rolesDe(m.perfil).slice(1).map((a) => ROL_CORTO[a]).join(', ')}`}
+                          </span>
                         </span>
                       </button>
                     </td>
@@ -163,19 +167,21 @@ export function PersonaDrawer({ perfil, onClose, perfiles: _p, horarios, aceptac
   const v = ventanaActividad(fechas[0], fechas.at(-1)!);
   const actividadQ = useActividad(v.desde, v.hasta, abierto, true);
   const conceder = useConcederCambio();
-  const [confirmando, setConfirmando] = useState(false);
+  // Qué horario (de qué área) se va a devolver; nulo si no se pregunta nada.
+  const [confirmando, setConfirmando] = useState<Rol | null>(null);
 
   const mes = useMemo(
     () => (perfil ? mesDePersona(perfil, horarios, sesionesQ.data ?? [], actividadQ.data ?? [], periodo, ahora) : null),
     [perfil, horarios, sesionesQ.data, actividadQ.data, periodo, ahora],
   );
   const ef = mes?.efectivo ?? null;
-  const propio = ef?.propio ?? null;
+  const areasHorario = mes?.horario?.areas ?? [];
+  const variasAreas = perfil ? rolesDe(perfil).length > 1 : false;
   const ac = perfil ? aceptaciones.filter((a) => a.user_id === perfil.id) : [];
   const r = mes?.resumen;
 
   return (
-    <Drawer open={abierto} onClose={onClose} eyebrow={perfil ? ROL_LABEL[perfil.rol_principal] : undefined} title={perfil?.nombre ?? ''} width="max-w-[860px]">
+    <Drawer open={abierto} onClose={onClose} eyebrow={perfil ? `${ROL_LABEL[perfil.rol_principal]}${rolesDe(perfil).length > 1 ? ` + ${rolesDe(perfil).slice(1).map((a) => ROL_CORTO[a]).join(', ')}` : ''}` : undefined} title={perfil?.nombre ?? ''} width="max-w-[860px]">
       {perfil && mes && (
         <div className="space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -191,38 +197,56 @@ export function PersonaDrawer({ perfil, onClose, perfiles: _p, horarios, aceptac
               <Stat label="Tarde / sin registro" value={`${r.diasTarde} / ${r.diasSinRegistro}`} />
             </div>
           )}
+          {variasAreas && mes.porArea.length > 0 && (
+            <p className="num text-[13px] text-ink-secondary">
+              <span className="text-ink-muted">Horas por área:</span> {mes.porArea.map((x) => `${AREA_HORARIO_LABEL[x.area]} ${fmtHoras(x.trabajadoMs / 3_600_000)}`).join(' · ')}
+            </p>
+          )}
 
           <section>
             <p className="eyebrow mb-2">Horario de {nombreSoloMes(periodo).toLowerCase()}</p>
-            {ef ? (
-              <div className="rounded-lg border border-line p-3.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge variant={ef.heredado ? 'info' : 'success'}>{ef.heredado ? `Continúa el de ${nombreSoloMes(ef.origenPeriodo).toLowerCase()}` : 'Armado por la persona'}</Badge>
-                  {propio && <Badge variant={propio.cambios >= 1 ? 'warning' : 'default'}>{propio.cambios >= 1 ? 'Cambio de este mes usado' : 'Le queda 1 cambio'}</Badge>}
-                  {propio && propio.cambios >= 1 && (
-                    <Button size="sm" variant="secondary" onClick={() => setConfirmando(true)}>
-                      Conceder otro cambio
-                    </Button>
-                  )}
-                </div>
-                <p className="mt-2 text-[13px] text-ink-secondary">
-                  Trabaja desde <strong className="font-medium text-ink-primary">{zonaConOffset(ef.zona_horaria, ahora)}</strong>. {ef.zona_horaria !== ZONA_ECUADOR ? textoDiferencia(ef.zona_horaria, ahora) : ''}
-                </p>
-                <ul className="num mt-3 grid grid-cols-1 gap-x-6 gap-y-1 text-[12.5px] sm:grid-cols-2">
-                  {DIAS_SEMANA.map(({ dia, largo }) => {
-                    const d = ef.patron.find((x) => x.dia === dia)!;
-                    return (
-                      <li key={dia} className="flex justify-between gap-3 border-b border-line/50 py-1">
-                        <span className="text-ink-secondary">{largo}</span>
-                        <span className={d.trabaja ? 'text-ink-primary' : 'text-ink-muted'}>{d.trabaja ? `${d.inicio} – ${d.fin}` : 'Libre'}</span>
-                      </li>
-                    );
-                  })}
-                </ul>
-                {ef.excepciones.length > 0 && (
-                  <p className="mt-3 text-[12.5px] text-ink-secondary">
-                    <span className="text-ink-muted">Por fecha:</span>{' '}
-                    {ef.excepciones.map((e) => `${nombreDia(e.fecha)} ${e.trabaja ? `${e.inicio}–${e.fin}` : 'libre'}`).join(' · ')}
+            {areasHorario.length > 0 ? (
+              <div className="space-y-3">
+                {areasHorario.map(({ area, horario: ef }) => {
+                  const propio = ef.propio;
+                  return (
+                    <div key={area} className="rounded-lg border border-line p-3.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {variasAreas && <Badge variant="default">{AREA_HORARIO_LABEL[area]}</Badge>}
+                        <Badge variant={ef.heredado ? 'info' : 'success'}>{ef.heredado ? `Continúa el de ${nombreSoloMes(ef.origenPeriodo).toLowerCase()}` : 'Armado por la persona'}</Badge>
+                        {propio && <Badge variant={propio.cambios >= 1 ? 'warning' : 'default'}>{propio.cambios >= 1 ? 'Cambio de este mes usado' : 'Le queda 1 cambio'}</Badge>}
+                        {propio && propio.cambios >= 1 && (
+                          <Button size="sm" variant="secondary" onClick={() => setConfirmando(area)}>
+                            Conceder otro cambio
+                          </Button>
+                        )}
+                      </div>
+                      <p className="mt-2 text-[13px] text-ink-secondary">
+                        Trabaja desde <strong className="font-medium text-ink-primary">{zonaConOffset(ef.zona_horaria, ahora)}</strong>. {ef.zona_horaria !== ZONA_ECUADOR ? textoDiferencia(ef.zona_horaria, ahora) : ''}
+                      </p>
+                      <ul className="num mt-3 grid grid-cols-1 gap-x-6 gap-y-1 text-[12.5px] sm:grid-cols-2">
+                        {DIAS_SEMANA.map(({ dia, largo }) => {
+                          const d = ef.patron.find((x) => x.dia === dia)!;
+                          return (
+                            <li key={dia} className="flex justify-between gap-3 border-b border-line/50 py-1">
+                              <span className="text-ink-secondary">{largo}</span>
+                              <span className={d.trabaja ? 'text-ink-primary' : 'text-ink-muted'}>{d.trabaja ? `${d.inicio} – ${d.fin}` : 'Libre'}</span>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                      {ef.excepciones.length > 0 && (
+                        <p className="mt-3 text-[12.5px] text-ink-secondary">
+                          <span className="text-ink-muted">Por fecha:</span>{' '}
+                          {ef.excepciones.map((e) => `${nombreDia(e.fecha)} ${e.trabaja ? `${e.inicio}–${e.fin}` : 'libre'}`).join(' · ')}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+                {variasAreas && rolesDe(perfil).some((a) => !areasHorario.some((x) => x.area === a)) && (
+                  <p className="rounded-lg border border-danger/30 bg-danger/10 px-3.5 py-3 text-[13px] text-danger">
+                    Todavía no armó el horario de {rolesDe(perfil).filter((a) => !areasHorario.some((x) => x.area === a)).map((a) => AREA_HORARIO_LABEL[a]).join(' ni ')}.
                   </p>
                 )}
               </div>
@@ -254,18 +278,18 @@ export function PersonaDrawer({ perfil, onClose, perfiles: _p, horarios, aceptac
       )}
 
       <Modal
-        open={confirmando}
-        onClose={() => setConfirmando(false)}
+        open={confirmando !== null}
+        onClose={() => setConfirmando(null)}
         title="Conceder otro cambio de horario"
         size="sm"
         footer={
           <>
-            <Button variant="ghost" onClick={() => setConfirmando(false)}>
+            <Button variant="ghost" onClick={() => setConfirmando(null)}>
               Cancelar
             </Button>
             <Button
               loading={conceder.isPending}
-              onClick={() => perfil && conceder.mutate({ userId: perfil.id, periodo }, { onSuccess: () => setConfirmando(false) })}
+              onClick={() => perfil && conceder.mutate({ userId: perfil.id, periodo, ...(variasAreas && confirmando ? { area: confirmando } : {}) }, { onSuccess: () => setConfirmando(null) })}
             >
               Conceder
             </Button>
@@ -273,7 +297,7 @@ export function PersonaDrawer({ perfil, onClose, perfiles: _p, horarios, aceptac
         }
       >
         <p className="text-sm leading-relaxed text-ink-secondary">
-          {perfil?.nombre.split(' ')[0]} podrá volver a editar su horario de {nombreSoloMes(periodo).toLowerCase()} una vez más. Úsalo para una emergencia o un cambio de país.
+          {perfil?.nombre.split(' ')[0]} podrá volver a editar su horario{variasAreas && confirmando ? ` de ${AREA_HORARIO_LABEL[confirmando]}` : ''} de {nombreSoloMes(periodo).toLowerCase()} una vez más. Úsalo para una emergencia o un cambio de país.
         </p>
       </Modal>
     </Drawer>

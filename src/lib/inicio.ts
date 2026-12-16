@@ -10,11 +10,11 @@
  */
 import type { Rol } from '@/types/domain';
 
-export const STATS_INICIO = ['MIS_TAREAS', 'DISENO_CURSO', 'DISENO_VENCEN', 'REDES', 'EVENTOS', 'CAMPANAS', 'RRHH', 'PROSPECTOS', 'SISTEMAS', 'SEO'] as const;
+export const STATS_INICIO = ['MIS_TAREAS', 'DISENO_CURSO', 'DISENO_VENCEN', 'REDES', 'EVENTOS', 'CAMPANAS', 'RRHH', 'PROSPECTOS', 'SISTEMAS', 'SEO', 'AUDIOVISUAL'] as const;
 export type StatId = (typeof STATS_INICIO)[number];
 
 /** Paneles de la columna principal en su orden de siempre (el del CEO). */
-export const PANELES_PRINCIPAL = ['BANDEJA', 'MI_DIA', 'VENTAS_DIA', 'MARKETING', 'CRM', 'RRHH', 'SISTEMAS', 'SISTEMAS_MIS', 'SEO', 'MIS_REQ', 'TABLERO_DISENO'] as const;
+export const PANELES_PRINCIPAL = ['BANDEJA', 'MI_DIA', 'VENTAS_DIA', 'MARKETING', 'CRM', 'RRHH', 'SISTEMAS', 'SISTEMAS_MIS', 'SEO', 'AUDIOVISUAL', 'MIS_REQ', 'TABLERO_DISENO'] as const;
 /** Paneles de la columna lateral en su orden de siempre. */
 export const PANELES_LATERAL = ['CARGA', 'EVENTOS', 'PUBLICACIONES'] as const;
 
@@ -37,6 +37,11 @@ const POR_ROL: Partial<Record<Rol, Preferencia>> = {
   DISENO: {
     stats: ['MIS_TAREAS', 'DISENO_CURSO', 'DISENO_VENCEN', 'EVENTOS', 'REDES'],
     principal: ['MIS_REQ', 'MI_DIA', 'TABLERO_DISENO'],
+    lateral: ['EVENTOS', 'PUBLICACIONES'],
+  },
+  AUDIOVISUAL: {
+    stats: ['AUDIOVISUAL', 'MIS_TAREAS', 'EVENTOS', 'REDES'],
+    principal: ['AUDIOVISUAL', 'MI_DIA'],
     lateral: ['EVENTOS', 'PUBLICACIONES'],
   },
   REDES: {

@@ -5,6 +5,7 @@ import type {
   CalPlanItemPatch,
   CalPlanPatch,
   EnvioPlan,
+  EnvioVideo,
   CalendarEventAccess,
   Campaign,
   CampaignPatch,
@@ -138,6 +139,12 @@ export interface Repo {
   listPermissions(): Promise<ModulePermission[]>;
   setPermission(userId: string, modulo: Modulo, patch: Partial<Flags>): Promise<void>;
   setProfileRole(userId: string, rol: Rol): Promise<void>;
+  /**
+   * Solo Dirección General: fija las áreas adicionales de una persona (además de su área principal; hasta 3, sin repetir ni contar la
+   * principal). Sumar un área añade lo que ella da sin quitar nada; quitar una (o cambiar el principal) reinicia los permisos de la persona
+   * a lo que dan sus áreas. Migración 0024: sin ella la base lo rechaza.
+   */
+  setProfileAreas(userId: string, areas: Rol[]): Promise<void>;
   setProfileActive(userId: string, activo: boolean): Promise<void>;
   /** Solo CEO. Crea la cuenta con una clave temporal que se devuelve UNA vez (la persona debe cambiarla al entrar). */
   crearUsuario(input: NuevoUsuario): Promise<ClaveEmitida>;
@@ -157,6 +164,16 @@ export interface Repo {
   addComment(taskId: string, contenido: string, menciones?: string[]): Promise<TaskComment>;
   /** Las personas a las que se puede mencionar en este requerimiento: las activas que lo ven (sin contar a quien llama). Devuelve ids. */
   listMencionables(taskId: string): Promise<string[]>;
+
+  // ── Audiovisual (migración 0025) ──────────────────────────────────────────
+  // Los videos son tareas con `area = 'AUDIOVISUAL'`: usan listTasks/createTask/updateTask y los comentarios de siempre.
+  /** ¿Está aplicada la 0025? Si no, el área explica qué falta. */
+  audiovisualDisponible(): Promise<boolean>;
+  /**
+   * Con el video aprobado y su material final: lo deja en una publicación «Programado» (una que ya existe o una nueva) y avisa a
+   * Redes. Es la única vía por la que Audiovisual escribe en Redes. Ver lib/audiovisual.ts.
+   */
+  enviarARedes(taskId: string, envio: EnvioVideo): Promise<{ post_id: string; nuevo: boolean }>;
 
   // ── Redes sociales ────────────────────────────────────────────────────────
   listPosts(): Promise<SocialPost[]>;
@@ -359,7 +376,7 @@ export interface Repo {
    */
   guardarHorario(input: NewWorkSchedule): Promise<WorkSchedule>;
   /** Solo Dirección General: devuelve a esa persona el cambio de ese mes. */
-  concederCambioHorario(userId: string, periodo: string): Promise<WorkSchedule>;
+  concederCambioHorario(userId: string, periodo: string, area?: Rol): Promise<WorkSchedule>;
   /** Jornadas cuyo día local cae entre las dos fechas (`YYYY-MM-DD`, inclusive). Una persona ve las suyas; Dirección General, todas. */
   listSesiones(desde: string, hasta: string): Promise<WorkSession[]>;
   /** Tramos de actividad que se solapan con [desde, hasta] (instantes ISO). */
@@ -368,7 +385,9 @@ export interface Repo {
    * Abre la jornada de quien llama. `AUTO` es el primer ingreso del día (no reabre lo que la propia persona cerró);
    * `MANUAL` es el botón «Abrir jornada». Devuelve `null` si no había nada que abrir.
    */
-  abrirJornada(zona: string, origen: OrigenEntrada): Promise<WorkSession | null>;
+  abrirJornada(zona: string, origen: OrigenEntrada, area?: Rol): Promise<WorkSession | null>;
+  /** Pasa de un área a otra sin cerrar el día: cierra la jornada abierta (salida `AREA`) y abre otra en el área elegida. */
+  cambiarAreaJornada(area: Rol): Promise<WorkSession>;
   /** Cierra la jornada abierta. Devuelve `null` si ya estaba cerrada. */
   cerrarJornada(nota?: string): Promise<WorkSession | null>;
   /** «Sigo aquí»: se manda cada minuto con la jornada abierta. Dice qué hacer si el servidor cerró una jornada vencida. */

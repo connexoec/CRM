@@ -6,8 +6,9 @@
  * que está en SU zona horaria. Las horas se convierten a instantes, así que cada quien las lee en la suya.
  */
 import { startOfDay, toDateInput } from '@/lib/format';
-import { convertirHora, deLaPersona, DIAS_SEMANA, fechaLocal, horaLocal, horarioDelMes, localAUtc, offsetMs, periodoDeFecha, planDelDia } from '@/lib/jornada';
-import type { AreaPlan, CalPlanItem, PatronDia, Profile, WorkSchedule } from '@/types/domain';
+import { convertirHora, DIAS_SEMANA, fechaLocal, horaLocal, horarioDelMes, localAUtc, offsetMs, periodoDeFecha, planDelDia } from '@/lib/jornada';
+import { tieneRol } from '@/lib/permissions';
+import type { AreaPlan, CalPlanItem, PatronDia, Profile, Rol, WorkSchedule } from '@/types/domain';
 
 export type EstadoDisponible = 'TRABAJA' | 'LIBRE' | 'SIN_HORARIO';
 
@@ -43,15 +44,27 @@ export interface Choque {
   fecha: string;
 }
 
-export const personasDelArea = (perfiles: Profile[], area: AreaPlan): Profile[] => perfiles.filter((p) => p.activo && p.rol_principal === area);
+/** Solo los horarios de esa área (quien lleva varias arma uno por cada una). Las filas sin área, anteriores a la migración 0024, pertenecen a su área principal. */
+export const horariosDelArea = (horarios: WorkSchedule[], area: Rol): WorkSchedule[] => horarios.filter((h) => !h.area || h.area === area);
+
+/** Las personas activas que llevan el área, como principal o como adicional. */
+export const personasDelArea = (perfiles: Profile[], area: AreaPlan): Profile[] => perfiles.filter((p) => p.activo && tieneRol(p, area));
 
 /** A quién se le mira el horario: al responsable de la actividad; si no tiene, a las personas del área. */
 export const quienesCuentan = (responsableId: string | null | undefined, personas: Pick<Profile, 'id'>[]): string[] =>
   responsableId ? [responsableId] : personas.map((p) => p.id);
 
-export function turnoDe(horarios: WorkSchedule[], userId: string, fecha: string): Turno {
+/**
+ * Qué horas trabaja una persona ese día EN ESA ÁREA. Quien lleva varias áreas arma un horario por cada una; para cargarle trabajo de
+ * un área solo cuentan las horas de esa área (las demás están ocupadas con otro trabajo). Sin `area` (o con filas que no la traen,
+ * antes de la migración 0024) se usan todos los horarios de la persona.
+ */
+export function turnoDe(horarios: WorkSchedule[], userId: string, fecha: string, area?: Rol): Turno {
   const vacio: Turno = { userId, estado: 'SIN_HORARIO', zona: '', inicio: '', fin: '', desde: 0, hasta: 0, provisional: false };
-  const h = horarioDelMes(deLaPersona(horarios, userId), periodoDeFecha(fecha));
+  const suyos = horarios
+    .filter((h) => h.user_id === userId && (!area || !h.area || h.area === area))
+    .sort((a, b) => b.periodo.localeCompare(a.periodo));
+  const h = horarioDelMes(suyos, periodoDeFecha(fecha));
   if (!h) return vacio;
   const d = planDelDia(h, fecha);
   const base: Turno = { ...vacio, zona: h.zona_horaria, provisional: h.heredado };
@@ -68,8 +81,8 @@ export function turnoDe(horarios: WorkSchedule[], userId: string, fecha: string)
 }
 
 /** De varias personas a la vez: basta con que una trabaje. Si de alguna no se sabe, el día no se da por libre. */
-export function disponibilidad(horarios: WorkSchedule[], ids: string[], fecha: string): Disponibilidad {
-  const turnos = ids.map((id) => turnoDe(horarios, id, fecha));
+export function disponibilidad(horarios: WorkSchedule[], ids: string[], fecha: string, area?: Rol): Disponibilidad {
+  const turnos = ids.map((id) => turnoDe(horarios, id, fecha, area));
   const estado: EstadoDisponible = turnos.some((t) => t.estado === 'TRABAJA')
     ? 'TRABAJA'
     : turnos.length === 0 || turnos.some((t) => t.estado === 'SIN_HORARIO')

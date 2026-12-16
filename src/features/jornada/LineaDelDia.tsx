@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
-import { fmtDuracion, fmtHoraEn, intervaloUtc, tiempoDeSesion, type DiaPlan } from '@/lib/jornada';
-import type { WorkActivity, WorkSession } from '@/types/domain';
+import { fmtDuracion, fmtHoraEn, intervaloUtc, localAUtc, tiempoDeSesion, type DiaPlan } from '@/lib/jornada';
+import { ROL_CORTO } from '@/lib/labels';
+import type { Rol, WorkActivity, WorkSession } from '@/types/domain';
 
 interface Props {
   /** Zona de la persona (de ahí salen el día y el horario previsto). */
@@ -28,7 +29,14 @@ interface Segmento {
  */
 export function LineaDelDia({ zona, zonaVista, plan, sesiones, tramos, ahora }: Props) {
   const m = useMemo(() => {
-    const previsto = plan ? intervaloUtc(plan, zona) : null;
+    // Con varias áreas el plan trae un tramo por área; con una sola, el intervalo de siempre.
+    const previstos: { area: Rol | null; inicio: number; fin: number }[] =
+      plan?.trabaja && plan.tramos && plan.tramos.length > 1
+        ? plan.tramos.map((t) => ({ area: t.area, inicio: localAUtc(plan.fecha, t.inicio, zona), fin: localAUtc(plan.fecha, t.fin, zona) }))
+        : (() => {
+            const iv = plan ? intervaloUtc(plan, zona) : null;
+            return iv ? [{ area: null, inicio: iv.inicio, fin: iv.fin }] : [];
+          })();
     const reales = sesiones.map((s) => {
       const t = tiempoDeSesion(s, tramos, ahora);
       const ini = Date.parse(s.entrada);
@@ -36,7 +44,7 @@ export function LineaDelDia({ zona, zonaVista, plan, sesiones, tramos, ahora }: 
       const fin = s.salida ? Date.parse(s.salida) : Math.max(t.ultimaSenal, ini);
       return { s, ini, fin, t };
     });
-    const puntos = [...(previsto ? [previsto.inicio, previsto.fin] : []), ...reales.flatMap((r) => [r.ini, r.fin])];
+    const puntos = [...previstos.flatMap((p) => [p.inicio, p.fin]), ...reales.flatMap((r) => [r.ini, r.fin])];
     if (puntos.length === 0) return null;
     let ini = Math.floor((Math.min(...puntos) - HORA) / HORA) * HORA;
     let fin = Math.ceil((Math.max(...puntos) + HORA) / HORA) * HORA;
@@ -67,7 +75,7 @@ export function LineaDelDia({ zona, zonaVista, plan, sesiones, tramos, ahora }: 
     const largo = fin - ini;
     const paso = largo <= 8 * HORA ? HORA : largo <= 16 * HORA ? 2 * HORA : 3 * HORA;
     for (let t = Math.ceil(ini / paso) * paso; t <= fin; t += paso) marcas.push(t);
-    return { previsto, reales, ini, fin, unidos, marcas };
+    return { previstos, reales, ini, fin, unidos, marcas };
   }, [zona, plan, sesiones, tramos, ahora]);
 
   if (!m) return <p className="text-sm text-ink-muted">No hay horario ni jornada para mostrar este día.</p>;
@@ -82,14 +90,17 @@ export function LineaDelDia({ zona, zonaVista, plan, sesiones, tramos, ahora }: 
         {/* Previsto */}
         <div className="flex items-center gap-2">
           <span className="w-12 shrink-0 text-[10.5px] uppercase tracking-wider text-ink-muted">Plan</span>
-          <div className="relative h-3.5 flex-1 rounded-sm bg-veil/[0.04]">
-            {m.previsto && (
+          <div className={`relative flex-1 rounded-sm bg-veil/[0.04] ${m.previstos.some((p) => p.area) ? 'h-[18px]' : 'h-3.5'}`}>
+            {m.previstos.map((p, i) => (
               <span
-                className="absolute inset-y-0 rounded-sm border border-dashed border-accent/50 bg-accent/10"
-                style={{ left: pos(m.previsto.inicio), width: ancho(m.previsto.inicio, m.previsto.fin) }}
-                title={`Horario previsto ${hora(m.previsto.inicio)}–${hora(m.previsto.fin)}`}
-              />
-            )}
+                key={i}
+                className="absolute inset-y-0 overflow-hidden rounded-sm border border-dashed border-accent/50 bg-accent/10"
+                style={{ left: pos(p.inicio), width: ancho(p.inicio, p.fin) }}
+                title={`Horario previsto${p.area ? ` de ${ROL_CORTO[p.area]}` : ''} ${hora(p.inicio)}–${hora(p.fin)}`}
+              >
+                {p.area && <span className="block truncate px-1 text-[9.5px] font-medium leading-4 text-ink-secondary">{ROL_CORTO[p.area]}</span>}
+              </span>
+            ))}
           </div>
         </div>
         {/* Real */}
@@ -101,7 +112,7 @@ export function LineaDelDia({ zona, zonaVista, plan, sesiones, tramos, ahora }: 
                 key={r.s.id}
                 className="absolute inset-y-0 rounded-sm bg-danger/45"
                 style={{ left: pos(r.ini), width: ancho(r.ini, r.fin) }}
-                title={`Jornada ${hora(r.ini)}–${r.s.salida ? hora(r.fin) : 'abierta'}`}
+                title={`Jornada${r.s.area ? ` de ${ROL_CORTO[r.s.area]}` : ''} ${hora(r.ini)}–${r.s.salida ? hora(r.fin) : 'abierta'}`}
               />
             ))}
             {m.unidos.map((s, i) => (
@@ -147,7 +158,7 @@ export function LineaDelDia({ zona, zonaVista, plan, sesiones, tramos, ahora }: 
         <ul className="mt-2 space-y-1">
           {m.reales.map((r) => (
             <li key={r.s.id} className="num">
-              Jornada {hora(r.ini)} → {r.s.salida ? hora(r.fin) : 'abierta'} · activo {fmtDuracion(r.t.activoMs)} · inactivo {fmtDuracion(r.t.inactivoMs)}
+              Jornada{r.s.area ? ` de ${ROL_CORTO[r.s.area]}` : ''} {hora(r.ini)} → {r.s.salida ? hora(r.fin) : 'abierta'} · activo {fmtDuracion(r.t.activoMs)} · inactivo {fmtDuracion(r.t.inactivoMs)}
               {r.t.sinSenalMs > 120_000 ? ` · sin señal ${fmtDuracion(r.t.sinSenalMs)}` : ''}
             </li>
           ))}

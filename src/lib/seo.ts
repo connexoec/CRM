@@ -8,7 +8,7 @@
 import { turnoDe, type EstadoDisponible, type Turno } from '@/lib/disponibilidad';
 import { parseDia, toDateInput } from '@/lib/format';
 import { fechaLocal, localAUtc, ZONA_ECUADOR } from '@/lib/jornada';
-import { canDo } from '@/lib/permissions';
+import { canDo, tieneRol } from '@/lib/permissions';
 import { safeUrl } from '@/lib/url';
 import { SEO_TRABAJOS } from '@/types/domain';
 import type {
@@ -299,13 +299,14 @@ export function validarEnvio(
 /** A cargo de Sistemas: cuentas activas (sin Dirección) con el rol Sistemas o permiso de editar ese módulo. */
 export function esDeSistemas(p: Profile, perms: ModulePermission[]): boolean {
   if (!p.activo || p.rol_principal === 'CEO') return false;
-  return p.rol_principal === 'SISTEMAS' || canDo(p, perms, 'SISTEMAS', 'editar');
+  return tieneRol(p, 'SISTEMAS') || canDo(p, perms, 'SISTEMAS', 'editar');
 }
 
 const comoHorarios = (p: SeoPersona): WorkSchedule[] =>
-  p.horarios.map((h) => ({ ...h, id: `${h.user_id}:${h.periodo}`, cambios: 0, creado_en: '', actualizado_en: '' }));
+  p.horarios.map((h) => ({ ...h, area: h.area ?? 'SISTEMAS', id: `${h.user_id}:${h.periodo}`, cambios: 0, creado_en: '', actualizado_en: '' }));
 
-export const turnoDePersona = (p: SeoPersona, fecha: string): Turno => turnoDe(comoHorarios(p), p.id, fecha);
+/** Solo cuentan las horas de Sistemas: quien lleva otra área además tiene allí otras horas, ocupadas con otro trabajo. */
+export const turnoDePersona = (p: SeoPersona, fecha: string): Turno => turnoDe(comoHorarios(p), p.id, fecha, 'SISTEMAS');
 
 export const cargaDe = (d: SeoDisponibilidad, userId: string, fecha: string): number =>
   d.cargas.find((c) => c.user_id === userId && c.fecha === fecha)?.n ?? 0;

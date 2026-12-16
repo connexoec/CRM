@@ -1,33 +1,42 @@
 import { useMemo, useState } from 'react';
 import { Info, Lock } from 'lucide-react';
+import { useAuth } from '@/hooks/useAuth';
 import { Button, Modal, Select, Switch } from '@/components/ui';
 import { useSaveHorario } from '@/hooks/useHub';
 import {
   DIAS_SEMANA,
   ZONAS_COMUNES,
   ZONA_ECUADOR,
+  choquesEntre,
   construirHorario,
+  deLaPersonaEnArea,
   diaIsoDe,
   esHora,
   etiquetaOffset,
   expandirMes,
   fechaLocal,
   fechasDelMes,
+  fechasQueChocan,
   fmtHoras,
   horarioDelMes,
   horasDelPlan,
+  horasOcupadasPorDia,
   patronLaboral,
   periodoActualEn,
   rangoEn,
   reglaEdicion,
   sinCambios,
+  textoChoque,
   todasLasZonas,
   validarHorario,
   zonaDelNavegador,
   zonaValida,
   type DiaPlan,
+  type AreaHorario,
 } from '@/lib/jornada';
-import type { ExcepcionDia, PatronDia, WorkSchedule } from '@/types/domain';
+import { AREA_HORARIO_LABEL, ROL_CORTO } from '@/lib/labels';
+import { rolesDe } from '@/lib/permissions';
+import type { ExcepcionDia, PatronDia, Rol, WorkSchedule } from '@/types/domain';
 import { nombreDia, nombreSoloMes, textoDiferencia } from './parts';
 
 const claseHora =
@@ -51,8 +60,10 @@ function CampoHora({ valor, onChange, etiqueta, deshabilitado }: { valor: string
 interface Props {
   /** Mes que se arma (`YYYY-MM-01`). */
   periodo: string;
-  /** Los horarios de esta persona (todos sus meses). */
+  /** Los horarios de esta persona (todos sus meses y todas sus áreas). */
   horarios: WorkSchedule[];
+  /** De qué área es el horario que se arma; si no se dice, el de su área principal. */
+  area?: Rol;
   onGuardado: () => void;
   onCancelar?: () => void;
   /** Texto del botón de guardar. */
@@ -64,7 +75,25 @@ interface Props {
  * Las reglas —se arma una vez al mes, con un solo cambio, y lo que ya pasó no se toca— son las de
  * `reglaEdicion` / `construirHorario` (lib/jornada.ts), que la base de datos vuelve a imponer.
  */
-export function HorarioEditor({ periodo, horarios, onGuardado, onCancelar, etiquetaGuardar = 'Guardar horario' }: Props) {
+export function HorarioEditor({ periodo, horarios: todos, area: areaProp, onGuardado, onCancelar, etiquetaGuardar = 'Guardar horario' }: Props) {
+  const { profile } = useAuth();
+  const area: Rol = areaProp ?? profile?.rol_principal ?? 'SISTEMAS';
+  const areas = useMemo(() => rolesDe(profile), [profile]);
+  const variasAreas = areas.length > 1;
+  // Los horarios de ESTA área (el que se arma) y los de las demás áreas de la persona (que bloquean horas).
+  const horarios = useMemo(() => (profile ? deLaPersonaEnArea(todos, profile, area) : todos), [todos, profile, area]);
+  const otros = useMemo<AreaHorario[]>(
+    () =>
+      profile
+        ? areas
+            .filter((r) => r !== area)
+            .flatMap((r) => {
+              const e = horarioDelMes(deLaPersonaEnArea(todos, profile, r), periodo);
+              return e ? [{ area: r, horario: e }] : [];
+            })
+        : [],
+    [todos, profile, areas, area, periodo],
+  );
   const efectivo = useMemo(() => horarioDelMes(horarios, periodo), [horarios, periodo]);
   const [zona, setZona] = useState(() => efectivo?.zona_horaria ?? zonaDelNavegador());
   const [patron, setPatron] = useState<PatronDia[]>(() => (efectivo?.patron ?? patronLaboral()).map((d) => ({ ...d })));
@@ -84,7 +113,12 @@ export function HorarioEditor({ periodo, horarios, onGuardado, onCancelar, etiqu
     [zona, patron, excepciones, efectivo, periodo, hoy],
   );
   const planes = useMemo(() => expandirMes(nuevo, periodo), [nuevo, periodo]);
-  const error = validarHorario(nuevo, periodo);
+  const errorBase = validarHorario(nuevo, periodo);
+  // Una misma hora no puede estar en dos áreas (la base lo vuelve a comprobar al guardar).
+  const choques = useMemo(() => (errorBase ? [] : choquesEntre(nuevo, periodo, otros)), [errorBase, nuevo, periodo, otros]);
+  const diasChoque = useMemo(() => (otros.length > 0 ? fechasQueChocan(nuevo, periodo, otros) : new Set<string>()), [nuevo, periodo, otros]);
+  const ocupadas = useMemo(() => horasOcupadasPorDia(otros, periodo, zona), [otros, periodo, zona]);
+  const error = errorBase ?? (choques[0] ? textoChoque(choques[0]) : null);
   const igual = !!efectivo && sinCambios(nuevo, efectivo);
   const horas = horasDelPlan(planes.filter((p) => p.fecha >= hoy));
   const diasPorVenir = planes.filter((p) => p.trabaja && p.fecha >= hoy).length;
@@ -113,7 +147,7 @@ export function HorarioEditor({ periodo, horarios, onGuardado, onCancelar, etiqu
   const planSel = diaSel ? planes.find((p) => p.fecha === diaSel) ?? null : null;
 
   const hacerGuardado = () =>
-    guardar.mutate(nuevo, {
+    guardar.mutate(variasAreas ? { ...nuevo, area } : nuevo, {
       onSuccess: () => {
         setConfirmando(false);
         onGuardado();
@@ -130,6 +164,18 @@ export function HorarioEditor({ periodo, horarios, onGuardado, onCancelar, etiqu
         <p className="flex items-start gap-2.5 rounded-md border border-line-strong bg-surface-elevated/50 px-3.5 py-3 text-[13px] text-ink-secondary">
           <Lock className="mt-0.5 h-4 w-4 shrink-0 text-ink-muted" aria-hidden />
           {regla.motivo}
+        </p>
+      )}
+
+      {variasAreas && (
+        <p className="flex items-start gap-2.5 rounded-md border border-line-strong bg-surface-elevated/50 px-3.5 py-3 text-[13px] leading-relaxed text-ink-secondary">
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-info" aria-hidden />
+          <span>
+            Este es tu horario de <strong className="font-semibold text-ink-primary">{AREA_HORARIO_LABEL[area]}</strong>.
+            {otros.length > 0
+              ? ` Las horas que ya tienes en ${otros.map((o) => AREA_HORARIO_LABEL[o.area]).join(' y ')} aparecen bloqueadas: una misma hora no puede estar en dos áreas.`
+              : ' Todavía no armaste el de tus otras áreas; cuando lo hagas, sus horas quedarán bloqueadas aquí.'}
+          </span>
         </p>
       )}
 
@@ -231,6 +277,9 @@ export function HorarioEditor({ periodo, horarios, onGuardado, onCancelar, etiqu
                 const pasado = p.fecha < hoy || p.sinHorario;
                 const sel = diaSel === p.fecha;
                 const texto = p.sinHorario ? 'Sin horario' : p.trabaja ? `${p.inicio}–${p.fin}` : 'Libre';
+                const bloqueadas = ocupadas.get(p.fecha) ?? [];
+                const choca = diasChoque.has(p.fecha);
+                const textoBloqueo = bloqueadas.map((b) => `${AREA_HORARIO_LABEL[b.area]} ${b.inicio}–${b.fin}`).join(', ');
                 return (
                   <button
                     key={p.fecha}
@@ -238,16 +287,23 @@ export function HorarioEditor({ periodo, horarios, onGuardado, onCancelar, etiqu
                     disabled={!puedeEditar}
                     onClick={() => setDiaSel(sel ? null : p.fecha)}
                     aria-pressed={sel}
-                    aria-label={`${nombreDia(p.fecha)}: ${texto}${p.excepcion ? ' (distinto a tu semana tipo)' : ''}`}
+                    aria-label={`${nombreDia(p.fecha)}: ${texto}${p.excepcion ? ' (distinto a tu semana tipo)' : ''}${textoBloqueo ? `. Ya ocupado: ${textoBloqueo}` : ''}${choca ? '. Se cruza con otra de tus áreas' : ''}`}
+                    title={textoBloqueo ? `Ya ocupado: ${textoBloqueo}` : undefined}
                     className={`flex min-h-[58px] flex-col items-start rounded-md border px-1.5 py-1 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 ${
                       sel
                         ? 'border-accent bg-accent/15'
                         : p.trabaja
                           ? 'border-accent/25 bg-accent/[0.07]'
                           : 'border-line bg-veil/[0.025]'
-                    } ${pasado ? 'opacity-50' : ''} ${puedeEditar ? 'hover:border-accent/60' : 'cursor-default'} ${p.excepcion && !pasado ? 'ring-1 ring-info/50' : ''}`}
+                    } ${pasado ? 'opacity-50' : ''} ${puedeEditar ? 'hover:border-accent/60' : 'cursor-default'} ${p.excepcion && !pasado ? 'ring-1 ring-info/50' : ''} ${choca ? 'ring-2 ring-danger/70' : ''}`}
                   >
                     <span className={`num text-[12px] font-semibold ${p.fecha === hoy ? 'text-accent-text' : 'text-ink-primary'}`}>{num}</span>
+                    {bloqueadas.length > 0 && (
+                      <span className="mt-0.5 inline-flex items-center gap-0.5 rounded-sm bg-ink-muted/15 px-1 text-[9px] leading-tight text-ink-secondary">
+                        <Lock className="h-2 w-2" aria-hidden />
+                        {[...new Set(bloqueadas.map((b) => ROL_CORTO[b.area]))].join(' · ')}
+                      </span>
+                    )}
                     <span className="num mt-auto text-[9.5px] leading-tight text-ink-secondary">
                       {p.trabaja ? (
                         <>
@@ -270,6 +326,7 @@ export function HorarioEditor({ periodo, horarios, onGuardado, onCancelar, etiqu
               {soloLectura
                 ? 'Este mes ya no admite cambios.'
                 : 'Toca un día para cambiarlo solo ese día (un feriado, un permiso, un cambio de turno). Los días que ya pasaron no se tocan.'}
+              {otros.length > 0 && ' El candado marca los días en que ya tienes horas en otra de tus áreas; si tus horas se cruzan con ellas, el día se marca en rojo y no podrás guardar.'}
             </p>
           </section>
 
@@ -300,6 +357,12 @@ export function HorarioEditor({ periodo, horarios, onGuardado, onCancelar, etiqu
                   </>
                 )}
               </div>
+              {(ocupadas.get(planSel.fecha) ?? []).length > 0 && (
+                <p className="mt-3 flex items-start gap-1.5 text-xs leading-relaxed text-ink-muted">
+                  <Lock className="mt-0.5 h-3 w-3 shrink-0" aria-hidden />
+                  Ese día ya tienes {(ocupadas.get(planSel.fecha) ?? []).map((b) => `${b.inicio}–${b.fin} en ${AREA_HORARIO_LABEL[b.area]}`).join(' y ')}.
+                </p>
+              )}
               {planSel.excepcion && (
                 <button
                   type="button"
@@ -352,7 +415,7 @@ export function HorarioEditor({ periodo, horarios, onGuardado, onCancelar, etiqu
       <Modal
         open={confirmando}
         onClose={() => setConfirmando(false)}
-        title={esElUnicoCambio ? 'Usar tu único cambio del mes' : 'Guardar tu horario'}
+        title={esElUnicoCambio ? 'Usar tu único cambio del mes' : variasAreas ? `Guardar tu horario de ${AREA_HORARIO_LABEL[area]}` : 'Guardar tu horario'}
         size="sm"
         footer={
           <>
@@ -367,7 +430,7 @@ export function HorarioEditor({ periodo, horarios, onGuardado, onCancelar, etiqu
       >
         <p className="text-sm leading-relaxed text-ink-secondary">
           {esElUnicoCambio
-            ? `Después de esto no podrás volver a editar el horario de ${nombreSoloMes(periodo).toLowerCase()}. Si surge una emergencia, Dirección General puede concederte otro cambio.`
+            ? `Después de esto no podrás volver a editar el horario${variasAreas ? ` de ${AREA_HORARIO_LABEL[area]}` : ''} de ${nombreSoloMes(periodo).toLowerCase()}. Si surge una emergencia, Dirección General puede concederte otro cambio.`
             : `Después de guardarlo solo podrás hacerle un cambio en ${nombreSoloMes(periodo).toLowerCase()}. Dirección General verá tus días y horarios, y la hora de Ecuador equivalente.`}
         </p>
       </Modal>

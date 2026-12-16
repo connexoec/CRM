@@ -44,6 +44,7 @@ html[data-theme='dark'] {
   --c-teal: 45 212 191;
   --c-lime: 163 230 53;
   --c-fucsia: 232 121 249;
+  --c-cyan: 34 211 238;
 
   /* Gráficos — un color por canal de pauta (validados: separación CVD y contraste, ver CLAUDE.md) */
   --viz-meta: 51 140 237;
@@ -118,6 +119,7 @@ html[data-theme='light'] {
   --c-teal: 13 148 136;
   --c-lime: 77 124 15;
   --c-fucsia: 162 28 175;
+  --c-cyan: 14 116 144;
 
   --viz-meta: 37 125 224;
   --viz-google: 244 114 48;

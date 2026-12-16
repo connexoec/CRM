@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Button, Input, Modal, Select, Textarea } from '@/components/ui';
+import { useAudiovisualDisponible } from '@/hooks/useHub';
 import { useActualizarPlan, useCrearPlan } from '@/hooks/usePlanes';
 import { fmtMonthYear } from '@/lib/format';
 import { AREA_PLAN_LABEL, colorLibre, inicioDelPeriodo, PLAN_DESCRIPCION_MAX, PLAN_NOMBRE_MAX, validarPlan } from '@/lib/planes';
@@ -28,6 +29,9 @@ interface Props {
 export function PlanFormModal({ open, onClose, plan, planes, periodoInicial, onGuardado }: Props) {
   const crear = useCrearPlan();
   const actualizar = useActualizarPlan();
+  // Sin la 0025 la base no admite calendarios de Audiovisual: no se ofrece.
+  const audiovisual = useAudiovisualDisponible(open).data !== false;
+  const areas = AREAS_PLAN.filter((a) => a !== 'AUDIOVISUAL' || audiovisual || plan?.area === a);
   const [nombre, setNombre] = useState('');
   const [descripcion, setDescripcion] = useState('');
   const [area, setArea] = useState<AreaPlan>('DISENO');
@@ -118,7 +122,7 @@ export function PlanFormModal({ open, onClose, plan, planes, periodoInicial, onG
         />
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Select id="plan-area" label="Área que lo recibirá" value={area} onChange={(e) => elegirArea(e.target.value as AreaPlan)} disabled={editando}>
-            {AREAS_PLAN.map((a) => (
+            {areas.map((a) => (
               <option key={a} value={a}>
                 {AREA_PLAN_LABEL[a]}
               </option>

@@ -2,6 +2,7 @@ import type { LucideIcon } from 'lucide-react';
 import {
   CalendarClock,
   CalendarDays,
+  Clapperboard,
   FileBarChart,
   Handshake,
   LayoutDashboard,
@@ -41,6 +42,7 @@ export const navGroups: NavGroup[] = [
       { to: '/', label: 'Inicio', icon: LayoutDashboard, end: true },
       { to: '/mi-espacio', label: 'Mi espacio', icon: ListTodo },
       { to: '/diseno', label: 'Diseño gráfico', icon: Palette, modulo: 'DISENO' },
+      { to: '/audiovisual', label: 'Audiovisual', icon: Clapperboard, modulo: 'AUDIOVISUAL' },
       { to: '/redes', label: 'Redes sociales', icon: Share2, modulo: 'REDES_SOCIALES' },
       { to: '/marketing', label: 'Marketing', icon: Megaphone, modulo: 'MARKETING' },
       { to: '/rrhh', label: 'RR. HH.', icon: Users, modulo: 'RRHH' },

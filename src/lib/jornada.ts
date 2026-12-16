@@ -6,10 +6,13 @@ import type {
   NewWorkSchedule,
   PatronDia,
   Profile,
+  Rol,
   WorkActivity,
   WorkSchedule,
   WorkSession,
 } from '@/types/domain';
+import { AREA_HORARIO_LABEL } from '@/lib/labels';
+import { rolesDe } from '@/lib/permissions';
 
 /**
  * Lógica pura de horarios y jornadas (sin React ni red). Las reglas con efecto —quién puede cambiar un horario,
@@ -309,6 +312,17 @@ export interface DiaPlan {
   excepcion: boolean;
   /** Antes de que rigiera el horario: no hay nada registrado. */
   sinHorario: boolean;
+  /**
+   * Solo cuando la persona lleva más de un área con horario: qué área ocupa cada tramo del día (horas en la zona de
+   * referencia de la persona). `inicio` y `fin` pasan a ser el primer inicio y el último fin del día.
+   */
+  tramos?: TramoDePlan[];
+}
+
+export interface TramoDePlan {
+  area: Rol;
+  inicio: string;
+  fin: string;
 }
 
 /** Qué le toca a la persona un día concreto, según su horario. */
@@ -328,7 +342,14 @@ export function intervaloUtc(plan: DiaPlan, zona: string): { inicio: number; fin
   return { inicio: localAUtc(plan.fecha, plan.inicio, zona), fin: localAUtc(plan.fecha, plan.fin, zona) };
 }
 
-export const horasDelPlan = (planes: DiaPlan[]): number => planes.filter((d) => d.trabaja).reduce((s, d) => s + (minutosDe(d.fin) - minutosDe(d.inicio)) / 60, 0);
+/** Horas previstas de un día: la suma de sus tramos (si hay varios) o de inicio a fin. */
+export function horasDeDia(plan: DiaPlan): number {
+  if (!plan.trabaja) return 0;
+  if (plan.tramos && plan.tramos.length > 0) return plan.tramos.reduce((s, t) => s + (minutosDe(t.fin) - minutosDe(t.inicio)) / 60, 0);
+  return (minutosDe(plan.fin) - minutosDe(plan.inicio)) / 60;
+}
+
+export const horasDelPlan = (planes: DiaPlan[]): number => planes.reduce((s, d) => s + horasDeDia(d), 0);
 
 /** Lo que rige en un mes para una persona: el horario propio, o el patrón del último mes que armó. */
 export interface HorarioEfectivo extends HorarioBase {
@@ -363,6 +384,234 @@ export const deLaPersona = (horarios: WorkSchedule[], userId: string): WorkSched
 
 /** Zona en la que trabaja hoy una persona: la de su horario más reciente (o la del navegador si aún no tiene). */
 export const zonaDe = (horarios: WorkSchedule[]): string => horarios.slice().sort((a, b) => b.periodo.localeCompare(a.periodo))[0]?.zona_horaria ?? zonaDelNavegador();
+
+
+// ── Varias áreas por persona (migración 0024) ────────────────────────────────
+
+/** Área de un horario guardado; sin la migración 0024 la fila no la trae y es la principal de su dueño. */
+export const areaDeHorario = (h: { area?: Rol | null }, principal: Rol): Rol => h.area ?? principal;
+
+type PersonaConAreas = Pick<Profile, 'id' | 'rol_principal'> & { roles_extra?: Rol[] | null };
+
+/** Horarios de una persona en un área, del más reciente al más antiguo. */
+export const deLaPersonaEnArea = (horarios: WorkSchedule[], persona: Pick<Profile, 'id' | 'rol_principal'>, area: Rol): WorkSchedule[] =>
+  horarios.filter((h) => h.user_id === persona.id && areaDeHorario(h, persona.rol_principal) === area).sort((a, b) => b.periodo.localeCompare(a.periodo));
+
+export interface AreaHorario {
+  area: Rol;
+  horario: HorarioEfectivo;
+}
+
+/** Lo que rige en un mes para una persona: el horario de cada una de sus áreas que ya tiene uno (propio o heredado). */
+export interface HorarioDePersona {
+  periodo: string;
+  /** Zona de referencia para mostrar el día completo: la del horario de su área principal (o de la primera que tenga). */
+  zona: string;
+  areas: AreaHorario[];
+}
+
+/** Los horarios del mes de una persona, uno por área. Solo cuentan las áreas que lleva hoy (un área quitada ya no pesa). */
+export function horarioDePersona(horarios: WorkSchedule[], persona: PersonaConAreas, periodo: string): HorarioDePersona | null {
+  const areas: AreaHorario[] = [];
+  for (const area of rolesDe(persona)) {
+    const horario = horarioDelMes(deLaPersonaEnArea(horarios, persona, area), periodo);
+    if (horario) areas.push({ area, horario });
+  }
+  if (areas.length === 0) return null;
+  return { periodo, zona: zonaDePersona(horarios, persona), areas };
+}
+
+/** Zona en la que trabaja hoy una persona: la de su horario más reciente en su área principal, luego en las demás. */
+export function zonaDePersona(horarios: WorkSchedule[], persona: PersonaConAreas): string {
+  for (const area of rolesDe(persona)) {
+    const hs = deLaPersonaEnArea(horarios, persona, area);
+    if (hs.length > 0) return hs[0].zona_horaria;
+  }
+  return zonaDelNavegador();
+}
+
+/** El horario de una persona en un área concreta, para el mes (propio o heredado). */
+export const horarioEnArea = (h: HorarioDePersona | null, area: Rol): HorarioEfectivo | null => h?.areas.find((a) => a.area === area)?.horario ?? null;
+
+/**
+ * Qué le toca a la persona un día, sumando todas sus áreas. Con una sola área con horario es exactamente `planDelDia`;
+ * con varias, `tramos` dice qué área ocupa cada tramo (las horas se pasan a la zona de referencia) y `inicio`/`fin`
+ * abarcan del primero al último.
+ */
+export function planDelDiaDePersona(h: HorarioDePersona, fecha: string): DiaPlan {
+  if (h.areas.length === 1) return planDelDia(h.areas[0].horario, fecha);
+  const tramos: TramoDePlan[] = [];
+  let excepcion = false;
+  let todoSinHorario = true;
+  for (const { area, horario } of h.areas) {
+    const propio = planDelDia(horario, fecha);
+    if (!propio.sinHorario) todoSinHorario = false;
+    if (propio.excepcion) excepcion = true;
+    if (horario.zona_horaria === h.zona) {
+      if (propio.trabaja) tramos.push({ area, inicio: propio.inicio, fin: propio.fin });
+      continue;
+    }
+    // Otra zona: el tramo cuenta en el día de la zona de referencia en que EMPIEZA. Se miran los días vecinos de su zona.
+    for (const df of [-1, 0, 1]) {
+      const f = sumarDias(fecha, df);
+      const p = planDelDia(horario, f);
+      if (!p.trabaja) continue;
+      const a = convertirHora(f, p.inicio, horario.zona_horaria, h.zona);
+      if (a.dias + df !== 0) continue;
+      const b = convertirHora(f, p.fin, horario.zona_horaria, h.zona);
+      tramos.push({ area, inicio: a.hora, fin: b.dias + df > 0 ? '23:59' : b.hora });
+    }
+  }
+  if (todoSinHorario) return { fecha, trabaja: false, inicio: '', fin: '', excepcion: false, sinHorario: true };
+  if (tramos.length === 0) return { fecha, trabaja: false, inicio: '', fin: '', excepcion, sinHorario: false };
+  tramos.sort((x, y) => minutosDe(x.inicio) - minutosDe(y.inicio));
+  const fin = tramos.reduce((m, t) => (minutosDe(t.fin) > minutosDe(m) ? t.fin : m), tramos[0].fin);
+  return { fecha, trabaja: true, inicio: tramos[0].inicio, fin, excepcion, sinHorario: false, tramos };
+}
+
+export const expandirMesDePersona = (h: HorarioDePersona, periodo: string): DiaPlan[] => fechasDelMes(periodo).map((f) => planDelDiaDePersona(h, f));
+
+/**
+ * Qué área toca trabajar «ahora»: la que tiene un tramo en curso; si no, la que empieza más pronto hoy; si no, la principal.
+ * Sirve para abrir la jornada automática en el área correcta.
+ */
+export function areaDeAhora(h: HorarioDePersona | null, ahora: number, principal: Rol): Rol {
+  if (!h || h.areas.length <= 1) return h?.areas[0]?.area ?? principal;
+  let proxima: { area: Rol; ini: number } | null = null;
+  for (const { area, horario } of h.areas) {
+    const zona = horario.zona_horaria;
+    const plan = planDelDia(horario, fechaLocal(ahora, zona));
+    const iv = intervaloUtc(plan, zona);
+    if (!iv) continue;
+    if (ahora >= iv.inicio && ahora < iv.fin) return area;
+    if (iv.inicio > ahora && (!proxima || iv.inicio < proxima.ini)) proxima = { area, ini: iv.inicio };
+  }
+  return proxima?.area ?? principal;
+}
+
+/** El área cuyo tramo de horario está en curso en este instante (nulo si ahora no toca ninguna). Solo tiene sentido con varias áreas. */
+export function areaEnCurso(h: HorarioDePersona | null, ahora: number): Rol | null {
+  if (!h || h.areas.length <= 1) return null;
+  for (const { area, horario } of h.areas) {
+    const zona = horario.zona_horaria;
+    const iv = intervaloUtc(planDelDia(horario, fechaLocal(ahora, zona)), zona);
+    if (iv && ahora >= iv.inicio && ahora < iv.fin) return area;
+  }
+  return null;
+}
+
+/** Los tramos de trabajo de un horario en un mes, en instantes absolutos (para compararlos aunque estén en zonas distintas). */
+export interface VentanaTrabajo {
+  fecha: string;
+  ini: number;
+  fin: number;
+}
+
+export function ventanasDelMes(h: HorarioBase, periodo: string): VentanaTrabajo[] {
+  const out: VentanaTrabajo[] = [];
+  for (const f of fechasDelMes(periodo)) {
+    const p = planDelDia(h, f);
+    if (!p.trabaja) continue;
+    out.push({ fecha: f, ini: localAUtc(f, p.inicio, h.zona_horaria), fin: localAUtc(f, p.fin, h.zona_horaria) });
+  }
+  return out;
+}
+
+/** Un cruce entre el horario que se edita y el de otra área: el primer día en que coinciden. */
+export interface Choque {
+  area: Rol;
+  /** Fecha (en la zona del horario que se edita). */
+  fecha: string;
+  /** Horas del otro horario, escritas en la zona del que se edita. */
+  inicio: string;
+  fin: string;
+}
+
+/**
+ * Cruces del horario `editado` con los de las demás áreas de la persona en el mismo mes (espejo de `jornada__choque`).
+ * Se compara en hora absoluta, así que vale aunque estén en zonas distintas; dos horarios que solo se tocan en un
+ * extremo (uno acaba a las 12:00 y el otro empieza a las 12:00) NO se cruzan. A lo sumo un cruce por área.
+ */
+export function choquesEntre(editado: HorarioBase, periodo: string, otros: AreaHorario[]): Choque[] {
+  const mias = ventanasDelMes(editado, periodo);
+  const out: Choque[] = [];
+  for (const o of otros) {
+    const ajenas = ventanasDelMes(o.horario, periodo);
+    for (const a of mias) {
+      const b = ajenas.find((x) => a.ini < x.fin && x.ini < a.fin);
+      if (b) {
+        out.push({ area: o.area, fecha: a.fecha, inicio: horaLocal(b.ini, editado.zona_horaria), fin: horaLocal(b.fin, editado.zona_horaria) });
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/** «Diseño 08:00–12:00 · SEO 14:00–18:00»: el día de quien lleva varias áreas, con el área de cada tramo (vacío si el día no tiene tramos). */
+export function textoTramos(plan: DiaPlan | null, desde: string, hacia: string, etiqueta: (a: Rol) => string): string {
+  if (!plan?.trabaja || !plan.tramos || plan.tramos.length < 2) return '';
+  return plan.tramos.map((t) => `${etiqueta(t.area)} ${rangoEn({ ...plan, inicio: t.inicio, fin: t.fin, tramos: undefined }, desde, hacia)}`).join(' · ');
+}
+
+/** Cuánto se trabajó en cada área (por la `area` de cada jornada). Solo cuenta las que tienen tiempo. */
+export interface TiempoPorArea {
+  area: Rol;
+  trabajadoMs: number;
+  activoMs: number;
+}
+
+export function tiempoPorArea(sesiones: WorkSession[], tramos: WorkActivity[], principal: Rol, ahora: number): TiempoPorArea[] {
+  const mapa = new Map<Rol, TiempoPorArea>();
+  for (const s of sesiones) {
+    const area = areaDeSesion(s, principal);
+    const t = tiempoDeSesion(s, tramos, ahora);
+    const cur = mapa.get(area) ?? { area, trabajadoMs: 0, activoMs: 0 };
+    cur.trabajadoMs += t.totalMs;
+    cur.activoMs += t.activoMs;
+    mapa.set(area, cur);
+  }
+  return [...mapa.values()].filter((x) => x.trabajadoMs > 0).sort((a, b) => b.trabajadoMs - a.trabajadoMs);
+}
+
+/** Todos los días del mes en que el horario que se edita pisa el de otra área (para marcarlos en el calendario). */
+export function fechasQueChocan(editado: HorarioBase, periodo: string, otros: AreaHorario[]): Set<string> {
+  const out = new Set<string>();
+  const ajenas = otros.flatMap((o) => ventanasDelMes(o.horario, periodo));
+  for (const a of ventanasDelMes(editado, periodo)) if (ajenas.some((x) => a.ini < x.fin && x.ini < a.fin)) out.add(a.fecha);
+  return out;
+}
+
+/** Las horas que ya ocupan las demás áreas, día por día, escritas en la zona de quien edita (para mostrarlas bloqueadas). */
+export interface HoraOcupada {
+  area: Rol;
+  inicio: string;
+  fin: string;
+}
+
+export function horasOcupadasPorDia(otros: AreaHorario[], periodo: string, zona: string): Map<string, HoraOcupada[]> {
+  const out = new Map<string, HoraOcupada[]>();
+  for (const o of otros) {
+    for (const v of ventanasDelMes(o.horario, periodo)) {
+      const fecha = fechaLocal(v.ini, zona);
+      const lista = out.get(fecha) ?? [];
+      lista.push({ area: o.area, inicio: horaLocal(v.ini, zona), fin: horaLocal(v.fin, zona) });
+      out.set(fecha, lista);
+    }
+  }
+  return out;
+}
+
+/** El mismo texto que da la base de datos al rechazar el horario. */
+export const textoChoque = (c: Choque): string =>
+  `Se cruza con tu horario de ${AREA_HORARIO_LABEL[c.area]} el ${c.fecha.slice(8, 10)}/${c.fecha.slice(5, 7)} (${c.inicio}–${c.fin}, hora de tu zona). Una misma hora no puede estar en dos áreas.`;
+
+/** Áreas de la persona que todavía no tienen ningún horario (ni propio ni de meses anteriores). */
+export const areasSinHorario = (horarios: WorkSchedule[], persona: PersonaConAreas): Rol[] =>
+  rolesDe(persona).filter((area) => deLaPersonaEnArea(horarios, persona, area).length === 0);
+
+/** En qué área se trabaja en una jornada (la principal si la fila no la trae). */
+export const areaDeSesion = (s: Pick<WorkSession, 'area'>, principal: Rol): Rol => s.area ?? principal;
 
 export interface ReglaEdicion {
   puede: boolean;
@@ -581,7 +830,7 @@ export function resumenDelMes(dias: ResumenDia[], hoy: string): ResumenMes {
   for (const d of dias) {
     if (d.plan.trabaja) {
       r.diasProgramados++;
-      r.horasPlan += (minutosDe(d.plan.fin) - minutosDe(d.plan.inicio)) / 60;
+      r.horasPlan += horasDeDia(d.plan);
       if (d.sesiones.length > 0 && d.fecha <= hoy) r.diasCumplidos++;
       if (d.sinRegistro) r.diasSinRegistro++;
       if (d.tarde) r.diasTarde++;
@@ -615,6 +864,8 @@ export const fmtHoraEn = (instante: number | string, zona: string): string => ho
 /** «03:00–11:00» (con «+1»/«−1» si el día cambia al pasar de zona). */
 export function rangoEn(plan: DiaPlan, desde: string, hacia: string): string {
   if (!plan.trabaja) return '';
+  // Con varias áreas, cada tramo por separado (el hueco entre uno y otro no se trabaja).
+  if (plan.tramos && plan.tramos.length > 1) return plan.tramos.map((t) => rangoEn({ ...plan, inicio: t.inicio, fin: t.fin, tramos: undefined }, desde, hacia)).join(' · ');
   if (desde === hacia) return `${plan.inicio}–${plan.fin}`;
   const a = convertirHora(plan.fecha, plan.inicio, desde, hacia);
   const b = convertirHora(plan.fecha, plan.fin, desde, hacia);
@@ -624,7 +875,7 @@ export function rangoEn(plan: DiaPlan, desde: string, hacia: string): string {
 
 // ── Avisos a Dirección General ───────────────────────────────────────────────
 
-export type TipoAvisoJornada = 'ENTRADA' | 'SALIDA' | 'SALIDA_AUTO';
+export type TipoAvisoJornada = 'ENTRADA' | 'SALIDA' | 'SALIDA_AUTO' | 'CAMBIO_AREA';
 
 export interface AvisoJornada {
   tipo: TipoAvisoJornada;
@@ -645,12 +896,13 @@ export function avisosDeJornada(previa: WorkSession[] | undefined, actual: WorkS
   const salida = (s: WorkSession): AvisoJornada => ({ tipo: s.salida_origen === 'MANUAL' ? 'SALIDA' : 'SALIDA_AUTO', sesion: s });
   for (const s of actual) {
     const a = antes.get(s.id);
+    // Pasar de un área a otra cierra una jornada y abre otra el mismo instante: no es una salida ni una entrada, es un cambio.
     if (!a) {
       if (ahora - ms(s.entrada) <= ENTRADA_RECIENTE_MS) {
-        out.push({ tipo: 'ENTRADA', sesion: s });
-        if (s.salida) out.push(salida(s));
+        out.push({ tipo: s.entrada_origen === 'AREA' ? 'CAMBIO_AREA' : 'ENTRADA', sesion: s });
+        if (s.salida && s.salida_origen !== 'AREA') out.push(salida(s));
       }
-    } else if (!a.salida && s.salida) {
+    } else if (!a.salida && s.salida && s.salida_origen !== 'AREA') {
       out.push(salida(s));
     }
   }

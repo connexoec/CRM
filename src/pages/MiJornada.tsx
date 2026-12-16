@@ -4,20 +4,20 @@ import { Badge, Button, Modal, Spinner, Tabs } from '@/components/ui';
 import { EmptyState, PageHeader } from '@/components/layout/PageHeader';
 import { Panel, Stat } from '@/components/shared';
 import { useAuth } from '@/hooks/useAuth';
-import { useAbrirJornada, useActividad, useHorarios, useSesiones } from '@/hooks/useHub';
+import { useAbrirJornada, useActividad, useCambiarAreaJornada, useHorarios, useSesiones } from '@/hooks/useHub';
 import { useMiJornada, ventanaActividad } from '@/hooks/useJornada';
-import { CerrarJornadaModal, textoPlanDeHoy } from '@/features/jornada/JornadaPill';
+import { CerrarJornadaModal, SelectorArea, textoPlanDeHoy } from '@/features/jornada/JornadaPill';
 import { DiasTabla } from '@/features/jornada/DiasTabla';
 import { HorarioEditor } from '@/features/jornada/HorarioEditor';
 import { LineaDelDia } from '@/features/jornada/LineaDelDia';
 import { PresenciaChip, nombreDia, nombreMes, nombreSoloMes, textoDiferencia, zonaConOffset } from '@/features/jornada/parts';
 import { mesDePersona, proporcionActiva } from '@/features/jornada/equipo';
-import { ORIGEN_ENTRADA_LABEL, ORIGEN_SALIDA_LABEL } from '@/lib/labels';
+import { AREA_HORARIO_LABEL, ORIGEN_ENTRADA_LABEL, ORIGEN_SALIDA_LABEL, ROL_CORTO } from '@/lib/labels';
 import { fmtPct } from '@/lib/format';
 import {
   DIAS_SEMANA,
   ZONA_ECUADOR,
-  deLaPersona,
+  deLaPersonaEnArea,
   fechasDelMes,
   fmtDuracion,
   fmtHoraEn,
@@ -29,11 +29,12 @@ import {
   sumarMeses,
 } from '@/lib/jornada';
 import { notify } from '@/store/uiStore';
+import type { Rol } from '@/types/domain';
 
-function HorarioDelMes({ periodo, onEditar }: { periodo: string; onEditar: () => void }) {
+function HorarioDelMes({ periodo, area, onEditar }: { periodo: string; area: Rol; onEditar: () => void }) {
   const { profile } = useAuth();
   const horarios = useHorarios(true);
-  const mios = useMemo(() => deLaPersona(horarios.data ?? [], profile?.id ?? ''), [horarios.data, profile?.id]);
+  const mios = useMemo(() => (profile ? deLaPersonaEnArea(horarios.data ?? [], profile, area) : []), [horarios.data, profile, area]);
   const ahora = Date.now();
   const ef = horarioDelMes(mios, periodo);
   const zonaActual = ef?.zona_horaria ?? mios[0]?.zona_horaria ?? ZONA_ECUADOR;
@@ -42,7 +43,9 @@ function HorarioDelMes({ periodo, onEditar }: { periodo: string; onEditar: () =>
   if (!ef) {
     return (
       <div className="space-y-3 p-4">
-        <p className="text-sm text-ink-secondary">Aún no armaste el horario de {nombreSoloMes(periodo).toLowerCase()}.</p>
+        <p className="text-sm text-ink-secondary">
+          Aún no armaste el horario de {AREA_HORARIO_LABEL[area]} de {nombreSoloMes(periodo).toLowerCase()}.
+        </p>
         <Button onClick={onEditar}>
           <Pencil className="h-4 w-4" /> Armar horario
         </Button>
@@ -101,12 +104,19 @@ export default function MiJornada() {
   const mi = useMiJornada();
   const horarios = useHorarios(mi.registra);
   const abrir = useAbrirJornada();
+  const cambiarArea = useCambiarAreaJornada();
   const [cerrando, setCerrando] = useState(false);
   const [editando, setEditando] = useState<string | null>(null);
+  // Quien lleva varias áreas tiene un horario por cada una: aquí elige cuál mira o edita, y en cuál abre la jornada.
+  const [areaHorario, setAreaHorario] = useState<Rol | null>(null);
+  const [areaAbrir, setAreaAbrir] = useState<Rol | null>(null);
   const [pestana, setPestana] = useState<'actual' | 'siguiente'>('actual');
   const [mesVista, setMesVista] = useState<string | null>(null);
 
-  const mios = useMemo(() => deLaPersona(horarios.data ?? [], profile?.id ?? ''), [horarios.data, profile?.id]);
+  const mios = useMemo(() => (horarios.data ?? []).filter((h) => h.user_id === profile?.id), [horarios.data, profile?.id]);
+  const variasAreas = mi.areas.length > 1;
+  const areaDelHorario: Rol = areaHorario && mi.areas.includes(areaHorario) ? areaHorario : mi.areas[0];
+  const areaParaAbrir: Rol = areaAbrir && mi.areas.includes(areaAbrir) ? areaAbrir : mi.areaAhora;
   const periodoActual = periodoActualEn(mi.ahora, mi.zona);
   const periodoSiguiente = sumarMeses(periodoActual, 1);
   const periodoHorario = pestana === 'actual' ? periodoActual : periodoSiguiente;
@@ -161,17 +171,35 @@ export default function MiJornada() {
           ember
           action={
             mi.abierta ? (
-              <Button size="sm" onClick={() => setCerrando(true)}>
-                <Square className="h-3 w-3 fill-current" /> Cerrar jornada
-              </Button>
+              <div className="flex items-center gap-2">
+                {variasAreas && mi.areaAbierta && (
+                  <SelectorArea
+                    areas={mi.areas}
+                    valor={mi.areaAbierta}
+                    deshabilitado={cambiarArea.isPending}
+                    onChange={(a) => cambiarArea.mutate(a, { onSuccess: () => notify(`Ahora trabajas en ${ROL_CORTO[a]}. Las horas cuentan para esa área.`, 'success') })}
+                  />
+                )}
+                <Button size="sm" onClick={() => setCerrando(true)}>
+                  <Square className="h-3 w-3 fill-current" /> Cerrar jornada
+                </Button>
+              </div>
             ) : (
-              <Button
-                size="sm"
-                loading={abrir.isPending}
-                onClick={() => abrir.mutate({ zona: mi.zona, origen: 'MANUAL' }, { onSuccess: () => notify('Jornada abierta. ¡Buen día!', 'success') })}
-              >
-                <CirclePlay className="h-4 w-4" /> Abrir jornada
-              </Button>
+              <div className="flex items-center gap-2">
+                {variasAreas && <SelectorArea areas={mi.areas} valor={areaParaAbrir} onChange={setAreaAbrir} etiqueta="Abrir la jornada en" />}
+                <Button
+                  size="sm"
+                  loading={abrir.isPending}
+                  onClick={() =>
+                    abrir.mutate(
+                      { zona: mi.zona, origen: 'MANUAL', ...(variasAreas ? { area: areaParaAbrir } : {}) },
+                      { onSuccess: () => notify('Jornada abierta. ¡Buen día!', 'success') },
+                    )
+                  }
+                >
+                  <CirclePlay className="h-4 w-4" /> Abrir jornada
+                </Button>
+              </div>
             )
           }
         >
@@ -207,7 +235,9 @@ export default function MiJornada() {
                   {mi.sesionesHoy.map((s) => (
                     <li key={s.id} className="num">
                       {fmtHoraEn(s.entrada, mi.zona)} → {s.salida ? fmtHoraEn(s.salida, mi.zona) : 'abierta'}
-                      <span className="text-ink-muted"> · {ORIGEN_ENTRADA_LABEL[s.entrada_origen]}{s.salida_origen ? ` · ${ORIGEN_SALIDA_LABEL[s.salida_origen]}` : ''}</span>
+                      <span className="text-ink-muted">
+                        {variasAreas && s.area ? ` · ${ROL_CORTO[s.area]}` : ''} · {ORIGEN_ENTRADA_LABEL[s.entrada_origen]}{s.salida_origen ? ` · ${ORIGEN_SALIDA_LABEL[s.salida_origen]}` : ''}
+                      </span>
                     </li>
                   ))}
                 </ul>
@@ -239,7 +269,19 @@ export default function MiJornada() {
             />
           }
         >
-          <HorarioDelMes key={periodoHorario} periodo={periodoHorario} onEditar={() => setEditando(periodoHorario)} />
+          {variasAreas && (
+            <div className="border-b border-line px-4 pt-3">
+              <Tabs
+                value={areaDelHorario}
+                onChange={setAreaHorario}
+                items={mi.areas.map((a) => ({ value: a, label: ROL_CORTO[a] }))}
+              />
+              <p className="pb-3 pt-2 text-xs leading-relaxed text-ink-muted">
+                Tienes un horario por cada una de tus áreas. Las horas no pueden cruzarse entre ellas.
+              </p>
+            </div>
+          )}
+          <HorarioDelMes key={`${periodoHorario}-${areaDelHorario}`} periodo={periodoHorario} area={areaDelHorario} onEditar={() => setEditando(periodoHorario)} />
         </Panel>
       </div>
 
@@ -266,6 +308,11 @@ export default function MiJornada() {
               <Stat label="Llegadas tarde" value={r.diasTarde} hint="Más de 10 min después de la hora" />
             </div>
           )}
+          {variasAreas && mes && mes.porArea.length > 0 && (
+            <p className="num border-t border-line px-4 py-2.5 text-[12.5px] text-ink-secondary">
+              <span className="text-ink-muted">Por área:</span> {mes.porArea.map((x) => `${ROL_CORTO[x.area]} ${fmtHoras(x.trabajadoMs / 3_600_000)}`).join(' · ')}
+            </p>
+          )}
           {mes && mes.efectivo ? (
             <DiasTabla dias={mes.dias} zona={mes.zona} zonaVista={mes.zona} tramos={actMes.data ?? []} hoy={mi.hoy} ahora={mi.ahora} />
           ) : (
@@ -278,11 +325,17 @@ export default function MiJornada() {
 
       {mi.abierta && <CerrarJornadaModal open={cerrando} onClose={() => setCerrando(false)} sesion={mi.abierta} zona={mi.zona} plan={mi.plan} ahora={mi.ahora} />}
 
-      <Modal open={!!editando} onClose={() => setEditando(null)} title={editando ? `Horario de ${nombreMes(editando).toLowerCase()}` : ''} size="lg">
+      <Modal
+        open={!!editando}
+        onClose={() => setEditando(null)}
+        title={editando ? `Horario${variasAreas ? ` de ${AREA_HORARIO_LABEL[areaDelHorario]}` : ''} de ${nombreMes(editando).toLowerCase()}` : ''}
+        size="lg"
+      >
         {editando && (
           <HorarioEditor
-            key={editando}
+            key={`${editando}-${areaDelHorario}`}
             periodo={editando}
+            area={areaDelHorario}
             horarios={mios}
             onCancelar={() => setEditando(null)}
             onGuardado={() => {

@@ -1,3 +1,4 @@
+import { esIdea, videoDe } from '@/lib/audiovisual';
 import { addDays, parseDia, startOfDay, startOfWeek } from '@/lib/format';
 import { ESTADO_CAMPANA_LABEL, VENCIMIENTO_LABEL } from '@/lib/labels';
 import { redesDe, redesEnCorto } from '@/lib/redes';
@@ -7,6 +8,7 @@ import type { Campaign, CalendarEvent, Candidate, Lead, SocialPost, SysApp, Task
  * Elemento unificado del calendario. El calendario consolida varios orígenes:
  *  - eventos propios (con su visibilidad),
  *  - fechas de entrega de Diseño (capa «Diseño»),
+ *  - entregas y grabaciones de Audiovisual (capa «Audiovisual»),
  *  - publicaciones programadas de Redes (capa «Redes»),
  *  - inicio y cierre de las campañas de pauta de Marketing (capa «Campañas»),
  *  - tareas del área SEO y lo que ese área envió a Sistemas (capa «SEO»),
@@ -20,7 +22,8 @@ export interface CalItem {
   tipo: TipoEvento;
   /** `plan` = una actividad de un calendario en preparación (solo en «Mi espacio → Preparación»; `refId` es la actividad). */
   /** `envio-seo` = un cambio de la web enviado a Sistemas, visto desde SEO (`refId` es el bloque). */
-  origen: 'evento' | 'tarea' | 'post' | 'campana' | 'tarea-sistemas' | 'activo' | 'candidato' | 'lead' | 'plan' | 'tarea-seo' | 'envio-seo';
+  /** `video` = la entrega de un video; `grabacion` = su día de grabación (no se arrastra). */
+  origen: 'evento' | 'tarea' | 'post' | 'campana' | 'tarea-sistemas' | 'activo' | 'candidato' | 'lead' | 'plan' | 'tarea-seo' | 'envio-seo' | 'video' | 'grabacion';
   refId: string;
   visibilidad?: Visibilidad;
   /** Atenuado: entregado / publicado. */
@@ -70,6 +73,8 @@ export function buildItems(input: {
   candidatos?: Candidate[];
   /** Próxima acción de cada prospecto abierto (Ventas). */
   leads?: Lead[];
+  /** Videos de Audiovisual: su entrega y su grabación (las ideas no se agendan). */
+  videos?: Task[];
   /** Tareas del área SEO. */
   tareasSeo?: Task[];
   /** Tareas de Sistemas que salieron del plan de SEO, para quien las sigue desde SEO sin ver Sistemas. */
@@ -109,6 +114,20 @@ export function buildItems(input: {
       refId: t.id,
       hecho: cerrada(t),
     });
+  }
+
+  for (const t of input.videos ?? []) {
+    if (esIdea(t) || (cerrada(t) && !input.incluirHechas)) continue;
+    if (t.fecha_limite) {
+      const ini = new Date(t.fecha_limite);
+      out.push({ key: `v-${t.id}`, titulo: `Entrega · ${t.titulo}`, inicio: ini, fin: new Date(ini.getTime() + 30 * MIN), tipo: 'AUDIOVISUAL', origen: 'video', refId: t.id, hecho: cerrada(t) });
+    }
+    const grabacion = videoDe(t).grabacion_en;
+    if (grabacion) {
+      const ini = new Date(grabacion);
+      // Pasado el guion y la grabación, ese día ya se cumplió.
+      out.push({ key: `vg-${t.id}`, titulo: `Grabación · ${t.titulo}`, inicio: ini, fin: new Date(ini.getTime() + 60 * MIN), tipo: 'AUDIOVISUAL', origen: 'grabacion', refId: t.id, hecho: t.estado !== 'PENDIENTE', sub: videoDe(t).grabacion_lugar });
+    }
   }
 
   for (const p of input.posts) {

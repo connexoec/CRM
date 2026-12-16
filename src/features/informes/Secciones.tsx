@@ -2,7 +2,7 @@ import { ChartCard, Meter, RankedBars } from '@/features/marketing/charts';
 import { fmtDate, fmtInt, fmtPct, fmtTime, fmtUsd, parseDia, fmtMonthYear } from '@/lib/format';
 import { diferencia, type InformeComercial, type InformeJornadas, type InformePersonasSistemas, type InformeTrabajo } from '@/lib/informes';
 import { fmtDuracion } from '@/lib/jornada';
-import { CANAL_LABEL } from '@/lib/labels';
+import { AREA_HORARIO_LABEL, CANAL_LABEL } from '@/lib/labels';
 import { NIVEL_STYLE } from '@/lib/styles';
 import { Bloque, Cifra, Cuentas, SinDatos, Tabla } from './piezas';
 
@@ -33,8 +33,8 @@ export function SeccionTrabajo({ d }: { d: InformeTrabajo }) {
         }))}
       />
       <p className="text-[11.5px] text-ink-muted">
-        Cuenta las tareas de Diseño y Sistemas y las que tú asignas en Mi espacio. Las personales de cada quien no entran.
-        {d.aproximado && ' La fecha en que se terminó cada tarea de Diseño y Sistemas es aproximada: falta una actualización de la base de datos (0015).'}
+        Cuenta las tareas de los tableros (Diseño, Audiovisual, Sistemas y SEO) y las que tú asignas en Mi espacio. Las personales de cada quien no entran.
+        {d.aproximado && ' La fecha en que se terminó cada tarea de los tableros es aproximada: falta una actualización de la base de datos (0015).'}
       </p>
     </Bloque>
   );
@@ -74,6 +74,19 @@ export function SeccionJornadas({ d }: { d: InformeJornadas }) {
               ],
             }))}
           />
+          {d.personas.some((p) => p.porArea.length > 0) && (
+            <ul className="space-y-0.5 text-[12.5px] text-ink-secondary">
+              {d.personas
+                .filter((p) => p.porArea.length > 0)
+                .map((p) => (
+                  <li key={p.id}>
+                    <strong className="font-medium text-ink-primary">{p.nombre}</strong>
+                    <span className="text-ink-muted"> · por área: </span>
+                    {p.porArea.map((x) => `${AREA_HORARIO_LABEL[x.area]} ${fmtDuracion(x.trabajadoMs)}`).join(' · ')}
+                  </li>
+                ))}
+            </ul>
+          )}
           <p className="text-[11.5px] text-ink-muted">
             «Previsto» suma solo los días que ya terminaron; «Trabajado» incluye también lo que va de hoy. «Activo» significa que la persona estaba usando el Hub: lo que haga en otros programas no se ve.
           </p>

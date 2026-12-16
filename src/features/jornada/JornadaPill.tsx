@@ -1,12 +1,13 @@
 import { useState } from 'react';
-import { CirclePlay, LogOut, Square } from 'lucide-react';
+import { ArrowRightLeft, CirclePlay, LogOut, Square } from 'lucide-react';
 import { Button, Modal, Textarea } from '@/components/ui';
 import { useAuth } from '@/hooks/useAuth';
-import { useAbrirJornada, useActividad, useCerrarJornada } from '@/hooks/useHub';
+import { useAbrirJornada, useActividad, useCambiarAreaJornada, useCerrarJornada } from '@/hooks/useHub';
 import { useJornadaRuntime, useJornadasLive, useMiJornada, ventanaActividad } from '@/hooks/useJornada';
 import { fmtDuracion, fmtHoraEn, ciudadDeZona, minutosDe, tiempoDeSesion, ZONA_ECUADOR, type DiaPlan } from '@/lib/jornada';
+import { ROL_CORTO } from '@/lib/labels';
 import { notify } from '@/store/uiStore';
-import type { WorkSession } from '@/types/domain';
+import type { Rol, WorkSession } from '@/types/domain';
 
 /**
  * No pinta nada: mantiene vivo el motor de la jornada (entrada automática y latidos de quien trabaja) y, para
@@ -21,6 +22,7 @@ export function JornadaLive() {
 /** Línea corta con lo que le toca hoy («09:00–18:00» o «día libre»). */
 export function textoPlanDeHoy(plan: DiaPlan | null): string {
   if (!plan || plan.sinHorario) return 'Sin horario para hoy';
+  if (plan.trabaja && plan.tramos && plan.tramos.length > 1) return `Hoy te toca: ${plan.tramos.map((t) => `${ROL_CORTO[t.area]} ${t.inicio}–${t.fin}`).join(' · ')}`;
   return plan.trabaja ? `Hoy te toca de ${plan.inicio} a ${plan.fin}` : 'Hoy es tu día libre';
 }
 
@@ -118,36 +120,67 @@ export function CerrarJornadaModal({ open, onClose, sesion, zona, plan, ahora, o
   );
 }
 
+/** Elige en qué área se trabaja (solo lo muestra quien lleva más de una). */
+export function SelectorArea({ areas, valor, onChange, etiqueta = 'Trabajando en', deshabilitado }: { areas: Rol[]; valor: Rol; onChange: (a: Rol) => void; etiqueta?: string; deshabilitado?: boolean }) {
+  return (
+    <select
+      aria-label={etiqueta}
+      title={etiqueta}
+      value={valor}
+      disabled={deshabilitado}
+      onChange={(e) => onChange(e.target.value as Rol)}
+      className="glass-input h-7 max-w-[92px] cursor-pointer sm:max-w-[120px] rounded-md px-1.5 text-[12px] font-medium text-ink-primary outline-none disabled:cursor-not-allowed disabled:opacity-60"
+    >
+      {areas.map((a) => (
+        <option key={a} value={a}>
+          {ROL_CORTO[a]}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 /** Botón de la barra superior: abre y cierra la jornada, y muestra cuánto va. Solo para cuentas que marcan jornada. */
 export function JornadaPill() {
   const mi = useMiJornada();
   const abrir = useAbrirJornada();
+  const cambiar = useCambiarAreaJornada();
   const [cerrando, setCerrando] = useState(false);
+  const [elegida, setElegida] = useState<Rol | null>(null);
   if (!mi.registra || !mi.listo) return null;
 
-  const { abierta, plan, zona, ahora } = mi;
+  const { abierta, plan, zona, ahora, areas, areaAhora, areaAbierta, areaEnCurso } = mi;
+  const variasAreas = areas.length > 1;
 
   if (!abierta) {
     const cierre = mi.sesionesHoy.filter((s) => s.salida).at(-1);
+    // Quien lleva varias áreas elige en cuál abre (por defecto, la que le toca ahora según su horario).
+    const areaAbrir = elegida && areas.includes(elegida) ? elegida : areaAhora;
     return (
-      <Button
-        size="sm"
-        variant="secondary"
-        loading={abrir.isPending}
-        onClick={() =>
-          abrir.mutate(
-            { zona, origen: 'MANUAL' },
-            { onSuccess: () => notify('Jornada abierta. ¡Buen día!', 'success') },
-          )
-        }
-        title={cierre?.salida ? `Cerraste a las ${fmtHoraEn(cierre.salida, zona)}. ${textoPlanDeHoy(plan)}` : textoPlanDeHoy(plan)}
-      >
-        <CirclePlay className="h-4 w-4" aria-hidden />
-        <span className="hidden sm:inline">Abrir jornada</span>
-        <span className="sm:hidden">Abrir</span>
-      </Button>
+      <div className="flex items-center gap-1.5">
+        {variasAreas && <SelectorArea areas={areas} valor={areaAbrir} onChange={setElegida} etiqueta="Abrir la jornada en" />}
+        <Button
+          size="sm"
+          variant="secondary"
+          loading={abrir.isPending}
+          onClick={() =>
+            abrir.mutate(
+              { zona, origen: 'MANUAL', ...(variasAreas ? { area: areaAbrir } : {}) },
+              { onSuccess: () => notify(variasAreas ? `Jornada abierta en ${ROL_CORTO[areaAbrir]}. ¡Buen día!` : 'Jornada abierta. ¡Buen día!', 'success') },
+            )
+          }
+          title={cierre?.salida ? `Cerraste a las ${fmtHoraEn(cierre.salida, zona)}. ${textoPlanDeHoy(plan)}` : textoPlanDeHoy(plan)}
+        >
+          <CirclePlay className="h-4 w-4" aria-hidden />
+          <span className="hidden sm:inline">Abrir jornada</span>
+          <span className="sm:hidden">Abrir</span>
+        </Button>
+      </div>
     );
   }
+
+  // Según su horario le toca otra área que la de la jornada abierta: se sugiere el cambio (no se hace solo).
+  const sugerida = variasAreas && areaEnCurso && areaAbierta && areaEnCurso !== areaAbierta ? areaEnCurso : null;
 
   return (
     <>
@@ -156,13 +189,33 @@ export function JornadaPill() {
           <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success/60" />
           <span className="relative inline-flex h-2 w-2 rounded-full bg-success" />
         </span>
-        <span className="num mx-1.5 text-[12.5px] font-medium text-ink-primary" title={`Entraste a las ${fmtHoraEn(abierta.entrada, zona)}`}>
+        <span className={`num mx-1.5 text-[12.5px] font-medium text-ink-primary ${variasAreas ? 'hidden sm:inline' : ''}`} title={`Entraste a las ${fmtHoraEn(abierta.entrada, zona)}`}>
           <span className="hidden sm:inline">Jornada · </span>
-          {fmtDuracion(ahora - Date.parse(abierta.entrada))}
+          {/* Con varias áreas, lo de todo el día (pasar de un área a otra no reinicia la cuenta). */}
+          {fmtDuracion(variasAreas ? mi.sesionesHoy.reduce((t, x) => t + ((x.salida ? Date.parse(x.salida) : ahora) - Date.parse(x.entrada)), 0) : ahora - Date.parse(abierta.entrada))}
         </span>
-        <Button size="sm" variant="ghost" onClick={() => setCerrando(true)} className="!h-7 !px-2">
+        {variasAreas && areaAbierta && (
+          <SelectorArea
+            areas={areas}
+            valor={areaAbierta}
+            deshabilitado={cambiar.isPending}
+            onChange={(a) => cambiar.mutate(a, { onSuccess: () => notify(`Ahora trabajas en ${ROL_CORTO[a]}. Las horas cuentan para esa área.`, 'success') })}
+          />
+        )}
+        {sugerida && (
+          <button
+            type="button"
+            onClick={() => cambiar.mutate(sugerida, { onSuccess: () => notify(`Ahora trabajas en ${ROL_CORTO[sugerida]}. Las horas cuentan para esa área.`, 'success') })}
+            title={`Según tu horario, ahora te toca ${ROL_CORTO[sugerida]}`}
+            aria-label={`Pasar a ${ROL_CORTO[sugerida]}`}
+            className="mx-0.5 hidden items-center gap-1 rounded-md px-1.5 py-1 text-[11.5px] font-medium text-accent-text hover:bg-accent/10 md:inline-flex"
+          >
+            <ArrowRightLeft className="h-3 w-3" aria-hidden /> <span className="hidden xl:inline">Pasar a {ROL_CORTO[sugerida]}</span>
+          </button>
+        )}
+        <Button size="sm" variant="ghost" onClick={() => setCerrando(true)} className="!h-7 !px-2" aria-label="Cerrar jornada">
           <Square className="h-3 w-3 fill-current" aria-hidden />
-          Cerrar
+          <span className={variasAreas ? 'hidden sm:inline' : undefined}>Cerrar</span>
         </Button>
       </div>
       <CerrarJornadaModal open={cerrando} onClose={() => setCerrando(false)} sesion={abierta} zona={zona} plan={plan} ahora={ahora} />

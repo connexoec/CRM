@@ -7,6 +7,7 @@ import { safeUrl } from '@/lib/url';
 import { ESTADOS_TAREA, PRIORIDADES } from '@/types/domain';
 import type { OpcionPublicacion } from '@/lib/disenoEnlaces';
 import type { Entregable, NewTask, Prioridad, Profile, Task, TaskEstado } from '@/types/domain';
+import { tieneRol } from '@/lib/permissions';
 
 /** Valores editables de un requerimiento de Diseño (tal como los maneja el formulario). */
 export interface TaskFormValues {
@@ -160,7 +161,7 @@ export function TaskFields({ values: v, onChange, profiles, readOnly, fechaBloqu
         <Select id="asignado" label="Diseñador responsable" value={v.asignado_a} onChange={(e) => onChange({ asignado_a: e.target.value })} {...dis}>
           <option value="">Sin asignar</option>
           {profiles
-            .filter((p) => p.activo && (p.rol_principal === 'DISENO' || p.rol_principal === 'CEO' || p.id === v.asignado_a))
+            .filter((p) => p.activo && (tieneRol(p, 'DISENO') || p.rol_principal === 'CEO' || p.id === v.asignado_a))
             .map((p) => (
               <option key={p.id} value={p.id}>
                 {p.nombre} · {ROL_CORTO[p.rol_principal]}

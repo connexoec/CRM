@@ -6,10 +6,10 @@
 
 // ── Roles y módulos ─────────────────────────────────────────────────────────
 
-export const ROLES = ['CEO', 'SISTEMAS', 'DISENO', 'REDES', 'MARKETING', 'RRHH', 'VENTAS', 'SEO'] as const;
+export const ROLES = ['CEO', 'SISTEMAS', 'DISENO', 'AUDIOVISUAL', 'REDES', 'MARKETING', 'RRHH', 'VENTAS', 'SEO'] as const;
 export type Rol = (typeof ROLES)[number];
 
-export const MODULOS = ['DISENO', 'REDES_SOCIALES', 'CALENDARIO', 'MARKETING', 'RRHH', 'VENTAS', 'SISTEMAS', 'SEO'] as const;
+export const MODULOS = ['DISENO', 'AUDIOVISUAL', 'REDES_SOCIALES', 'CALENDARIO', 'MARKETING', 'RRHH', 'VENTAS', 'SISTEMAS', 'SEO'] as const;
 export type Modulo = (typeof MODULOS)[number];
 
 export type Accion = 'ver' | 'crear' | 'editar' | 'eliminar';
@@ -20,6 +20,11 @@ export interface Profile {
   nombre: string;
   email: string;
   rol_principal: Rol;
+  /**
+   * Áreas adicionales (migración 0024): además de su rol principal, la persona lleva estas. Solo las cambia Dirección
+   * General. Opcional porque, sin la migración, la base no trae la columna (y todo funciona como antes).
+   */
+  roles_extra?: Rol[];
   activo: boolean;
   creado_en: string;
 }
@@ -39,7 +44,7 @@ export interface ModulePermission extends Flags {
 
 // ── Tareas / requerimientos ─────────────────────────────────────────────────
 
-export type TaskArea = 'DISENO' | 'REDES_SOCIALES' | 'MARKETING' | 'RRHH' | 'SISTEMAS' | 'SEO';
+export type TaskArea = 'DISENO' | 'AUDIOVISUAL' | 'REDES_SOCIALES' | 'MARKETING' | 'RRHH' | 'SISTEMAS' | 'SEO';
 
 export const ESTADOS_TAREA = ['PENDIENTE', 'EN_DISENO', 'EN_REVISION', 'AJUSTES', 'APROBADO'] as const;
 export type TaskEstado = (typeof ESTADOS_TAREA)[number];
@@ -61,6 +66,79 @@ export interface ItemChecklist {
   hecho: boolean;
 }
 
+// ── Audiovisual (migración 0025) ────────────────────────────────────────────
+
+/** Antes de editar, un video está «pendiente» en la base; esta es la parte que distingue en qué va. */
+export const FASES_PREVIAS = ['IDEA', 'GUION', 'GRABACION'] as const;
+export type FasePrevia = (typeof FASES_PREVIAS)[number];
+
+/**
+ * Las etapas de un video, como las ve quien produce. No es una columna: sale del estado de la tarea, de la fase previa y de si ya
+ * se envió a Redes (`etapaDe` en `lib/audiovisual.ts`).
+ */
+export const ETAPAS_VIDEO = ['IDEA', 'GUION', 'GRABACION', 'EDICION', 'REVISION', 'AJUSTES', 'APROBADO', 'EN_REDES'] as const;
+export type EtapaVideo = (typeof ETAPAS_VIDEO)[number];
+
+export const TIPOS_VIDEO = ['REEL', 'VIDEO', 'TESTIMONIO', 'HISTORIA', 'OTRO'] as const;
+export type TipoVideo = (typeof TIPOS_VIDEO)[number];
+
+export const VOCES_VIDEO = ['SIN_VOZ', 'VOZ_EN_OFF', 'EN_CAMARA', 'MIXTA'] as const;
+export type VozVideo = (typeof VOCES_VIDEO)[number];
+
+export const TIPOS_RECURSO = ['BRUTO', 'MUSICA', 'REFERENCIA', 'PORTADA', 'OTRO'] as const;
+export type TipoRecurso = (typeof TIPOS_RECURSO)[number];
+
+/** Un enlace de apoyo de un video (no es el material final: ese va en `entregables`). */
+export interface Recurso {
+  titulo: string;
+  url: string;
+  tipo: TipoRecurso;
+}
+
+/** Lo propio de un video (`tasks.metadata_json.video`). Todo es opcional. */
+export interface DatosVideo {
+  /** Solo cuenta mientras la tarea está en `PENDIENTE`. */
+  fase?: FasePrevia;
+  tipo?: TipoVideo;
+  voz?: VozVideo;
+  /** Quién graba la voz. */
+  voz_quien?: string;
+  voz_lista?: boolean;
+  /** Texto libre: «30 s», «1–2 min». */
+  duracion?: string;
+  /** Dónde se piensa publicar; prellena el envío a Redes. */
+  redes?: RedSocial[];
+  guion?: string;
+  /** Cuándo se graba (instante ISO). */
+  grabacion_en?: string | null;
+  grabacion_lugar?: string;
+  /** Quién da el testimonio y si autorizó el uso de su imagen. */
+  persona?: string;
+  consentimiento?: boolean;
+  recursos?: Recurso[];
+}
+
+/** Cuándo, quién y con qué se envió un video a Redes (lo escribe el servidor). */
+export interface EnvioARedes {
+  en: string;
+  por: string;
+  post_id: string;
+  nota?: string;
+  /** Los recursos que Audiovisual mandó junto al material final. */
+  recursos?: Recurso[];
+}
+
+/** Lo que se elige al pulsar «Enviar a Redes»: una publicación que ya existe (`post_id`) o los datos de una nueva. */
+export interface EnvioVideo {
+  post_id: string | null;
+  titulo?: string;
+  copy?: string;
+  redes?: RedSocial[];
+  fecha_publicacion?: string;
+  nota?: string;
+  recursos?: Recurso[];
+}
+
 export interface TaskMeta {
   /** Dimensiones / formato de salida, p. ej. "1080×1350" o "Reel 9:16". */
   formato?: string;
@@ -72,6 +150,10 @@ export interface TaskMeta {
   entregables?: Entregable[];
   /** Publicación de Redes que originó el requerimiento (inverso de task_id_relacionada). */
   social_post_id?: string;
+  /** Audiovisual: lo propio del video. */
+  video?: DatosVideo;
+  /** Audiovisual: el video ya se envió a Redes. */
+  enviado_redes?: EnvioARedes;
   /** Sistemas: tipo de trabajo. */
   categoria?: CategoriaSistemas;
   /** Sistemas: aplicación o servicio al que se refiere la tarea (`sys_apps.id`). */
@@ -215,7 +297,7 @@ export interface NuevaSolicitud {
 // ── Calendario ──────────────────────────────────────────────────────────────
 
 /** Capas del Calendario. MARKETING, RRHH y VENTAS llegan con la migración 0011 (las usan los calendarios en preparación). */
-export const TIPOS_EVENTO = ['DISENO', 'REDES', 'CAMPANA', 'CAPACITACION', 'SISTEMAS', 'MARKETING', 'RRHH', 'VENTAS', 'SEO', 'GENERAL'] as const;
+export const TIPOS_EVENTO = ['DISENO', 'AUDIOVISUAL', 'REDES', 'CAMPANA', 'CAPACITACION', 'SISTEMAS', 'MARKETING', 'RRHH', 'VENTAS', 'SEO', 'GENERAL'] as const;
 export type TipoEvento = (typeof TIPOS_EVENTO)[number];
 
 export const VISIBILIDADES = ['GLOBAL', 'AREA', 'PRIVADO'] as const;
@@ -1105,6 +1187,11 @@ export interface HorarioBase {
 export interface WorkSchedule extends HorarioBase {
   id: string;
   user_id: string;
+  /**
+   * Área a la que pertenece este horario (migración 0024): una persona arma uno por cada área que lleva y mes.
+   * Sin la migración la columna no existe y el horario es el de su área principal (usa `areaDeHorario`).
+   */
+  area: Rol;
   /** Primer día del mes: `YYYY-MM-01`. */
   periodo: string;
   /** Cambios ya usados este mes (0 o 1). Con 1 queda bloqueado hasta que Dirección General conceda otro. */
@@ -1113,15 +1200,24 @@ export interface WorkSchedule extends HorarioBase {
   actualizado_en: string;
 }
 
-export type NewWorkSchedule = Pick<WorkSchedule, 'periodo' | 'zona_horaria' | 'patron' | 'excepciones' | 'desde'>;
+export type NewWorkSchedule = Pick<WorkSchedule, 'periodo' | 'zona_horaria' | 'patron' | 'excepciones' | 'desde'> & {
+  /** Área del horario; si falta, el de su área principal. */
+  area?: Rol;
+};
 
-export type OrigenEntrada = 'AUTO' | 'MANUAL';
-/** `MANUAL` la cerró la persona · `DIA` se cerró sola al cambiar de día · `SIN_SENAL` se cerró porque se perdió la conexión. */
-export type OrigenSalida = 'MANUAL' | 'DIA' | 'SIN_SENAL';
+/** `AREA`: la jornada empezó porque la persona pasó de un área a otra (no es un ingreso nuevo). */
+export type OrigenEntrada = 'AUTO' | 'MANUAL' | 'AREA';
+/**
+ * `MANUAL` la cerró la persona · `DIA` se cerró sola al cambiar de día · `SIN_SENAL` se cerró porque se perdió la conexión ·
+ * `AREA` se cerró porque la persona pasó a trabajar en otra de sus áreas (el día sigue abierto en la jornada nueva).
+ */
+export type OrigenSalida = 'MANUAL' | 'DIA' | 'SIN_SENAL' | 'AREA';
 
 export interface WorkSession {
   id: string;
   user_id: string;
+  /** En qué área se trabaja en esta jornada (migración 0024). Sin la migración no viene: es la principal. */
+  area?: Rol;
   /** Fecha local de la persona al entrar (`YYYY-MM-DD`). */
   dia: string;
   zona_horaria: string;
@@ -1149,6 +1245,11 @@ export interface Onboarding {
   disponible: boolean;
   versionesAceptadas: string[];
   tieneHorario: boolean;
+  /**
+   * Áreas de la persona que todavía no tienen horario propio (la principal incluida). Al entrar se le pide armar el
+   * de cada una. Vacío si ya los tiene todos o si falta la migración 0024 (entonces solo manda `tieneHorario`).
+   */
+  areasSinHorario?: Rol[];
 }
 
 // ── Mi espacio: tareas de cada persona y notas privadas (migración 0008) ────
@@ -1295,15 +1396,17 @@ export const TIPOS_NOTIFICACION = [
   'MENCION',
   'CALENDARIO_CARGADO',
   'FECHA_CAMBIADA',
+  'MATERIAL_LISTO',
+  'MATERIAL_RETIRADO',
 ] as const;
 export type TipoNotificacion = (typeof TIPOS_NOTIFICACION)[number];
 
 /**
  * A qué apunta `entidad_id`: una tarea de «Mi espacio» (`user_tasks`), un requerimiento de área (`tasks`), un calendario
- * enviado desde «Preparación» (`cal_planes`, 0011; quien recibe el aviso no ve el calendario, solo sus eventos) o una campaña
- * de Marketing que espera aprobación (`marketing_campaigns`, 0018).
+ * enviado desde «Preparación» (`cal_planes`, 0011; quien recibe el aviso no ve el calendario, solo sus eventos), una campaña
+ * de Marketing que espera aprobación (`marketing_campaigns`, 0018) o una publicación de Redes (`social_posts`, 0025).
  */
-export type EntidadNotificacion = 'MI_TAREA' | 'TAREA' | 'PLAN' | 'CAMPANA';
+export type EntidadNotificacion = 'MI_TAREA' | 'TAREA' | 'PLAN' | 'CAMPANA' | 'PUBLICACION';
 
 /** Lo justo para pintar el aviso. Los textos en español los arma el cliente (`lib/notificaciones.ts`). */
 export interface DatosNotificacion {
@@ -1347,7 +1450,7 @@ export interface Notificacion {
 // ── Calendarios en preparación (migración 0011; «Mi espacio → Preparación», solo Dirección General) ─────────
 
 /** Las áreas a las que se puede enviar un calendario. Coinciden con el rol que verá los eventos y con la capa del Calendario. */
-export const AREAS_PLAN = ['DISENO', 'REDES', 'MARKETING', 'RRHH', 'VENTAS', 'SISTEMAS', 'SEO'] as const;
+export const AREAS_PLAN = ['DISENO', 'AUDIOVISUAL', 'REDES', 'MARKETING', 'RRHH', 'VENTAS', 'SISTEMAS', 'SEO'] as const;
 export type AreaPlan = (typeof AREAS_PLAN)[number];
 
 export const ESTADOS_PLAN = ['EN_ESPERA', 'PROGRAMADO', 'ENVIADO'] as const;
@@ -1400,6 +1503,12 @@ export interface DetallesActividad {
   activo_id?: string;
   /** Nombre al momento de guardar, para que se lea aunque cambie o se archive. */
   activo_nombre?: string;
+  // Audiovisual (0025): pasan a la tarea del tablero.
+  tipo_video?: TipoVideo;
+  voz?: VozVideo;
+  duracion?: string;
+  grabacion_en?: string;
+  persona?: string;
 }
 
 /** Una actividad del calendario (al enviar se vuelve una tarea del tablero o un evento del Calendario general). */
@@ -1539,7 +1648,7 @@ export type SeoBloquePatch = Partial<NewSeoBloque>;
 export interface SeoPersona {
   id: string;
   nombre: string;
-  horarios: Pick<WorkSchedule, 'user_id' | 'periodo' | 'zona_horaria' | 'patron' | 'excepciones' | 'desde'>[];
+  horarios: (Pick<WorkSchedule, 'user_id' | 'periodo' | 'zona_horaria' | 'patron' | 'excepciones' | 'desde'> & { area?: Rol })[];
 }
 
 /** Cuántas tareas abiertas de Sistemas le vencen a esa persona ese día (hora de Ecuador). */

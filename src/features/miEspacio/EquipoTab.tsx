@@ -4,7 +4,7 @@ import { Avatar, Button } from '@/components/ui';
 import { EmptyState } from '@/components/layout/PageHeader';
 import { Stat } from '@/components/shared';
 import { useUpdateMiTarea } from '@/hooks/useMiEspacio';
-import { ROL_LABEL } from '@/lib/labels';
+import { ROL_CORTO, ROL_LABEL } from '@/lib/labels';
 import { estaAbierta, resumenEquipo, type ResumenPersona } from '@/lib/miEspacio';
 import type { Profile, UserTask } from '@/types/domain';
 import { TareaFila } from './parts';
@@ -61,7 +61,7 @@ function TarjetaPersona({ r, perfiles, yo, onAbrir, onAsignar }: { r: ResumenPer
         <Avatar name={r.persona.nombre} size="md" />
         <div className="min-w-0 flex-1 leading-tight">
           <h3 className="truncate text-[14px] font-medium text-ink-primary">{r.persona.nombre}</h3>
-          <p className="eyebrow mt-1 !text-[9.5px]">{ROL_LABEL[r.persona.rol_principal]}</p>
+          <p className="eyebrow mt-1 !text-[9.5px]">{ROL_LABEL[r.persona.rol_principal]}{(r.persona.roles_extra ?? []).length > 0 && ` + ${(r.persona.roles_extra ?? []).map((a) => ROL_CORTO[a]).join(', ')}`}</p>
         </div>
         <Button size="sm" variant="secondary" onClick={onAsignar}>
           <ClipboardPlus className="h-3.5 w-3.5" /> Asignar

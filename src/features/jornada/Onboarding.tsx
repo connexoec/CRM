@@ -4,7 +4,10 @@ import { Button, Markdown, Spinner } from '@/components/ui';
 import { MarcaConnexo } from '@/components/layout/MarcaConnexo';
 import { useAuth } from '@/hooks/useAuth';
 import { useAceptarPrivacidad, useHorarios, useOnboarding } from '@/hooks/useHub';
-import { ZONA_ECUADOR, deLaPersona, fechaLocal, periodoActualEn, registraJornada, zonaDelNavegador } from '@/lib/jornada';
+import { ZONA_ECUADOR, fechaLocal, periodoActualEn, registraJornada, zonaDePersona } from '@/lib/jornada';
+import { AREA_HORARIO_LABEL } from '@/lib/labels';
+import { rolesDe } from '@/lib/permissions';
+import type { Rol } from '@/types/domain';
 import { AVISO_PRIVACIDAD_EQUIPO, PRIVACIDAD_VERSION } from '@/lib/privacidad';
 import { notify } from '@/store/uiStore';
 import { HorarioEditor } from './HorarioEditor';
@@ -87,8 +90,12 @@ export function PrivacidadGate() {
   );
 }
 
-/** Primer ingreso, paso 2: armar el horario del mes (mientras no lo arme, no entra al Hub). */
-export function HorarioGate() {
+/**
+ * Primer ingreso, paso 2: armar el horario del mes (mientras no lo arme, no entra al Hub). Con áreas adicionales (migración 0024)
+ * se pide uno por cada área que todavía no lo tiene, de una en una; el de cada área no puede cruzarse con los demás.
+ * `area` es la que se arma ahora y `faltan` cuántas faltan en total (la que se arma incluida).
+ */
+export function HorarioGate({ area, faltan = 1 }: { area?: Rol; faltan?: number }) {
   const { profile } = useAuth();
   const horarios = useHorarios(true);
   if (!horarios.data) {
@@ -98,22 +105,44 @@ export function HorarioGate() {
       </div>
     );
   }
-  const mios = deLaPersona(horarios.data, profile?.id ?? '');
+  const mios = horarios.data.filter((h) => h.user_id === profile?.id);
   // El mes en curso en la zona de la persona (si ya tuviera horarios, la de ellos; si no, la del navegador).
-  const zona = mios[0]?.zona_horaria ?? zonaDelNavegador() ?? ZONA_ECUADOR;
+  const zona = profile ? zonaDePersona(mios, profile) : ZONA_ECUADOR;
   const periodo = periodoActualEn(Date.now(), zona);
   const hoy = fechaLocal(Date.now(), zona);
+  const areaActual = area ?? profile?.rol_principal ?? 'SISTEMAS';
+  const otrasAreas = rolesDe(profile).filter((r) => r !== areaActual);
+  // Un área nueva (la persona ya tenía horario en otra): se explica de dónde sale y que no puede cruzarse.
+  const esAdicional = mios.length > 0 && otrasAreas.length > 0;
 
   return (
     <Marco ancho="max-w-[1040px]">
       <div className="glass-panel panel-ember rounded-lg p-6">
-        <p className="eyebrow mb-2 text-accent-text/80">Primer ingreso · paso 2 de 2</p>
-        <h1 className="font-heading text-2xl font-semibold leading-tight text-ink-primary">Arma tu horario de {nombreMes(periodo).toLowerCase()}</h1>
+        <p className="eyebrow mb-2 text-accent-text/80">
+          {esAdicional ? `Nueva área${faltan > 1 ? ` · te faltan ${faltan} horarios` : ''}` : 'Primer ingreso · paso 2 de 2'}
+        </p>
+        <h1 className="font-heading text-2xl font-semibold leading-tight text-ink-primary">
+          {esAdicional ? `Arma tu horario de ${AREA_HORARIO_LABEL[areaActual]} de ${nombreMes(periodo).toLowerCase()}` : `Arma tu horario de ${nombreMes(periodo).toLowerCase()}`}
+        </h1>
         <p className="mb-5 mt-2 max-w-2xl text-sm leading-relaxed text-ink-secondary">
-          Dime en qué zona trabajas y qué días y a qué horas. Así Dirección General sabe cuándo contar contigo, sin importar el país desde el que trabajes.
+          {esAdicional ? (
+            <>
+              Dirección General te asignó también el área de {AREA_HORARIO_LABEL[areaActual]}. Dime a qué horas trabajarás en ella: no pueden cruzarse con las que ya tienes en{' '}
+              {otrasAreas.map((r) => AREA_HORARIO_LABEL[r]).join(' y ')} (aparecen bloqueadas), porque una misma hora no puede estar en dos áreas.
+            </>
+          ) : (
+            'Dime en qué zona trabajas y qué días y a qué horas. Así Dirección General sabe cuándo contar contigo, sin importar el país desde el que trabajes.'
+          )}
           {hoy > periodo ? ' Como el mes ya empezó, tu horario rige desde hoy.' : ''}
         </p>
-        <HorarioEditor periodo={periodo} horarios={mios} onGuardado={() => notify('Horario guardado. ¡Bienvenido al Hub!', 'success')} etiquetaGuardar="Guardar y entrar al Hub" />
+        <HorarioEditor
+          key={areaActual}
+          periodo={periodo}
+          horarios={mios}
+          area={areaActual}
+          onGuardado={() => notify(faltan > 1 ? 'Horario guardado. Te falta el de otra de tus áreas.' : esAdicional ? `Horario de ${AREA_HORARIO_LABEL[areaActual]} guardado.` : 'Horario guardado. ¡Bienvenido al Hub!', 'success')}
+          etiquetaGuardar={faltan > 1 ? 'Guardar y seguir' : 'Guardar y entrar al Hub'}
+        />
         <div className="mt-5 border-t border-line pt-4">
           <CerrarSesion />
         </div>
@@ -139,6 +168,8 @@ export function OnboardingGate({ children }: { children: ReactNode }) {
   }
   if (ob.isError || !ob.data || !ob.data.disponible) return <>{children}</>;
   if (!ob.data.versionesAceptadas.includes(PRIVACIDAD_VERSION)) return <PrivacidadGate />;
-  if (!ob.data.tieneHorario) return <HorarioGate />;
+  // Con la migración 0024 la base dice qué áreas faltan; sin ella, basta con tener algún horario (solo hay un área).
+  const faltan = ob.data.areasSinHorario ?? (ob.data.tieneHorario ? [] : [profile?.rol_principal ?? 'SISTEMAS']);
+  if (faltan.length > 0) return <HorarioGate area={faltan[0]} faltan={faltan.length} />;
   return <>{children}</>;
 }

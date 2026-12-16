@@ -1,6 +1,6 @@
-import { canDo } from '@/lib/permissions';
+import { canDo, conAprobacionDeDireccion, tieneRol } from '@/lib/permissions';
 import { fmtDay, fmtMonthYear, parseDia } from '@/lib/format';
-import { ESTADO_TAREA_LABEL, ESTADO_TAREA_SEO_LABEL, ESTADO_TAREA_SISTEMAS_LABEL, MODULO_LABEL } from '@/lib/labels';
+import { ESTADO_TAREA_LABEL, ESTADO_TAREA_SEO_LABEL, ESTADO_TAREA_SISTEMAS_LABEL, ESTADO_TAREA_VIDEO_LABEL, MODULO_LABEL } from '@/lib/labels';
 import { AREA_PLAN_LABEL, inicioDelPeriodo, TABLERO_DE_AREA, textoActividades, textoElementosYFechas, textoTareasYFechas } from '@/lib/planes';
 import type {
   CalPlan,
@@ -120,15 +120,15 @@ export function avisosDeComentarioMiTarea(t: UserTask, autor: string, contenido:
 const direccion = (perfiles: Profile[], actor: string | null) => perfiles.filter((p) => p.activo && p.rol_principal === 'CEO' && p.id !== actor);
 
 /**
- * Espejo de `trg_tasks_notif` (Diseño y Sistemas) y de `trg_tasks_notif_aprobar` (0018). `previa` es `null` al crear.
+ * Espejo de `trg_tasks_notif` (tableros de área) y de `trg_tasks_notif_aprobar` (0018 y 0025). `previa` es `null` al crear.
  *  · Al crear con responsable: se le avisa. Sin responsable: a quienes pueden editar el área (menos Dirección General).
  *  · Al cambiar de responsable: a la persona nueva.
  *  · Al pasar a revisión, ajustes o aprobado: a quien lo creó y a quien lo tiene.
- *  · Un DISEÑO que pasa a revisión pide aprobación a cada CEO; ese aviso reemplaza al corriente.
+ *  · Un DISEÑO o un VIDEO que pasa a revisión pide aprobación a cada CEO; ese aviso reemplaza al corriente.
  */
 export function avisosDeTarea(previa: Task | null, nueva: Task, actor: string | null, perfiles: Profile[], permisos: ModulePermission[]): NuevoAviso[] {
   const normales = avisosNormalesDeTarea(previa, nueva, actor, perfiles, permisos);
-  if (nueva.area !== 'DISENO' || nueva.estado !== 'EN_REVISION' || previa?.estado === 'EN_REVISION') return normales;
+  if (!conAprobacionDeDireccion(nueva.area) || nueva.estado !== 'EN_REVISION' || previa?.estado === 'EN_REVISION') return normales;
   const por = previa ? actor : nueva.creado_por;
   const datos: DatosNotificacion = { titulo: recortar(nueva.titulo, TITULO_AVISO_MAX), area: nueva.area, estado: nueva.estado, aprobar: true };
   const pedidos = direccion(perfiles, por).map((p) => aviso(p.id, 'REQ_ESTADO', 'TAREA', nueva.id, por, datos));
@@ -278,9 +278,42 @@ export function avisosDePlan(
     !!enTablero?.tareas.some((t) => t.asignado_a === p.id && veArea(p, enTablero.permisos, t.area)) ||
     (!!enRedes && enRedes.publicaciones.some((s) => s.responsable_id === p.id) && canDo(p, enRedes.permisos, 'REDES_SOCIALES', 'ver'));
   return perfiles
-    .filter((p) => p.activo && p.id !== actor && (p.rol_principal === plan.area || responsable(p)))
+    .filter((p) => p.activo && p.id !== actor && (tieneRol(p, plan.area) || responsable(p)))
     .map((p) => aviso(p.id, 'CALENDARIO_CARGADO', 'PLAN', plan.id, actor, datos));
 }
+
+// ── Videos que se mandan a Redes (espejo de la 0025) ────────────────────────
+
+/** A quién de Redes le toca: cada cuenta activa que lleve esa área y la vea, y quien tenga la publicación. Nunca quien envía. */
+function paraRedes(
+  tipo: 'MATERIAL_LISTO' | 'MATERIAL_RETIRADO',
+  post: Pick<SocialPost, 'id' | 'titulo' | 'responsable_id'>,
+  actor: string,
+  perfiles: Profile[],
+  permisos: ModulePermission[],
+): NuevoAviso[] {
+  const datos: DatosNotificacion = { titulo: recortar(post.titulo, TITULO_AVISO_MAX) };
+  return perfiles
+    .filter(
+      (p) => p.activo && p.id !== actor && p.rol_principal !== 'CEO' && (tieneRol(p, 'REDES') || p.id === post.responsable_id) && canDo(p, permisos, 'REDES_SOCIALES', 'ver'),
+    )
+    .map((p) => aviso(p.id, tipo, 'PUBLICACION', post.id, actor, datos));
+}
+
+export const avisosDeMaterial = (
+  post: Pick<SocialPost, 'id' | 'titulo' | 'responsable_id'>,
+  actor: string,
+  perfiles: Profile[],
+  permisos: ModulePermission[],
+) => paraRedes('MATERIAL_LISTO', post, actor, perfiles, permisos);
+
+/** Un video ya enviado perdió la aprobación: que Redes no lo publique todavía. */
+export const avisosDeRetirada = (
+  post: Pick<SocialPost, 'id' | 'titulo' | 'responsable_id'>,
+  actor: string,
+  perfiles: Profile[],
+  permisos: ModulePermission[],
+) => paraRedes('MATERIAL_RETIRADO', post, actor, perfiles, permisos);
 
 /** Espejo de `task_mencionables`: las personas activas que ven ese requerimiento (sin contar a quien escribe). */
 export function mencionablesDeArea(area: TaskArea, yo: string, perfiles: Profile[], permisos: ModulePermission[]): Profile[] {
@@ -312,6 +345,8 @@ export function aplicarAvisos(lista: Notificacion[], nuevos: NuevoAviso[], perfi
         c.user_id === n.user_id &&
         c.entidad_id === n.entidad_id &&
         ((c.tipo === 'FECHA_CAMBIADA' && n.tipo === 'FECHA_CAMBIADA') ||
+          (c.tipo === 'MATERIAL_RETIRADO' && n.tipo === 'MATERIAL_LISTO') ||
+          (c.tipo === 'MATERIAL_LISTO' && (n.tipo === 'MATERIAL_LISTO' || n.tipo === 'MATERIAL_RETIRADO')) ||
           (!!c.datos.aprobar && n.tipo === 'REQ_ESTADO' && (!!n.datos.aprobar || n.datos.estado === 'EN_REVISION'))),
     );
   const conservar = lista.filter((n) => !reemplazada(n) && !(destinos.has(n.user_id) && n.leido_en && Date.parse(n.leido_en) < limite));
@@ -343,9 +378,10 @@ export function textoAviso(n: Notificacion, perfiles: Profile[]): TextoAviso {
   const titulo = d.titulo?.trim() || 'Sin título';
   const area = d.area ? MODULO_LABEL[d.area] : '';
   const sistemas = d.area === 'SISTEMAS';
-  // En Sistemas y en SEO se habla de tareas; en Diseño, de requerimientos.
+  // En Sistemas y en SEO se habla de tareas; en Audiovisual, de videos; en Diseño, de requerimientos.
   const deTareas = sistemas || d.area === 'SEO';
-  const cosa = deTareas ? 'una tarea' : 'un requerimiento';
+  const video = d.area === 'AUDIOVISUAL';
+  const cosa = video ? 'un video' : deTareas ? 'una tarea' : 'un requerimiento';
   const extracto = d.fragmento?.trim() || undefined;
 
   switch (n.tipo) {
@@ -356,12 +392,21 @@ export function textoAviso(n: Notificacion, perfiles: Profile[]): TextoAviso {
     case 'TAREA_COMENTARIO':
       return { titulo: `${actor} comentó una tarea`, detalle: titulo, extracto };
     case 'REQ_NUEVO':
-      return { titulo: `${actor} creó ${deTareas ? 'una tarea nueva' : 'un requerimiento nuevo'} en ${area}`, detalle: titulo };
+      return { titulo: `${actor} creó ${video ? 'un video nuevo' : deTareas ? 'una tarea nueva' : 'un requerimiento nuevo'} en ${area}`, detalle: titulo };
     case 'REQ_ASIGNADO':
       return { titulo: `${actor} te asignó ${cosa}`, detalle: titulo };
     case 'REQ_ESTADO': {
-      if (d.aprobar) return { titulo: `${actor} envió ${n.entidad_tipo === 'CAMPANA' ? 'una campaña' : 'un diseño'} para tu aprobación`, detalle: titulo };
-      const etiquetas = sistemas ? ESTADO_TAREA_SISTEMAS_LABEL : d.area === 'SEO' ? ESTADO_TAREA_SEO_LABEL : ESTADO_TAREA_LABEL;
+      if (d.aprobar) {
+        const que = n.entidad_tipo === 'CAMPANA' ? 'una campaña' : video ? 'un video' : 'un diseño';
+        return { titulo: `${actor} envió ${que} para tu aprobación`, detalle: titulo };
+      }
+      const etiquetas = video
+        ? ESTADO_TAREA_VIDEO_LABEL
+        : sistemas
+          ? ESTADO_TAREA_SISTEMAS_LABEL
+          : d.area === 'SEO'
+            ? ESTADO_TAREA_SEO_LABEL
+            : ESTADO_TAREA_LABEL;
       return { titulo: `${actor} movió ${cosa} a «${d.estado ? etiquetas[d.estado] : 'otro estado'}»`, detalle: titulo };
     }
     case 'REQ_COMENTARIO':
@@ -377,7 +422,9 @@ export function textoAviso(n: Notificacion, perfiles: Profile[]): TextoAviso {
           : d.publicaciones
             ? textoElementosYFechas(d.publicaciones, total - d.publicaciones, 'publicacion')
             : d.tareas
-              ? textoTareasYFechas(d.tareas, total - d.tareas)
+              ? d.rol === 'AUDIOVISUAL'
+                ? textoElementosYFechas(d.tareas, total - d.tareas, 'video')
+                : textoTareasYFechas(d.tareas, total - d.tareas)
               : textoActividades(total);
       return {
         titulo: `Se ha cargado un calendario${d.rol ? ` en ${AREA_PLAN_LABEL[d.rol]}` : ''}`,
@@ -393,6 +440,10 @@ export function textoAviso(n: Notificacion, perfiles: Profile[]): TextoAviso {
       // La fecha va primero: la campana corta la línea y es lo que importa.
       return { titulo: `${actor} cambió ${que}`, detalle: `${entrega ? 'Ahora' : 'Empieza'}: ${dia} · ${titulo}` };
     }
+    case 'MATERIAL_LISTO':
+      return { titulo: `${actor} te envió un video para publicar`, detalle: titulo };
+    case 'MATERIAL_RETIRADO':
+      return { titulo: `${actor} reabrió un video: no lo publiques todavía`, detalle: titulo };
     default:
       // Un tipo que esta versión de la app todavía no conoce (la base se actualizó antes que la pestaña abierta).
       return { titulo: 'Tienes un aviso nuevo', detalle: titulo };
@@ -410,11 +461,14 @@ export function enlaceAviso(n: Pick<Notificacion, 'entidad_tipo' | 'entidad_id' 
     const tablero = n.datos.tareas && n.datos.rol ? TABLERO_DE_AREA[n.datos.rol] : undefined;
     if (n.datos.publicaciones && n.datos.rol === 'REDES') return '/redes';
     if (tablero === 'DISENO') return '/diseno';
+    if (tablero === 'AUDIOVISUAL') return '/audiovisual';
     if (tablero === 'SISTEMAS') return '/sistemas?tab=tareas';
     if (tablero === 'SEO') return '/seo?tab=tareas';
     return n.datos.periodo ? `/calendario?mes=${n.datos.periodo}` : '/calendario';
   }
   if (n.entidad_tipo === 'CAMPANA') return `/marketing?tab=campanas&campana=${n.entidad_id}`;
+  if (n.entidad_tipo === 'PUBLICACION') return `/redes?publicacion=${n.entidad_id}`;
+  if (n.datos.area === 'AUDIOVISUAL') return `/audiovisual?tarea=${n.entidad_id}`;
   if (n.entidad_tipo === 'MI_TAREA') return `/mi-espacio?tarea=${n.entidad_id}`;
   if (n.datos.area === 'SISTEMAS') {
     if (opciones.veSistemas !== false) return `/sistemas?tab=tareas&tarea=${n.entidad_id}`;

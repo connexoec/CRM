@@ -8,6 +8,7 @@ import { notify } from '@/store/uiStore';
 import { ORIGENES_CANDIDATO } from '@/types/domain';
 import type { Candidate, OrigenCandidato } from '@/types/domain';
 import { Aviso } from './parts';
+import { tieneRol } from '@/lib/permissions';
 
 interface FormValues {
   nombre: string;
@@ -57,7 +58,7 @@ export function CandidateFormModal({ open, candidato, onClose, onGuardado }: Pro
 
   useEffect(() => {
     if (!open) return;
-    setV(candidato ? desdeCandidato(candidato) : { ...VACIO, responsable_id: profile?.rol_principal === 'RRHH' ? profile.id : '' });
+    setV(candidato ? desdeCandidato(candidato) : { ...VACIO, responsable_id: profile && tieneRol(profile, 'RRHH') && profile.rol_principal !== 'CEO' ? profile.id : '' });
     setError(undefined);
     setGuardando(false);
     // se inicializa solo al abrir
@@ -70,7 +71,7 @@ export function CandidateFormModal({ open, candidato, onClose, onGuardado }: Pro
   const soloLectura = cerrado || sinPermiso;
   const dis = soloLectura ? { disabled: true } : {};
 
-  const responsables = useMemo(() => perfiles.filter((p) => p.activo && (p.rol_principal === 'RRHH' || p.rol_principal === 'CEO')), [perfiles]);
+  const responsables = useMemo(() => perfiles.filter((p) => p.activo && (tieneRol(p, 'RRHH') || p.rol_principal === 'CEO')), [perfiles]);
 
   // Códigos de campaña conocidos: los de las campañas de vendedores y los ya usados por otros postulantes.
   const codigos = useMemo(() => {

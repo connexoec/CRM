@@ -8,7 +8,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useCreateTask, useProfiles, useTasks, useUpdateTask } from '@/hooks/useHub';
 import { veCalendarioDeArea } from '@/lib/areasCalendario';
 import { PRIORIDAD_LABEL } from '@/lib/labels';
-import { cambiaAprobacion, isCeo } from '@/lib/permissions';
+import { cambiaAprobacion, isCeo, tieneRol } from '@/lib/permissions';
 import { notify } from '@/store/uiStore';
 import { PRIORIDADES } from '@/types/domain';
 import type { Prioridad, TaskEstado } from '@/types/domain';
@@ -81,7 +81,7 @@ export default function Diseno() {
     }
   }
 
-  const designers = profilesList.filter((p) => p.activo && (p.rol_principal === 'DISENO' || p.rol_principal === 'CEO'));
+  const designers = profilesList.filter((p) => p.activo && (tieneRol(p, 'DISENO') || p.rol_principal === 'CEO'));
   const hayFiltros = q || quien !== 'todos' || prio !== 'todas';
   const opcionesVista = { quien: ['todos', 'mios', 'sin', ...designers.map((p) => p.id)], prio: ['todas', ...PRIORIDADES] };
 

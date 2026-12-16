@@ -8,6 +8,7 @@ import { CATEGORIA_SISTEMAS_LABEL, ESTADO_TAREA_SISTEMAS_LABEL, PRIORIDAD_LABEL,
 import { notify } from '@/store/uiStore';
 import { CATEGORIAS_SISTEMAS, ESTADOS_TAREA, PRIORIDADES } from '@/types/domain';
 import type { CategoriaSistemas, NewTask, Prioridad, Profile, SysApp, Task, TaskEstado } from '@/types/domain';
+import { tieneRol } from '@/lib/permissions';
 
 /** Valores editables de una tarea de Sistemas (tal como los maneja el formulario). */
 export interface TareaValues {
@@ -149,7 +150,7 @@ export function TareaCampos({ values: v, onChange, profiles, activos, readOnly, 
         <Select id="sis-resp" label="Responsable" value={v.asignado_a} onChange={(e) => onChange({ asignado_a: e.target.value })} {...dis}>
           <option value="">Sin asignar</option>
           {profiles
-            .filter((p) => p.activo && (p.rol_principal === 'SISTEMAS' || p.rol_principal === 'CEO' || p.id === v.asignado_a))
+            .filter((p) => p.activo && (tieneRol(p, 'SISTEMAS') || p.rol_principal === 'CEO' || p.id === v.asignado_a))
             .map((p) => (
               <option key={p.id} value={p.id}>
                 {p.nombre} · {ROL_CORTO[p.rol_principal]}

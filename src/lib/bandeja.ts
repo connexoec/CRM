@@ -2,11 +2,12 @@
  * Bandeja y carga de Dirección General. Lógica pura.
  *
  * **Bandeja** = lo que está esperando una decisión o un empujón del CEO, con un enlace a donde se resuelve. **Carga** = cuánto trabajo
- * abierto tiene cada persona entre Diseño, Sistemas y las tareas que Dirección le asignó en Mi espacio. Las dos se arman con listas que
+ * abierto tiene cada persona entre Diseño, Audiovisual, Sistemas, SEO y las tareas que Dirección le asignó en Mi espacio. Las dos se arman con listas que
  * el CEO ya puede leer (RLS), así que no necesitan ni migración ni permisos nuevos.
  *
- * Qué cuenta como «hecha»: en `tasks` (Diseño y Sistemas) el estado `APROBADO`; en `user_tasks`, `HECHA`.
+ * Qué cuenta como «hecha»: en `tasks` el estado `APROBADO`; en `user_tasks`, `HECHA`. Las ideas de video no son trabajo pendiente.
  */
+import { sinIdeas } from '@/lib/audiovisual';
 import { esAsignada, estaAbierta, plazoDe } from '@/lib/miEspacio';
 import { esInforme } from '@/lib/pedidos';
 import { sinAtender, tareaHecha, tareaVencida } from '@/lib/sistemas';
@@ -28,6 +29,7 @@ interface EntradaBandeja {
   leads: Lead[];
   errores: SysError[];
   tareasDiseno: Task[];
+  tareasVideo?: Task[];
   tareasSistemas: Task[];
   /** Tareas de Mi espacio que el CEO puede ver (las asignadas por él; las personales de otros no llegan). */
   miTareas: UserTask[];
@@ -44,7 +46,7 @@ const ORDEN = { danger: 0, warning: 1, info: 2 } as const;
 const plural = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`;
 
 /** Lo que espera al CEO, lo más grave primero. Solo incluye lo que hay: un día tranquilo da una lista vacía. */
-export function bandejaDelCeo({ campanas, leads, errores, tareasDiseno, tareasSistemas, miTareas, informes = [], hoy = new Date() }: EntradaBandeja): PendienteCeo[] {
+export function bandejaDelCeo({ campanas, leads, errores, tareasDiseno, tareasVideo = [], tareasSistemas, miTareas, informes = [], hoy = new Date() }: EntradaBandeja): PendienteCeo[] {
   const out: PendienteCeo[] = [];
 
   // 0. Diseños en revisión: aprobar es solo suyo.
@@ -57,6 +59,19 @@ export function bandejaDelCeo({ campanas, leads, errores, tareasDiseno, tareasSi
       detalle: 'Apruébalos o pide ajustes.',
       enlace: enRevision.length === 1 ? `/diseno?tarea=${enRevision[0].id}` : '/diseno',
       cuenta: enRevision.length,
+    });
+  }
+
+  // Videos en revisión: igual que los diseños, solo Dirección los aprueba.
+  const videosEnRevision = tareasVideo.filter((t) => t.estado === 'EN_REVISION');
+  if (videosEnRevision.length > 0) {
+    out.push({
+      id: 'videos-por-aprobar',
+      tono: 'warning',
+      titulo: videosEnRevision.length === 1 ? `«${videosEnRevision[0].titulo}» espera tu aprobación` : `${videosEnRevision.length} videos esperan tu aprobación`,
+      detalle: 'Míralos, y aprueba o pide ajustes.',
+      enlace: videosEnRevision.length === 1 ? `/audiovisual?tarea=${videosEnRevision[0].id}` : '/audiovisual',
+      cuenta: videosEnRevision.length,
     });
   }
 
@@ -170,6 +185,18 @@ export function bandejaDelCeo({ campanas, leads, errores, tareasDiseno, tareasSi
     });
   }
 
+  const videosVencidos = sinIdeas(tareasVideo).filter((t) => tareaVencida(t, hoy));
+  if (videosVencidos.length > 0) {
+    out.push({
+      id: 'videos-vencidos',
+      tono: 'warning',
+      titulo: `${plural(videosVencidos.length, 'video con la entrega vencida', 'videos con la entrega vencida')}`,
+      detalle: 'Pasó su fecha de entrega y siguen abiertos.',
+      enlace: videosVencidos.length === 1 ? `/audiovisual?tarea=${videosVencidos[0].id}` : '/audiovisual',
+      cuenta: videosVencidos.length,
+    });
+  }
+
   return out.sort((a, b) => ORDEN[a.tono] - ORDEN[b.tono]);
 }
 
@@ -178,6 +205,7 @@ export function bandejaDelCeo({ campanas, leads, errores, tareasDiseno, tareasSi
 export interface CargaPersona {
   persona: Profile;
   diseno: number;
+  videos: number;
   sistemas: number;
   seo: number;
   /** Tareas de Mi espacio que Dirección le asignó y siguen abiertas. */
@@ -191,6 +219,7 @@ export interface CargaPersona {
 interface EntradaCarga {
   perfiles: Profile[];
   tareasDiseno: Task[];
+  tareasVideo?: Task[];
   tareasSistemas: Task[];
   tareasSeo?: Task[];
   miTareas: UserTask[];
@@ -201,8 +230,8 @@ interface EntradaCarga {
  * Cuánto tiene cada persona activa (menos el CEO). Quien tiene más vencidas y, luego, más trabajo va primero; quien está libre queda al
  * final, en orden alfabético. No mide horas ni esfuerzo: solo cuenta lo abierto, porque el Hub no tiene estimaciones.
  */
-export function cargaDelEquipo({ perfiles, tareasDiseno, tareasSistemas, tareasSeo = [], miTareas, hoy = new Date() }: EntradaCarga): CargaPersona[] {
-  const abiertasTareas = [...tareasDiseno, ...tareasSistemas, ...tareasSeo].filter((t) => !tareaHecha(t));
+export function cargaDelEquipo({ perfiles, tareasDiseno, tareasVideo = [], tareasSistemas, tareasSeo = [], miTareas, hoy = new Date() }: EntradaCarga): CargaPersona[] {
+  const abiertasTareas = [...tareasDiseno, ...sinIdeas(tareasVideo), ...tareasSistemas, ...tareasSeo].filter((t) => !tareaHecha(t));
   const asignadas = miTareas.filter((t) => esAsignada(t) && estaAbierta(t));
   return perfiles
     .filter((p) => p.activo && p.rol_principal !== 'CEO')
@@ -211,17 +240,19 @@ export function cargaDelEquipo({ perfiles, tareasDiseno, tareasSistemas, tareasS
       const asig = asignadas.filter((t) => t.asignado_a === persona.id);
       const vencidas = suyas.filter((t) => tareaVencida(t, hoy)).length + asig.filter((t) => plazoDe(t, hoy) === 'VENCIDA').length;
       const diseno = suyas.filter((t) => t.area === 'DISENO').length;
+      const videos = suyas.filter((t) => t.area === 'AUDIOVISUAL').length;
       const sistemas = suyas.filter((t) => t.area === 'SISTEMAS').length;
       const seo = suyas.filter((t) => t.area === 'SEO').length;
       return {
         persona,
         diseno,
+        videos,
         sistemas,
         seo,
         asignadas: asig.length,
         vencidas,
         sinAbrir: asig.filter((t) => !t.visto_en).length,
-        total: diseno + sistemas + seo + asig.length,
+        total: diseno + videos + sistemas + seo + asig.length,
       };
     })
     .sort((a, b) => b.vencidas - a.vencidas || b.total - a.total || a.persona.nombre.localeCompare(b.persona.nombre, 'es'));

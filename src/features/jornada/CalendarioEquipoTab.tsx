@@ -4,8 +4,8 @@ import { Avatar, Badge, Drawer, Select, Tabs } from '@/components/ui';
 import { Panel } from '@/components/shared';
 import { useActividad, useSesiones } from '@/hooks/useHub';
 import { ventanaActividad } from '@/hooks/useJornada';
-import { ROL_LABEL } from '@/lib/labels';
-import { DIAS_SEMANA, ZONA_ECUADOR, ciudadDeZona, diaIsoDe, fechaLocal, fechasDelMes, fmtDuracion, fmtHoraEn, rangoEn, type ResumenDia } from '@/lib/jornada';
+import { ROL_CORTO, ROL_LABEL } from '@/lib/labels';
+import { DIAS_SEMANA, ZONA_ECUADOR, ciudadDeZona, diaIsoDe, fechaLocal, fechasDelMes, fmtDuracion, fmtHoraEn, rangoEn, textoTramos, type ResumenDia } from '@/lib/jornada';
 import type { Profile, WorkSchedule } from '@/types/domain';
 import { mesDePersona, personasQueMarcan, type MesDePersona } from './equipo';
 import { LineaDelDia } from './LineaDelDia';
@@ -79,7 +79,8 @@ export function CalendarioEquipoTab({ perfiles, horarios, periodo, actual, onPer
   }, [meses, ahora]);
 
   const zonaVistaDe = (zona: string) => (vista === 'ECUADOR' ? ZONA_ECUADOR : zona);
-  const rango = (c: Celda) => rangoEn(c.d.plan, c.m.zona, zonaVistaDe(c.m.zona));
+  // En la celda, de la primera hora a la última (con varias áreas, el detalle por área está en el panel del día).
+  const rango = (c: Celda) => rangoEn({ ...c.d.plan, tramos: undefined }, c.m.zona, zonaVistaDe(c.m.zona));
   const relleno = diaIsoDe(periodo) - 1;
   const hoyEcuador = fechaLocal(ahora, ZONA_ECUADOR);
   const MAX = 5;
@@ -242,7 +243,7 @@ function DiaDrawer({
                 <dl className="num mt-3 grid grid-cols-2 gap-x-4 gap-y-1 text-[12.5px] sm:grid-cols-4">
                   <div>
                     <dt className="text-ink-muted">Previsto</dt>
-                    <dd className="text-ink-primary">{c.d.plan.trabaja ? rangoEn(c.d.plan, c.m.zona, zonaV) : 'Libre'}</dd>
+                    <dd className="text-ink-primary">{c.d.plan.trabaja ? textoTramos(c.d.plan, c.m.zona, zonaV, (a) => ROL_CORTO[a]) || rangoEn(c.d.plan, c.m.zona, zonaV) : 'Libre'}</dd>
                   </div>
                   <div>
                     <dt className="text-ink-muted">Entró</dt>

@@ -8,7 +8,7 @@ import { useCreateTask, useDeleteTask, useProfiles, useUpdateTask } from '@/hook
 import { useLeerAvisosDe } from '@/hooks/useNotificaciones';
 import { toDateInput } from '@/lib/format';
 import { ESTADO_TAREA_SEO_LABEL, PRIORIDAD_LABEL, ROL_CORTO } from '@/lib/labels';
-import { puedeCambiarFechas } from '@/lib/permissions';
+import { puedeCambiarFechas, tieneRol } from '@/lib/permissions';
 import { notify } from '@/store/uiStore';
 import { ESTADOS_TAREA, PRIORIDADES } from '@/types/domain';
 import type { Prioridad, Profile, Task, TaskEstado } from '@/types/domain';
@@ -78,7 +78,7 @@ function Campos({ values: v, onChange, profiles, readOnly, fechaBloqueada, conEs
         <Select id="seo-t-resp" label="Responsable" value={v.asignado_a} onChange={(e) => onChange({ asignado_a: e.target.value })} {...dis}>
           <option value="">Sin asignar</option>
           {profiles
-            .filter((p) => p.activo && (p.rol_principal === 'SEO' || p.rol_principal === 'CEO' || p.id === v.asignado_a))
+            .filter((p) => p.activo && (tieneRol(p, 'SEO') || p.rol_principal === 'CEO' || p.id === v.asignado_a))
             .map((p) => (
               <option key={p.id} value={p.id}>
                 {p.nombre} · {ROL_CORTO[p.rol_principal]}
@@ -100,7 +100,7 @@ export function NuevaTareaSeo({ open, onClose, onCreada }: { open: boolean; onCl
   const [values, setValues] = useState<Valores>(VACIA);
 
   useEffect(() => {
-    if (open) setValues({ ...VACIA, asignado_a: profile?.rol_principal === 'SEO' ? profile.id : '' });
+    if (open) setValues({ ...VACIA, asignado_a: profile && tieneRol(profile, 'SEO') ? profile.id : '' });
   }, [open, profile]);
 
   async function submit() {

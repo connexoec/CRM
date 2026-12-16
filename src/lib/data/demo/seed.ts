@@ -10,6 +10,8 @@ import { ensureNotificaciones } from './seedNotificaciones';
 import { ensureMejorasRol } from './seedMejorasRol';
 import { ensurePlanes } from './seedPlanes';
 import { ensureSeo } from './seedSeo';
+import { ensureAreas } from './seedAreas';
+import { ensureAudiovisual } from './seedAudiovisual';
 import { ensurePedidos } from './seedPedidos';
 import { WIKI_RRHH_INDICADORES, WIKI_RRHH_PIPELINE, WIKI_RRHH_RUC } from './seedWikiRrhh';
 import { WIKI_MKT_APROBACION, WIKI_MKT_METRICAS, WIKI_MKT_UTM } from './seedWikiMarketing';
@@ -625,5 +627,7 @@ export function buildSeed(): DemoDB {
   ensurePlanes(db);
   ensurePedidos(db);
   ensureSeo(db);
+  ensureAreas(db);
+  ensureAudiovisual(db);
   return db;
 }

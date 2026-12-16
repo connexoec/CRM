@@ -3,11 +3,17 @@ import { Send } from 'lucide-react';
 import { Button, Input, Modal } from '@/components/ui';
 import { useEnviarPlan, useProgramarPlan } from '@/hooks/usePlanes';
 import { fmtDate, fmtTime, toDateTimeInput } from '@/lib/format';
-import { AREA_PLAN_LABEL, textoActividades, textoElementosYFechas, validarProgramacion, type Elemento } from '@/lib/planes';
+import { AREA_PLAN_LABEL, textoActividades, textoElementos, textoElementosYFechas, validarProgramacion, type Elemento } from '@/lib/planes';
 import { notify } from '@/store/uiStore';
 import type { CalPlan } from '@/types/domain';
 
 export type ModoEnvio = 'ahora' | 'programar';
+
+const SE_BORRAN: Record<Elemento, string> = {
+  tarea: ' (se borran las tareas que nadie haya empezado)',
+  video: ' (se borran los videos que nadie haya empezado)',
+  publicacion: ' (se borran las publicaciones que Redes no haya trabajado)',
+};
 
 interface Props {
   open: boolean;
@@ -16,7 +22,7 @@ interface Props {
   plan: CalPlan;
   /** Actividades que entrarán al área como tareas o publicaciones nuevas, las que solo son fecha y las que ya tienen la suya. */
   tareas: number;
-  /** Qué crea el envío en el área: tareas en el tablero (Diseño, Sistemas) o publicaciones (Redes). */
+  /** Qué crea el envío en el área: tareas en el tablero (Diseño, Sistemas, SEO), videos (Audiovisual) o publicaciones (Redes). */
   elemento?: Elemento;
   fechas: number;
   yaEnTablero: number;
@@ -61,7 +67,7 @@ export function EnvioModal({ open, modo, onClose, plan, tareas, elemento = 'tare
         const nuevos = elemento === 'publicacion' ? r.publicaciones : r.tareas;
         const cargado = nuevos > 0 || r.conservadas > 0 ? textoElementosYFechas(nuevos, r.eventos, elemento) || 'nada nuevo' : textoActividades(r.eventos);
         const avisadas = r.avisados > 0 ? `; ${r.avisados} ${r.avisados === 1 ? 'persona avisada' : 'personas avisadas'}` : '';
-        const ya = elemento === 'publicacion' ? ['1 publicación ya estaba', `${r.conservadas} publicaciones ya estaban`, 'en Redes'] : ['1 tarea ya estaba', `${r.conservadas} tareas ya estaban`, 'en el tablero'];
+        const ya = [`${textoElementos(1, elemento)} ya estaba`, `${textoElementos(r.conservadas, elemento)} ya estaban`, elemento === 'publicacion' ? 'en Redes' : 'en el tablero'];
         const conservadas = r.conservadas > 0 ? ` ${r.conservadas === 1 ? ya[0] : ya[1]} ${ya[2]} y no se ${r.conservadas === 1 ? 'tocó' : 'tocaron'}.` : '';
         notify(`Calendario enviado a ${area}: ${cargado}${avisadas}.${conservadas}`, 'success');
       } else {
@@ -107,7 +113,7 @@ export function EnvioModal({ open, modo, onClose, plan, tareas, elemento = 'tare
                 </>
               ) : (
                 <>
-                  {fuerte(tareas === 1 ? '1 tarea' : `${tareas} tareas`)} {tareas === 1 ? 'entra' : 'entran'} al tablero en «Pendiente», con su fecha límite en el Calendario. El área mueve su avance; la fecha solo la cambias tú.
+                  {fuerte(textoElementos(tareas, elemento))} {tareas === 1 ? 'entra' : 'entran'} al tablero en «{elemento === 'video' ? 'Guion' : 'Pendiente'}», con su fecha límite en el Calendario. El área mueve su avance; la fecha solo la cambias tú.
                 </>
               )}
             </li>
@@ -119,9 +125,7 @@ export function EnvioModal({ open, modo, onClose, plan, tareas, elemento = 'tare
           )}
           {yaEnTablero > 0 && (
             <li>
-              {elemento === 'publicacion'
-                ? `${yaEnTablero === 1 ? '1 publicación ya está' : `${yaEnTablero} publicaciones ya están`} en Redes`
-                : `${yaEnTablero === 1 ? '1 tarea ya está' : `${yaEnTablero} tareas ya están`} en el tablero`}{' '}
+              {textoElementos(yaEnTablero, elemento)} {yaEnTablero === 1 ? 'ya está' : 'ya están'} {elemento === 'publicacion' ? 'en Redes' : 'en el tablero'}{' '}
               desde un envío anterior: no se duplican ni se cambian.
             </li>
           )}
@@ -159,7 +163,7 @@ export function EnvioModal({ open, modo, onClose, plan, tareas, elemento = 'tare
         )}
         {modo === 'ahora' && (
           <p className="text-xs text-ink-muted">
-            Si algo queda mal, puedes retirarlo y volver a dejarlo en espera{tareas > 0 ? (elemento === 'publicacion' ? ' (se borran las publicaciones que Redes no haya trabajado)' : ' (se borran las tareas que nadie haya empezado)') : ''}.
+            Si algo queda mal, puedes retirarlo y volver a dejarlo en espera{tareas > 0 ? SE_BORRAN[elemento] : ''}.
           </p>
         )}
       </div>

@@ -1,13 +1,14 @@
 import { useMemo, useState } from 'react';
-import { ClipboardPlus, Crown, KeyRound, RotateCcw, UserPlus } from 'lucide-react';
+import { ClipboardPlus, Crown, KeyRound, RotateCcw, UserPlus, X } from 'lucide-react';
 import { Avatar, Button, ConfirmModal, Select, Spinner, Switch } from '@/components/ui';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { ClaveTemporalModal, NuevoUsuarioModal } from '@/features/equipo/UsuarioModals';
 import { TareaFormModal } from '@/features/miEspacio/TareaFormModal';
 import { useAuth } from '@/hooks/useAuth';
-import { useAllPermissions, useProfiles, useResetPassword, useSetActive, useSetPermission, useSetRole } from '@/hooks/useHub';
+import { useAllPermissions, useProfiles, useResetPassword, useSetActive, useSetAreas, useSetPermission, useSetRole } from '@/hooks/useHub';
 import type { ClaveEmitida } from '@/lib/data/api';
 import { MODULO_LABEL, ROL_CORTO, ROL_LABEL } from '@/lib/labels';
+import { MAX_AREAS_EXTRA, ROLES_ADICIONABLES, soportaAreasExtra } from '@/lib/permissions';
 import { notify } from '@/store/uiStore';
 import { MODULOS, ROLES } from '@/types/domain';
 import type { Flags, Modulo, Profile, Rol } from '@/types/domain';
@@ -28,9 +29,12 @@ export default function Permisos() {
   const { data: perms = [], isLoading: loadingPerms } = useAllPermissions();
   const setPerm = useSetPermission();
   const setRole = useSetRole();
+  const setAreas = useSetAreas();
   const setActive = useSetActive();
   const resetClave = useResetPassword();
   const [pendiente, setPendiente] = useState<{ user: Profile; rol: Rol } | null>(null);
+  /** Quitar un área adicional pide confirmación: reinicia los permisos de la persona. */
+  const [quitando, setQuitando] = useState<{ user: Profile; area: Rol } | null>(null);
   const [nuevoAbierto, setNuevoAbierto] = useState(false);
   const [reseteando, setReseteando] = useState<Profile | null>(null);
   const [asignandoA, setAsignandoA] = useState<Profile | null>(null);
@@ -79,15 +83,17 @@ export default function Permisos() {
             {f.nombre}
           </span>
         ))}
-        <span className="ml-auto">Cambiar el rol de alguien restablece sus permisos a los valores de ese rol.</span>
+        <span className="ml-auto">
+          Cambiar el rol de alguien restablece sus permisos a los valores de ese rol. Un área adicional le suma lo de esa área sin quitarle nada.
+        </span>
       </div>
 
       <div className="glass-panel panel-ember overflow-x-auto rounded-lg">
-        <table className="w-full min-w-[1180px] border-collapse text-left">
+        <table className="w-full min-w-[1300px] border-collapse text-left">
           <thead>
             <tr className="border-b border-line-strong">
               <th className="eyebrow px-4 py-3">Persona</th>
-              <th className="eyebrow w-[170px] px-4 py-3">Rol principal</th>
+              <th className="eyebrow min-w-[210px] px-4 py-3">Rol principal y áreas</th>
               {MODULOS.map((m) => (
                 <th key={m} className="px-2 py-3 text-center">
                   <span className="eyebrow block">{MODULO_LABEL[m]}</span>
@@ -136,7 +142,7 @@ export default function Permisos() {
                     </div>
                   </td>
 
-                  <td className="px-4 py-3">
+                  <td className="min-w-[210px] px-4 py-3 align-top">
                     {esCeo || soyYo ? (
                       <span className="inline-flex items-center gap-1.5 text-[12.5px] text-ink-primary">
                         {esCeo && <Crown className="h-3.5 w-3.5 text-accent-text" />}
@@ -164,6 +170,53 @@ export default function Permisos() {
                         >
                           <RotateCcw className="h-3.5 w-3.5" />
                         </button>
+                      </div>
+                    )}
+                    {!esCeo && soportaAreasExtra(u) && (
+                      <div className="mt-1.5 space-y-1.5">
+                        {(u.roles_extra ?? []).length > 0 && (
+                          <ul className="flex flex-wrap gap-1" aria-label={`Áreas adicionales de ${u.nombre}`}>
+                            {(u.roles_extra ?? []).map((a) => (
+                              <li key={a} className="inline-flex items-center gap-0.5 rounded-md border border-line-strong bg-surface-elevated py-0.5 pl-1.5 pr-0.5 text-[11.5px] font-medium text-ink-secondary">
+                                + {ROL_CORTO[a]}
+                                {!soyYo && (
+                                  <button
+                                    type="button"
+                                    title={`Quitar el área ${ROL_CORTO[a]}`}
+                                    aria-label={`Quitar el área ${ROL_LABEL[a]} a ${u.nombre}`}
+                                    onClick={() => setQuitando({ user: u, area: a })}
+                                    className="rounded p-0.5 text-ink-muted hover:bg-veil/[0.1] hover:text-ink-primary"
+                                  >
+                                    <X className="h-3 w-3" />
+                                  </button>
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                        {!soyYo && u.activo && (u.roles_extra ?? []).length < MAX_AREAS_EXTRA && (
+                          <Select
+                            aria-label={`Añadir un área adicional a ${u.nombre}`}
+                            value=""
+                            disabled={setAreas.isPending}
+                            onChange={(e) => {
+                              const area = e.target.value as Rol;
+                              if (!area) return;
+                              setAreas.mutate(
+                                { userId: u.id, areas: [...(u.roles_extra ?? []), area] },
+                                { onSuccess: () => notify(`${u.nombre.split(' ')[0]} también lleva ${ROL_LABEL[area]}. Armará su horario de esa área al entrar.`, 'success') },
+                              );
+                            }}
+                            className="!h-7 !text-[11.5px]"
+                          >
+                            <option value="">+ Añadir un área…</option>
+                            {ROLES_ADICIONABLES.filter((r) => r !== u.rol_principal && !(u.roles_extra ?? []).includes(r)).map((r) => (
+                              <option key={r} value={r}>
+                                {ROL_LABEL[r]}
+                              </option>
+                            ))}
+                          </Select>
+                        )}
                       </div>
                     )}
                   </td>
@@ -259,11 +312,32 @@ export default function Permisos() {
       />
 
       <ConfirmModal
+        open={!!quitando}
+        title="Quitar un área adicional"
+        message={
+          quitando
+            ? `${quitando.user.nombre} dejará de llevar ${ROL_LABEL[quitando.area]}. Sus permisos se restablecerán a lo que dan su rol principal y las áreas que le queden: los ajustes manuales que tuviera se perderán. Su horario de esa área queda guardado en el historial pero ya no cuenta.`
+            : ''
+        }
+        confirmLabel="Quitar el área"
+        loading={setAreas.isPending}
+        onClose={() => setQuitando(null)}
+        onConfirm={async () => {
+          if (!quitando) return;
+          await setAreas.mutateAsync({ userId: quitando.user.id, areas: (quitando.user.roles_extra ?? []).filter((r) => r !== quitando.area) });
+          notify(`${quitando.user.nombre.split(' ')[0]} ya no lleva ${ROL_LABEL[quitando.area]}.`, 'success');
+          setQuitando(null);
+        }}
+      />
+
+      <ConfirmModal
         open={!!pendiente}
         title="Cambiar rol y restablecer permisos"
         message={
           pendiente
-            ? `${pendiente.user.nombre} pasará a «${ROL_LABEL[pendiente.rol]}» y sus permisos se restablecerán a los valores de ese rol. Los ajustes manuales que tuviera se perderán.`
+            ? `${pendiente.user.nombre} pasará a «${ROL_LABEL[pendiente.rol]}» y sus permisos se restablecerán a los valores de ese rol${
+                (pendiente.user.roles_extra ?? []).filter((r) => r !== pendiente.rol).length > 0 ? ' (más lo de sus áreas adicionales, que conserva)' : ''
+              }. Los ajustes manuales que tuviera se perderán.`
             : ''
         }
         confirmLabel="Aplicar"

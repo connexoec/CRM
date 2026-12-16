@@ -32,6 +32,7 @@ import {
   entradasTareasSeo,
   entradasTareasSistemas,
   entradasVendedores,
+  entradasVideos,
   nombreDePerfiles,
 } from '@/lib/busquedaIndice';
 import { entradasPaginas } from '@/features/busqueda/paginas';
@@ -45,6 +46,7 @@ export function useIndiceBusqueda(activo: boolean): { indice: EntradaIndexada[];
   const { profile, perms, can } = useAuth();
   const ver = (m: Parameters<typeof can>[0]) => activo && can(m, 'ver');
   const verDiseno = ver('DISENO');
+  const verVideos = ver('AUDIOVISUAL');
   const verRedes = ver('REDES_SOCIALES');
   const verCal = ver('CALENDARIO');
   const verMkt = ver('MARKETING');
@@ -56,6 +58,7 @@ export function useIndiceBusqueda(activo: boolean): { indice: EntradaIndexada[];
 
   const perfilesQ = useProfiles();
   const disenoQ = useTasks('DISENO', verDiseno);
+  const videosQ = useTasks('AUDIOVISUAL', verVideos);
   const sistemasQ = useTasks('SISTEMAS', verSis);
   const seoQ = useTasks('SEO', verSeo);
   const bloquesQ = useSeoBloques(verSeo);
@@ -71,7 +74,7 @@ export function useIndiceBusqueda(activo: boolean): { indice: EntradaIndexada[];
   const mi = useMiEspacio();
   const notasQ = useMisNotas(activo && mi.disponible);
 
-  const consultas = [disenoQ, sistemasQ, postsQ, eventosQ, campanasQ, candidatosQ, leadsQ, clientesQ, vendedoresQ, appsQ, erroresQ, notasQ, seoQ, bloquesQ];
+  const consultas = [disenoQ, videosQ, sistemasQ, postsQ, eventosQ, campanasQ, candidatosQ, leadsQ, clientesQ, vendedoresQ, appsQ, erroresQ, notasQ, seoQ, bloquesQ];
   // Solo cuenta la primera carga: con datos en caché se busca al instante y se refresca por detrás.
   const cargando = activo && (mi.cargando || consultas.some((q) => q.isFetching && q.data === undefined));
 
@@ -82,6 +85,7 @@ export function useIndiceBusqueda(activo: boolean): { indice: EntradaIndexada[];
       ...entradasMisTareas(mi.tareas, mi.yo, nombre),
       ...entradasMisNotas(notasQ.data ?? []),
       ...entradasRequerimientos(disenoQ.data ?? [], nombre),
+      ...entradasVideos(videosQ.data ?? [], nombre),
       ...entradasPublicaciones(postsQ.data ?? [], nombre),
       ...entradasEventos(eventosQ.data ?? []),
       ...entradasCampanas(campanasQ.data ?? []),
@@ -104,6 +108,7 @@ export function useIndiceBusqueda(activo: boolean): { indice: EntradaIndexada[];
     mi.yo,
     notasQ.data,
     disenoQ.data,
+    videosQ.data,
     postsQ.data,
     eventosQ.data,
     campanasQ.data,
