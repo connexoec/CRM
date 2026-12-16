@@ -3,12 +3,14 @@ import { LayoutGrid, List, Plus, Search, Users } from 'lucide-react';
 import { Avatar, AvatarEmpty, Input, Select } from '@/components/ui';
 import { EmptyState } from '@/components/layout/PageHeader';
 import { VistasGuardadas } from '@/components/VistasGuardadas';
+import { ColumnaVencidas } from '@/components/Vencidas';
 import { Button } from '@/components/ui';
 import { useUpdateCandidate } from '@/hooks/useHub';
 import { fmtDate } from '@/lib/format';
 import { ETAPA_CORTA, ETAPA_LABEL, MOTIVO_SALIDA_LABEL, ORIGEN_LABEL } from '@/lib/labels';
 import { accionParaHoy, diasEnEtapa, estaEstancado, evaluarCambioEtapa, hechosDe, idxEtapa, progresoEtapa, soportaAccion, tieneAccion, UMBRAL_ESTANCADO_DIAS } from '@/lib/rrhh';
 import { ETAPA_COLOR } from '@/lib/styles';
+import { accionesVencidas } from '@/lib/vencidas';
 import { notify } from '@/store/uiStore';
 import { ETAPAS_VENDEDOR, ORIGENES_CANDIDATO } from '@/types/domain';
 import type { Candidate, CandidateCheck, ChecklistItem, EtapaVendedor, OrigenCandidato, Profile } from '@/types/domain';
@@ -86,6 +88,7 @@ export function PipelineTab({ candidatos, items, checks, perfiles, puedeCrear, p
   }
 
   const arrastrado = dragId ? candidatos.find((c) => c.id === dragId) : undefined;
+  const vencidas = accionesVencidas(abiertos, hoy);
 
   if (candidatos.length === 0) {
     return (
@@ -174,7 +177,23 @@ export function PipelineTab({ candidatos, items, checks, perfiles, puedeCrear, p
       {vista === 'tablero' ? (
         <>
           <div className="-mx-4 overflow-x-auto px-4 pb-3 sm:-mx-6 sm:px-6 lg:mx-0 lg:px-0">
-            <div className="grid min-w-[1320px] grid-cols-6 gap-3">
+            <div className="grid min-w-[1540px] grid-cols-7 gap-3">
+              {/* La persona sigue en su etapa: aquí se listan las próximas acciones que ya pasaron de fecha. */}
+              <ColumnaVencidas total={vencidas.length} ayuda="Próximas acciones con la fecha pasada">
+                {vencidas.map((c) => (
+                  <TarjetaCandidato
+                    key={c.id}
+                    c={c}
+                    conEtapa
+                    hoy={hoy}
+                    progreso={infoCard(c).progreso}
+                    responsable={c.responsable_id ? perfilDe.get(c.responsable_id) : undefined}
+                    draggable={false}
+                    dragging={false}
+                    onOpen={() => onAbrir(c.id)}
+                  />
+                ))}
+              </ColumnaVencidas>
               {ETAPAS_VENDEDOR.map((etapa) => {
                 const col = abiertos.filter((c) => c.etapa === etapa).sort((a, b) => diasEnEtapa(b, hoy) - diasEnEtapa(a, hoy));
                 const umbral = UMBRAL_ESTANCADO_DIAS[etapa];
@@ -286,17 +305,19 @@ export function PipelineTab({ candidatos, items, checks, perfiles, puedeCrear, p
 
 interface TarjetaProps {
   c: Candidate;
+  /** Solo en «Tareas vencidas»: muestra en qué etapa está. */
+  conEtapa?: boolean;
   hoy: Date;
   progreso: { hechos: number; total: number };
   responsable?: Profile;
   draggable: boolean;
   dragging: boolean;
   onOpen: () => void;
-  onDragStart: (e: React.DragEvent) => void;
-  onDragEnd: () => void;
+  onDragStart?: (e: React.DragEvent) => void;
+  onDragEnd?: () => void;
 }
 
-function TarjetaCandidato({ c, hoy, progreso, responsable, draggable, dragging, onOpen, onDragStart, onDragEnd }: TarjetaProps) {
+function TarjetaCandidato({ c, conEtapa, hoy, progreso, responsable, draggable, dragging, onOpen, onDragStart, onDragEnd }: TarjetaProps) {
   const estancado = estaEstancado(c, hoy);
   return (
     <article
@@ -322,6 +343,11 @@ function TarjetaCandidato({ c, hoy, progreso, responsable, draggable, dragging, 
         {ORIGEN_LABEL[c.origen]}
         {c.ciudad ? ` · ${c.ciudad}` : ''}
       </p>
+      {conEtapa && (
+        <div className="mt-2">
+          <EtapaChip etapa={c.etapa} corta />
+        </div>
+      )}
       <div className="mt-2.5 flex items-center justify-between gap-2">
         {c.etapa === 'ACTIVO' ? <span className="text-[11.5px] text-ink-muted">{c.lider ? `Líder: ${c.lider}` : 'Activo'}</span> : <ProgresoMini hechos={progreso.hechos} total={progreso.total} />}
         {responsable ? <Avatar name={responsable.nombre} size="xs" title={`Responsable: ${responsable.nombre}`} /> : <AvatarEmpty size="xs" title="Sin responsable" />}

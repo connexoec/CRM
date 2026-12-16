@@ -5,6 +5,7 @@ import { Avatar, Badge, Button, Input, Select, Spinner } from '@/components/ui';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { RedesChips } from '@/components/shared';
 import { VistasGuardadas } from '@/components/VistasGuardadas';
+import { PanelVencidas } from '@/components/Vencidas';
 import { useAuth } from '@/hooks/useAuth';
 import { usePosts, useProfiles, useRequestDesign, useTasks } from '@/hooks/useHub';
 import { veCalendarioDeArea } from '@/lib/areasCalendario';
@@ -12,6 +13,7 @@ import { tareasDeLaPublicacion } from '@/lib/disenoEnlaces';
 import { addDays, fmtDay, fmtTime, startOfDay, toDateInput } from '@/lib/format';
 import { ESTADO_POST_LABEL, FORMATOS_PIEZA, RED_LABEL } from '@/lib/labels';
 import { nombresDeRedes, redesDe } from '@/lib/redes';
+import { publicacionesVencidas } from '@/lib/vencidas';
 import { ESTADO_POST_BADGE, ESTADO_TAREA_STYLE, RED_COLOR } from '@/lib/styles';
 import { notify } from '@/store/uiStore';
 import { ESTADOS_POST, REDES_SOCIALES } from '@/types/domain';
@@ -187,6 +189,16 @@ export default function Redes() {
         />
       ) : (
         <>
+      <PanelVencidas
+        filas={publicacionesVencidas(filtradas).map((p) => ({
+          id: p.id,
+          titulo: p.titulo,
+          detalle: `${ESTADO_POST_LABEL[p.estado]} · ${people.get(p.responsable_id)?.nombre ?? 'Sin responsable'}`,
+          desde: p.fecha_publicacion,
+          onAbrir: () => abrirPost(p),
+        }))}
+      />
+
       {/* Embudo editorial: Idea → Guion → Esperando diseño → Programado → Publicado */}
       <ol className="mb-5 grid grid-cols-2 gap-2 sm:grid-cols-5" aria-label="Embudo editorial">
         {ESTADOS_POST.map((e, i) => {

@@ -3,12 +3,14 @@ import { CalendarClock, CheckCircle2, LayoutGrid, List, Plus, Search, Shuffle, T
 import { Avatar, AvatarEmpty, Button, Input, Select } from '@/components/ui';
 import { EmptyState } from '@/components/layout/PageHeader';
 import { VistasGuardadas } from '@/components/VistasGuardadas';
+import { ColumnaVencidas } from '@/components/Vencidas';
 import { BarraFiltros, Pastilla } from '@/features/marketing/parts';
 import { useAutoassignPending, useUpdateLead } from '@/hooks/useHub';
 import { diasEnEtapaLead, horasSinContacto, idxEtapaLead, leadEstancado, seguimientoVencido } from '@/lib/crm';
 import { fmtDate, fmtDay } from '@/lib/format';
 import { ETAPA_LEAD_AYUDA, ETAPA_LEAD_LABEL, MODO_DISTRIBUCION_LABEL, MOTIVO_PERDIDA_LABEL, ORIGEN_LEAD_LABEL } from '@/lib/labels';
 import { ETAPA_LEAD_COLOR } from '@/lib/styles';
+import { prospectosVencidos } from '@/lib/vencidas';
 import { notify } from '@/store/uiStore';
 import { ETAPAS_LEAD, ORIGENES_LEAD } from '@/types/domain';
 import type { CrmConfig, EtapaLead, Lead, OrigenLead, Vendedor } from '@/types/domain';
@@ -78,6 +80,7 @@ export function LeadsTab({ leads, vendedores, config, puedeCrear, puedeEditar, o
   const sinAsignar = leads.filter((l) => l.estado === 'EN_CURSO' && !l.vendedor_id).length;
   const hayFiltros = busqueda !== '' || vendedor !== 'todos' || origen !== 'todos' || soloDesatendidos || soloEstancados || soloSeguimiento;
   const arrastrado = dragId ? leads.find((l) => l.id === dragId) : undefined;
+  const vencidas = prospectosVencidos(abiertos, sla, hoy);
 
   async function soltar(l: Lead, destino: EtapaLead) {
     if (l.estado !== 'EN_CURSO' || l.etapa === destino) return;
@@ -205,7 +208,23 @@ export function LeadsTab({ leads, vendedores, config, puedeCrear, puedeEditar, o
       {vista === 'tablero' ? (
         <>
           <div className="-mx-4 overflow-x-auto px-4 pb-3 sm:-mx-6 sm:px-6 lg:mx-0 lg:px-0">
-            <div className="grid min-w-[1100px] grid-cols-5 gap-3">
+            <div className="grid min-w-[1320px] grid-cols-6 gap-3">
+              {/* El prospecto sigue en su etapa: aquí se lista lo que ya debió hacerse con él. */}
+              <ColumnaVencidas total={vencidas.length} ayuda="Primer contacto o seguimiento fuera de plazo">
+                {vencidas.map(({ lead: l }) => (
+                  <TarjetaLead
+                    key={l.id}
+                    l={l}
+                    conEtapa
+                    hoy={hoy}
+                    sla={sla}
+                    vendedor={l.vendedor_id ? vendedorDe.get(l.vendedor_id) : undefined}
+                    draggable={false}
+                    dragging={false}
+                    onOpen={() => onAbrir(l.id)}
+                  />
+                ))}
+              </ColumnaVencidas>
               {ETAPAS_LEAD.map((etapa) => {
                 const col = abiertos
                   .filter((l) => l.etapa === etapa)
@@ -351,17 +370,19 @@ export function LeadsTab({ leads, vendedores, config, puedeCrear, puedeEditar, o
 
 interface TarjetaProps {
   l: Lead;
+  /** Solo en «Tareas vencidas»: muestra en qué etapa está. */
+  conEtapa?: boolean;
   hoy: Date;
   sla: number;
   vendedor?: Vendedor;
   draggable: boolean;
   dragging: boolean;
   onOpen: () => void;
-  onDragStart: (e: React.DragEvent) => void;
-  onDragEnd: () => void;
+  onDragStart?: (e: React.DragEvent) => void;
+  onDragEnd?: () => void;
 }
 
-function TarjetaLead({ l, hoy, sla, vendedor, draggable, dragging, onOpen, onDragStart, onDragEnd }: TarjetaProps) {
+function TarjetaLead({ l, conEtapa, hoy, sla, vendedor, draggable, dragging, onOpen, onDragStart, onDragEnd }: TarjetaProps) {
   const h = horasSinContacto(l, hoy);
   const tarde = h != null && h > sla;
   const estancado = leadEstancado(l, hoy) && l.etapa !== 'NUEVO';
@@ -390,6 +411,11 @@ function TarjetaLead({ l, hoy, sla, vendedor, draggable, dragging, onOpen, onDra
         {l.empresa ?? ORIGEN_LEAD_LABEL[l.origen]}
         {l.ciudad ? ` · ${l.ciudad}` : ''}
       </p>
+      {conEtapa && (
+        <div className="mt-2">
+          <EtapaLeadChip etapa={l.etapa} />
+        </div>
+      )}
       <div className="mt-2.5 flex items-center justify-between gap-2">
         <span className="min-w-0 truncate text-[11.5px] text-ink-secondary">{l.plan_interes ? `Interés: ${l.plan_interes}` : ORIGEN_LEAD_LABEL[l.origen]}</span>
         {vendedor ? <Avatar name={vendedor.nombre} size="xs" title={`Vendedor: ${vendedor.nombre}`} /> : <AvatarEmpty size="xs" title="Sin vendedor" />}

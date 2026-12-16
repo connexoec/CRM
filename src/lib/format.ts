@@ -103,7 +103,8 @@ export function deadlineInfo(iso: string | null): { label: string; tone: 'late' 
   const due = startOfDay(new Date(iso));
   const diff = Math.round((due.getTime() - today.getTime()) / 86_400_000);
   if (diff < 0) return { label: `Vencida hace ${-diff} d`, tone: 'late' };
-  if (diff === 0) return { label: 'Vence hoy', tone: 'soon' };
+  // El día de la entrega, pasada la hora ya está vencida (así lo cuentan los tableros en «Tareas vencidas»).
+  if (diff === 0) return new Date(iso).getTime() < Date.now() ? { label: 'Venció hoy', tone: 'late' } : { label: 'Vence hoy', tone: 'soon' };
   if (diff === 1) return { label: 'Vence mañana', tone: 'soon' };
   if (diff <= 3) return { label: `En ${diff} días`, tone: 'soon' };
   return { label: fmtDay(due), tone: 'ok' };

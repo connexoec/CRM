@@ -2,6 +2,8 @@ import { useState, type ReactNode } from 'react';
 import { Link2, ListChecks, Share2 } from 'lucide-react';
 import { Avatar, AvatarEmpty } from '@/components/ui';
 import { DeadlineChip } from '@/components/shared';
+import { ColumnaVencidas } from '@/components/Vencidas';
+import { tareasVencidas } from '@/lib/vencidas';
 import { checklistDe, progresoChecklist } from '@/lib/checklist';
 import { ESTADO_TAREA_LABEL, PRIORIDAD_LABEL, PRIORIDAD_PESO } from '@/lib/labels';
 import { ESTADO_TAREA_STYLE, PRIORIDAD_BAR } from '@/lib/styles';
@@ -33,11 +35,38 @@ export function Kanban({ tasks, profiles, canMove, onOpen, onMove, estadoLabel =
   const [dragId, setDragId] = useState<string | null>(null);
   const [overCol, setOverCol] = useState<TaskEstado | null>(null);
 
+  // Lo vencido sale de su columna de estado y vive en la primera; la tarjeta dice en qué estado sigue.
+  const vencidas = tareasVencidas(tasks);
+  const idsVencidas = new Set(vencidas.map((t) => t.id));
+
+  const tarjeta = (t: Task, estadoVisible?: string) => (
+    <Card
+      key={t.id}
+      task={t}
+      estadoVisible={estadoVisible}
+      assignee={t.asignado_a ? profiles.get(t.asignado_a) : undefined}
+      draggable={canMove}
+      dragging={dragId === t.id}
+      renderMeta={renderMeta}
+      onOpen={() => onOpen(t.id)}
+      onDragStart={(e) => {
+        e.dataTransfer.setData('text/plain', t.id);
+        e.dataTransfer.effectAllowed = 'move';
+        setDragId(t.id);
+      }}
+      onDragEnd={() => {
+        setDragId(null);
+        setOverCol(null);
+      }}
+    />
+  );
+
   return (
     <div className="-mx-4 overflow-x-auto px-4 pb-3 sm:-mx-6 sm:px-6 lg:mx-0 lg:px-0">
-      <div className="grid min-w-[1080px] grid-cols-5 gap-3">
+      <div className="grid min-w-[1296px] grid-cols-6 gap-3">
+        <ColumnaVencidas total={vencidas.length}>{vencidas.map((t) => tarjeta(t, estadoLabel[t.estado]))}</ColumnaVencidas>
         {ESTADOS_TAREA.map((estado) => {
-          const col = tasks.filter((t) => t.estado === estado).sort(byUrgency);
+          const col = tasks.filter((t) => t.estado === estado && !idsVencidas.has(t.id)).sort(byUrgency);
           const style = ESTADO_TAREA_STYLE[estado];
           return (
             <section
@@ -69,26 +98,7 @@ export function Kanban({ tasks, profiles, canMove, onOpen, onMove, estadoLabel =
               </header>
 
               <div className="flex flex-1 flex-col gap-2 px-2 pb-2">
-                {col.map((t) => (
-                  <Card
-                    key={t.id}
-                    task={t}
-                    assignee={t.asignado_a ? profiles.get(t.asignado_a) : undefined}
-                    draggable={canMove}
-                    dragging={dragId === t.id}
-                    renderMeta={renderMeta}
-                    onOpen={() => onOpen(t.id)}
-                    onDragStart={(e) => {
-                      e.dataTransfer.setData('text/plain', t.id);
-                      e.dataTransfer.effectAllowed = 'move';
-                      setDragId(t.id);
-                    }}
-                    onDragEnd={() => {
-                      setDragId(null);
-                      setOverCol(null);
-                    }}
-                  />
-                ))}
+                {col.map((t) => tarjeta(t))}
                 {col.length === 0 && (
                   <div className="grid flex-1 place-items-center rounded-md border border-dashed border-line px-3 py-8 text-center text-xs text-ink-muted">
                     {canMove ? 'Suelta una tarjeta aquí' : vacioTexto}
@@ -105,6 +115,8 @@ export function Kanban({ tasks, profiles, canMove, onOpen, onMove, estadoLabel =
 
 interface CardProps {
   task: Task;
+  /** Solo en «Tareas vencidas»: en qué estado sigue. */
+  estadoVisible?: string;
   assignee?: Profile;
   draggable: boolean;
   dragging: boolean;
@@ -114,7 +126,7 @@ interface CardProps {
   onDragEnd: () => void;
 }
 
-function Card({ task: t, assignee, draggable, dragging, renderMeta, onOpen, onDragStart, onDragEnd }: CardProps) {
+function Card({ task: t, estadoVisible, assignee, draggable, dragging, renderMeta, onOpen, onDragStart, onDragEnd }: CardProps) {
   const done = t.estado === 'APROBADO';
   const entregables = t.metadata_json.entregables?.length ?? 0;
   const lista = progresoChecklist(checklistDe(t));
@@ -133,7 +145,7 @@ function Card({ task: t, assignee, draggable, dragging, renderMeta, onOpen, onDr
       }}
       tabIndex={0}
       role="button"
-      aria-label={`${t.titulo}. Prioridad ${PRIORIDAD_LABEL[t.prioridad]}`}
+      aria-label={`${t.titulo}. Prioridad ${PRIORIDAD_LABEL[t.prioridad]}${estadoVisible ? `. Vencida, en ${estadoVisible}` : ''}`}
       className={`kanban-card relative cursor-pointer overflow-hidden rounded-md py-3 pl-4 pr-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent/60 ${
         draggable ? 'active:cursor-grabbing' : ''
       } ${done ? 'opacity-80' : ''}`}
@@ -156,6 +168,13 @@ function Card({ task: t, assignee, draggable, dragging, renderMeta, onOpen, onDr
             </span>
           ))}
         </div>
+      )}
+
+      {estadoVisible && (
+        <p className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-line px-2 py-0.5 text-[11px] font-medium text-ink-secondary">
+          <span aria-hidden className={`h-1.5 w-1.5 rounded-full ${ESTADO_TAREA_STYLE[t.estado].dot}`} />
+          {estadoVisible}
+        </p>
       )}
 
       <div className="mt-3 flex items-center justify-between gap-2">

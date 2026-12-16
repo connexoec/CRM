@@ -3,9 +3,12 @@ import { useSearchParams } from 'react-router-dom';
 import { BarChart3, BookOpen, CalendarDays, Link2, Megaphone, Plus, Wallet } from 'lucide-react';
 import { Button, Spinner, Tabs } from '@/components/ui';
 import { PageHeader } from '@/components/layout/PageHeader';
+import { PanelVencidas } from '@/components/Vencidas';
 import { useAuth } from '@/hooks/useAuth';
 import { useBudgets, useCampaigns, useMetrics, useUtmLinks } from '@/hooks/useHub';
 import { veCalendarioDeArea } from '@/lib/areasCalendario';
+import { parseDia } from '@/lib/format';
+import { pendientesDeCampanas } from '@/lib/vencidas';
 import { VistaCalendario } from '@/features/calendario/VistaCalendario';
 import { WikiDocs } from '@/features/diseno/BrandWiki';
 import type { TabMarketing } from '@/features/marketing/alertas';
@@ -118,6 +121,17 @@ export default function Marketing() {
         </div>
       ) : (
         <>
+          {(tab === 'resumen' || tab === 'campanas') && (
+            <PanelVencidas
+              filas={pendientesDeCampanas(campanas, metricas).map((f) => ({
+                id: f.id,
+                titulo: f.campana.nombre,
+                detalle: f.motivo,
+                desde: parseDia(f.desde).toISOString(),
+                onAbrir: () => abrirCampana(f.campana.id),
+              }))}
+            />
+          )}
           {tab === 'resumen' && (
             <ResumenTab
               campanas={campanas}
