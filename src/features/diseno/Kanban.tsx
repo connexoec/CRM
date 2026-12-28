@@ -88,7 +88,8 @@ export function Kanban({ tasks, profiles, canMove, onOpen, onMove, estadoLabel =
                 setOverCol(null);
                 setDragId(null);
                 const t = tasks.find((x) => x.id === id);
-                if (t && t.estado !== estado) onMove(t.id, estado);
+                // Una vencida también se puede soltar en la columna de su propio estado: así Dirección la saca de «Tareas vencidas».
+                if (t && (t.estado !== estado || idsVencidas.has(t.id))) onMove(t.id, estado);
               }}
             >
               <header className="flex items-center gap-2 px-3 py-3">

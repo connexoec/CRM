@@ -8,7 +8,8 @@ import { useCreateTask, useDeleteTask, useProfiles, useUpdateTask } from '@/hook
 import { useLeerAvisosDe } from '@/hooks/useNotificaciones';
 import { toDateInput } from '@/lib/format';
 import { ESTADO_TAREA_SEO_LABEL, PRIORIDAD_LABEL, ROL_CORTO } from '@/lib/labels';
-import { puedeCambiarFechas, tieneRol } from '@/lib/permissions';
+import { isCeo, puedeCambiarFechas, tieneRol } from '@/lib/permissions';
+import { alMoverDireccion } from '@/lib/vencidas';
 import { notify } from '@/store/uiStore';
 import { ESTADOS_TAREA, PRIORIDADES } from '@/types/domain';
 import type { Prioridad, Profile, Task, TaskEstado } from '@/types/domain';
@@ -164,19 +165,17 @@ export function TareaSeoDrawer({ task, onClose }: { task: Task | null; onClose: 
 
   async function save() {
     if (!task || !values || !values.titulo.trim()) return;
-    await update.mutateAsync({
-      id: task.id,
-      patch: {
-        titulo: values.titulo.trim(),
-        descripcion: values.descripcion.trim() || null,
-        prioridad: values.prioridad,
-        estado: values.estado,
-        asignado_a: values.asignado_a || null,
-        // La fecha solo se envía si cambió el día: así conserva su hora y las fechas de Dirección ni se tocan.
-        ...(values.fecha_limite === inicial?.fecha_limite ? {} : { fecha_limite: limiteIso(values.fecha_limite) }),
-        etiquetas: etiquetasDe(values.etiquetas),
-      },
-    });
+    const patch = {
+      titulo: values.titulo.trim(),
+      descripcion: values.descripcion.trim() || null,
+      prioridad: values.prioridad,
+      estado: values.estado,
+      asignado_a: values.asignado_a || null,
+      // La fecha solo se envía si cambió el día: así conserva su hora y las fechas de Dirección ni se tocan.
+      ...(values.fecha_limite === inicial?.fecha_limite ? {} : { fecha_limite: limiteIso(values.fecha_limite) }),
+      etiquetas: etiquetasDe(values.etiquetas),
+    };
+    await update.mutateAsync({ id: task.id, patch: values.estado === task.estado ? patch : alMoverDireccion(task, patch, isCeo(profile)) });
   }
 
   return (

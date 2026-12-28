@@ -10,6 +10,7 @@ import { veCalendarioDeArea } from '@/lib/areasCalendario';
 import { cambioDeEtapa, enviadoARedes, esIdea, motivoNoEnviable, proximasGrabaciones, resumenAudiovisual, sinIdeas, videoDe } from '@/lib/audiovisual';
 import { PRIORIDAD_LABEL, TIPO_VIDEO_LABEL, VOZ_VIDEO_LABEL } from '@/lib/labels';
 import { cambiaAprobacion, isCeo, tieneRol } from '@/lib/permissions';
+import { alMoverDireccion, avisoSigueVencida } from '@/lib/vencidas';
 import { notify } from '@/store/uiStore';
 import { PRIORIDADES, TIPOS_VIDEO, VOCES_VIDEO } from '@/types/domain';
 import type { EtapaVideo, Prioridad } from '@/types/domain';
@@ -97,8 +98,10 @@ export default function Audiovisual() {
       notify(cambio.error, 'info');
       return;
     }
-    if (!cambio.patch) return;
-    if (!isCeo(profile) && cambiaAprobacion(t, { area: t.area, estado: cambio.patch.estado ?? t.estado })) {
+    // Sin cambio de etapa (`patch: null`) solo queda algo que guardar si Dirección la está sacando de «Tareas vencidas».
+    const patch = alMoverDireccion(t, cambio.patch ?? {}, isCeo(profile));
+    const sigueVencida = avisoSigueVencida(t, patch.estado ?? t.estado, isCeo(profile));
+    if (!isCeo(profile) && cambiaAprobacion(t, { area: t.area, estado: patch.estado ?? t.estado })) {
       notify(
         etapa === 'APROBADO'
           ? 'Aprobar le toca a Dirección General. Pásalo a «En revisión» y le llega el aviso.'
@@ -107,8 +110,9 @@ export default function Audiovisual() {
       );
       return;
     }
-    update.mutate({ id, patch: cambio.patch });
-    if (etapa === 'AJUSTES') {
+    if (Object.keys(patch).length > 0) update.mutate({ id, patch });
+    if (sigueVencida) notify(sigueVencida, 'info');
+    if (etapa === 'AJUSTES' && cambio.patch) {
       notify('Registra las observaciones en los comentarios del video.', 'info');
       abrir(id);
     }

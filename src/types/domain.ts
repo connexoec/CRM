@@ -144,6 +144,8 @@ export interface TaskMeta {
   formato?: string;
   /** Diseño: lista de verificación del requerimiento (guía, no bloquea nada). */
   checklist?: ItemChecklist[];
+  /** La fecha límite que tenía cuando Dirección General la sacó de «Tareas vencidas» (`lib/vencidas.ts`). */
+  vencida_liberada?: string;
   /** Sistemas: la tarea nació de una solicitud de otra persona (migración 0010), no la creó el equipo de Sistemas. */
   solicitud?: boolean;
   /** Enlaces externos de entregables (Figma, Drive, S3). */

@@ -12,7 +12,8 @@ import { notify } from '@/store/uiStore';
 import { CATEGORIAS_SISTEMAS, ESTADOS_TAREA, PRIORIDADES } from '@/types/domain';
 import type { CategoriaSistemas, Prioridad, Profile, SysApp, Task, TaskEstado } from '@/types/domain';
 import { TareaFormModal } from './TareaForm';
-import { tieneRol } from '@/lib/permissions';
+import { isCeo, tieneRol } from '@/lib/permissions';
+import { alMoverDireccion, avisoSigueVencida } from '@/lib/vencidas';
 
 type Vista = 'tablero' | 'lista';
 
@@ -63,8 +64,12 @@ export function TareasTab({ tareas, activos, onAbrir }: TareasTabProps) {
   }, [tareas, q, quien, prio, cat, app, profile?.id, nombreApp]);
 
   function mover(id: string, estado: TaskEstado) {
-    update.mutate({ id, patch: { estado } });
-    if (estado === 'AJUSTES') {
+    const t = tareas.find((x) => x.id === id);
+    if (!t) return;
+    update.mutate({ id, patch: alMoverDireccion(t, { estado }, isCeo(profile)) });
+    const sigueVencida = avisoSigueVencida(t, estado, isCeo(profile));
+    if (sigueVencida) notify(sigueVencida, 'info');
+    if (estado === 'AJUSTES' && t.estado !== estado) {
       // «Bloqueada» pide contexto: se abre la tarea para dejar en comentarios qué la frena.
       notify('Deja en un comentario qué la bloquea y qué se espera.', 'info');
       onAbrir(id);

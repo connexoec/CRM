@@ -84,7 +84,8 @@ export function VideoBoard({ tasks, profiles, canMove, onOpen, onMove }: Props) 
                 setOverCol(null);
                 setDragId(null);
                 const t = tasks.find((x) => x.id === id);
-                if (t && etapaDe(t) !== etapa) onMove(t.id, etapa);
+                // Una vencida también se puede soltar en la columna de su propia etapa: así Dirección la saca de «Tareas vencidas».
+                if (t && (etapaDe(t) !== etapa || idsVencidas.has(t.id))) onMove(t.id, etapa);
               }}
             >
               <header className="flex items-center gap-2 px-3 py-3">

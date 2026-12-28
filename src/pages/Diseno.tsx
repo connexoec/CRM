@@ -9,6 +9,7 @@ import { useCreateTask, useProfiles, useTasks, useUpdateTask } from '@/hooks/use
 import { veCalendarioDeArea } from '@/lib/areasCalendario';
 import { PRIORIDAD_LABEL } from '@/lib/labels';
 import { cambiaAprobacion, isCeo, tieneRol } from '@/lib/permissions';
+import { alMoverDireccion, avisoSigueVencida } from '@/lib/vencidas';
 import { notify } from '@/store/uiStore';
 import { PRIORIDADES } from '@/types/domain';
 import type { Prioridad, TaskEstado } from '@/types/domain';
@@ -73,8 +74,11 @@ export default function Diseno() {
       );
       return;
     }
-    update.mutate({ id, patch: { estado } });
-    if (estado === 'AJUSTES') {
+    if (!t) return;
+    update.mutate({ id, patch: alMoverDireccion(t, { estado }, isCeo(profile)) });
+    const sigueVencida = avisoSigueVencida(t, estado, isCeo(profile));
+    if (sigueVencida) notify(sigueVencida, 'info');
+    if (estado === 'AJUSTES' && t.estado !== estado) {
       // «Ajustes» exige observaciones: se abre el requerimiento para dejarlas en comentarios.
       notify('Registra las observaciones en los comentarios del requerimiento.', 'info');
       abrir(id);

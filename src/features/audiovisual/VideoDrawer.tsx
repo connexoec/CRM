@@ -12,6 +12,7 @@ import { opcionesDePublicacion } from '@/lib/disenoEnlaces';
 import { fmtDate, fmtDay, fmtTime } from '@/lib/format';
 import { isCeo, puedeCambiarFechas } from '@/lib/permissions';
 import { hostOf, safeUrl } from '@/lib/url';
+import { alMoverDireccion } from '@/lib/vencidas';
 import { Aprobacion } from '@/features/diseno/Aprobacion';
 import { ChecklistTarea } from '@/features/diseno/Checklist';
 import { Comments } from '@/features/diseno/TaskDrawer';
@@ -57,19 +58,18 @@ export function VideoDrawer({ task, onClose, onEnviar }: Props) {
   async function save() {
     if (!task || !values || !values.titulo.trim()) return;
     const n = valuesToVideoTask(values, task);
-    await update.mutateAsync({
-      id: task.id,
-      patch: {
-        titulo: n.titulo,
-        descripcion: n.descripcion,
-        prioridad: n.prioridad,
-        estado: n.estado,
-        asignado_a: n.asignado_a,
-        ...(values.fecha_limite === initial?.fecha_limite ? {} : { fecha_limite: n.fecha_limite }),
-        etiquetas: n.etiquetas,
-        metadata_json: n.metadata_json,
-      },
-    });
+    const patch = {
+      titulo: n.titulo,
+      descripcion: n.descripcion,
+      prioridad: n.prioridad,
+      estado: n.estado,
+      asignado_a: n.asignado_a,
+      ...(values.fecha_limite === initial?.fecha_limite ? {} : { fecha_limite: n.fecha_limite }),
+      etiquetas: n.etiquetas,
+      metadata_json: n.metadata_json,
+    };
+    const cambiaEtapa = values.etapa !== initial?.etapa;
+    await update.mutateAsync({ id: task.id, patch: cambiaEtapa ? alMoverDireccion(task, patch, esDireccion) : patch });
   }
 
   const checklist = useMemo(() => (task ? checklistDe(task) : []), [task]);

@@ -3,7 +3,7 @@ import { toDateInput } from '@/lib/format';
 import { diasSinResultados, porCampana } from '@/lib/marketing';
 import { accionVencida } from '@/lib/rrhh';
 import { tareaVencida } from '@/lib/sistemas';
-import type { Campaign, Candidate, Lead, MarketingMetric, SocialPost, Task } from '@/types/domain';
+import type { Campaign, Candidate, Lead, MarketingMetric, SocialPost, Task, TaskEstado, TaskPatch } from '@/types/domain';
 
 /**
  * Qué está vencido en cada área: lo que alimenta los espacios «Tareas vencidas» de los tableros.
@@ -12,9 +12,33 @@ import type { Campaign, Candidate, Lead, MarketingMetric, SocialPost, Task } fro
 
 const masViejo = (a: string, b: string) => Date.parse(a) - Date.parse(b);
 
-/** Tareas de un tablero (Diseño, Audiovisual, Sistemas, SEO): pasó su fecha límite y no está aprobada. */
+/**
+ * Dirección General ya la sacó de «Tareas vencidas». Vale para la fecha límite que tenía entonces:
+ * si se le pone otra y vuelve a vencer, regresa.
+ */
+export const liberadaDeVencidas = (t: Pick<Task, 'fecha_limite' | 'metadata_json'>): boolean =>
+  !!t.fecha_limite && Date.parse(t.metadata_json.vencida_liberada ?? '') === Date.parse(t.fecha_limite);
+
+/** Tareas de un tablero (Diseño, Audiovisual, Sistemas, SEO): pasó su fecha límite, no está aprobada y Dirección no la ha sacado. */
 export const tareasVencidas = (tareas: readonly Task[], ahora: Date = new Date()): Task[] =>
-  tareas.filter((t) => tareaVencida(t, ahora)).sort((a, b) => masViejo(a.fecha_limite ?? '', b.fecha_limite ?? ''));
+  tareas
+    .filter((t) => tareaVencida(t, ahora) && !liberadaDeVencidas(t))
+    .sort((a, b) => masViejo(a.fecha_limite ?? '', b.fecha_limite ?? ''));
+
+/**
+ * Lo que se guarda cuando alguien mueve o cambia de estado una tarea. Si es Dirección General y la fecha ya pasó,
+ * la tarjeta queda donde la puso en vez de volver a «Tareas vencidas» (su fecha se sigue viendo en rojo).
+ */
+export function alMoverDireccion(t: Pick<Task, 'fecha_limite' | 'metadata_json'>, patch: TaskPatch, esDireccion: boolean, ahora: Date = new Date()): TaskPatch {
+  if (!esDireccion || !t.fecha_limite || !(Date.parse(t.fecha_limite) < ahora.getTime())) return patch;
+  return { ...patch, metadata_json: { ...(patch.metadata_json ?? t.metadata_json), vencida_liberada: t.fecha_limite } };
+}
+
+/** Para quien no es Dirección: por qué la tarjeta que acaba de mover sigue en «Tareas vencidas». `null` si no hace falta decirlo. */
+export function avisoSigueVencida(t: Task, destino: TaskEstado, esDireccion: boolean, ahora: Date = new Date()): string | null {
+  if (esDireccion || destino === 'APROBADO' || !tareaVencida(t, ahora) || liberadaDeVencidas(t)) return null;
+  return 'Sigue en «Tareas vencidas» hasta que Dirección General la mueva o le cambie la fecha.';
+}
 
 /** Redes: ya pasó su fecha y hora y no está marcada como publicada. */
 export const publicacionesVencidas = (posts: readonly SocialPost[], ahora: Date = new Date()): SocialPost[] =>

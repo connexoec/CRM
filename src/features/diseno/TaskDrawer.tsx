@@ -11,6 +11,7 @@ import { fmtDate } from '@/lib/format';
 import { ESTADO_TAREA_LABEL } from '@/lib/labels';
 import { ESTADO_TAREA_STYLE } from '@/lib/styles';
 import { hostOf, safeUrl } from '@/lib/url';
+import { alMoverDireccion } from '@/lib/vencidas';
 import { Field } from '@/components/shared';
 import { checklistDe, conChecklist } from '@/lib/checklist';
 import { opcionesDePublicacion } from '@/lib/disenoEnlaces';
@@ -58,20 +59,19 @@ export function TaskDrawer({ task, onClose }: TaskDrawerProps) {
     if (!task || !values) return;
     if (!values.titulo.trim()) return;
     const n = valuesToNewTask(values, task);
-    await update.mutateAsync({
-      id: task.id,
-      patch: {
-        titulo: n.titulo,
-        descripcion: n.descripcion,
-        prioridad: n.prioridad,
-        estado: n.estado,
-        asignado_a: n.asignado_a,
-        // La fecha solo se envía si cambió el día: así conserva su hora (el formulario le pondría las 18:00) y una fecha de Dirección ni se toca.
-        ...(values.fecha_limite === initial?.fecha_limite ? {} : { fecha_limite: n.fecha_limite }),
-        etiquetas: n.etiquetas,
-        metadata_json: n.metadata_json,
-      },
-    });
+    const patch = {
+      titulo: n.titulo,
+      descripcion: n.descripcion,
+      prioridad: n.prioridad,
+      estado: n.estado,
+      asignado_a: n.asignado_a,
+      // La fecha solo se envía si cambió el día: así conserva su hora (el formulario le pondría las 18:00) y una fecha de Dirección ni se toca.
+      ...(values.fecha_limite === initial?.fecha_limite ? {} : { fecha_limite: n.fecha_limite }),
+      etiquetas: n.etiquetas,
+      metadata_json: n.metadata_json,
+    };
+    // Cambiar el estado desde el cajón cuenta como mover la tarjeta (en el celular no se puede arrastrar).
+    await update.mutateAsync({ id: task.id, patch: n.estado === task.estado ? patch : alMoverDireccion(task, patch, isCeo(profile)) });
   }
 
   // La lista de verificación se guarda sola con cada cambio (no espera a «Guardar cambios») y solo toca su parte del JSON.

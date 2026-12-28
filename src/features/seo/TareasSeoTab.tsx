@@ -6,7 +6,10 @@ import { Kanban } from '@/features/diseno/Kanban';
 import { useAuth } from '@/hooks/useAuth';
 import { useProfiles, useUpdateTask } from '@/hooks/useHub';
 import { ESTADO_TAREA_SEO_LABEL, ESTADO_TAREA_SISTEMAS_LABEL } from '@/lib/labels';
+import { isCeo } from '@/lib/permissions';
 import { ESTADO_TAREA_STYLE } from '@/lib/styles';
+import { alMoverDireccion, avisoSigueVencida } from '@/lib/vencidas';
+import { notify } from '@/store/uiStore';
 import type { Task, TaskEstado } from '@/types/domain';
 
 interface TareasSeoTabProps {
@@ -21,11 +24,17 @@ interface TareasSeoTabProps {
 }
 
 export function TareasSeoTab({ tareas, envios, onAbrir, onAbrirEnvio, onNueva, onIrAlPlan }: TareasSeoTabProps) {
-  const { can } = useAuth();
+  const { can, profile } = useAuth();
   const { data: lista = [] } = useProfiles();
   const profiles = useMemo(() => new Map(lista.map((p) => [p.id, p])), [lista]);
   const update = useUpdateTask();
-  const mover = (id: string, estado: TaskEstado) => update.mutate({ id, patch: { estado } });
+  function mover(id: string, estado: TaskEstado) {
+    const t = tareas.find((x) => x.id === id);
+    if (!t) return;
+    update.mutate({ id, patch: alMoverDireccion(t, { estado }, isCeo(profile)) });
+    const sigueVencida = avisoSigueVencida(t, estado, isCeo(profile));
+    if (sigueVencida) notify(sigueVencida, 'info');
+  }
 
   const enOrden = useMemo(
     () => [...envios].sort((a, b) => Number(a.estado === 'APROBADO') - Number(b.estado === 'APROBADO') || (a.fecha_limite ?? '9').localeCompare(b.fecha_limite ?? '9')),

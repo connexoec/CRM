@@ -7,7 +7,8 @@ import { Comments } from '@/features/diseno/TaskDrawer';
 import { useAuth } from '@/hooks/useAuth';
 import { useLeerAvisosDe } from '@/hooks/useNotificaciones';
 import { useDeleteTask, useProfiles, useUpdateTask } from '@/hooks/useHub';
-import { puedeCambiarFechas } from '@/lib/permissions';
+import { isCeo, puedeCambiarFechas } from '@/lib/permissions';
+import { alMoverDireccion } from '@/lib/vencidas';
 import { fmtDate } from '@/lib/format';
 import { CATEGORIA_SISTEMAS_LABEL, ESTADO_TAREA_SISTEMAS_LABEL } from '@/lib/labels';
 import { ESTADO_TAREA_STYLE } from '@/lib/styles';
@@ -48,21 +49,19 @@ export function TareaDrawer({ task, activos, errores, onClose, onAbrirError, onA
   async function save() {
     if (!task || !values || error) return;
     const n = valoresATarea(values, task);
-    await update.mutateAsync({
-      id: task.id,
-      patch: {
-        titulo: n.titulo,
-        descripcion: n.descripcion,
-        prioridad: n.prioridad,
-        estado: n.estado,
-        asignado_a: n.asignado_a,
-        // Una fecha solo se envía si cambió el día: así conserva su hora y las fechas de Dirección ni se tocan.
-        ...(values.fecha_inicio === initial?.fecha_inicio ? {} : { fecha_inicio: n.fecha_inicio }),
-        ...(values.fecha_limite === initial?.fecha_limite ? {} : { fecha_limite: n.fecha_limite }),
-        etiquetas: n.etiquetas,
-        metadata_json: n.metadata_json,
-      },
-    });
+    const patch = {
+      titulo: n.titulo,
+      descripcion: n.descripcion,
+      prioridad: n.prioridad,
+      estado: n.estado,
+      asignado_a: n.asignado_a,
+      // Una fecha solo se envía si cambió el día: así conserva su hora y las fechas de Dirección ni se tocan.
+      ...(values.fecha_inicio === initial?.fecha_inicio ? {} : { fecha_inicio: n.fecha_inicio }),
+      ...(values.fecha_limite === initial?.fecha_limite ? {} : { fecha_limite: n.fecha_limite }),
+      etiquetas: n.etiquetas,
+      metadata_json: n.metadata_json,
+    };
+    await update.mutateAsync({ id: task.id, patch: n.estado === task.estado ? patch : alMoverDireccion(task, patch, isCeo(profile)) });
   }
 
   return (
